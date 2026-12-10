@@ -1,0 +1,1385 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { CernLhcCard } from './components/CernLhcCard';
+import { CompassAndLegend } from './components/CompassAndLegend';
+import { ContextMenu } from './components/ContextMenu';
+import { ControlDrawer } from './components/ControlDrawer';
+import { DisasterDetailCard } from './components/DisasterDetailCard';
+import { FlightCockpitCard } from './components/FlightCockpitCard';
+import { ImpressumModal } from './components/ImpressumModal';
+import { BottomNavTab, IosBottomDock } from './components/IosBottomDock';
+import { IssCockpitCard } from './components/IssCockpitCard';
+import { LidarSiteOverlay } from './components/LidarSiteOverlay';
+import { LocalGroundHud } from './components/LocalGroundHud';
+import { MainInspectionBar } from './components/MainInspectionBar';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { RaceHudOverlay } from './components/RaceHudOverlay';
+import { Steuerungskugel } from './components/Steuerungskugel';
+import { VehicleFrameOverlay } from './components/VehicleFrameOverlay';
+import { WeatherPanel } from './components/WeatherPanel';
+import { YachtJourneyCard } from './components/YachtJourneyCard';
+import { getRaceTrackMeta, loadRaceRecords } from './data/raceTracks';
+import { EarthEngine } from './engine/EarthEngine';
+import { DEFAULT_WIREFRAME_COLOR } from './engine/astronomy';
+import {
+  ContextMenuState,
+  EngineSnapshot,
+  EyeAltitudePreset,
+  LayerToggles,
+  RaceTrackId,
+  TerrainMode,
+} from './types/earth';
+
+const INITIAL_SNAPSHOT: EngineSnapshot = {
+  loaded: false,
+  loadingText: 'Loading global elevation + bathymetry tiles…',
+  errorText: null,
+  mode: 'terrain',
+  magneticPreset: 'twoRing',
+  magneticFlowMode: 'dc',
+  magnetismEnabled: true,
+  magDotScale: 1.0,
+  magLineWidth: 1.0,
+  auroraIntensity: 1.0,
+  auroraMinLatDeg: 62,
+  auroraMaxLatDeg: 74,
+  historyMapId: 'gleason1892',
+  historyMapOpacity: 0.78,
+  cernActive: false,
+  cernMode: 'oneRing',
+  cernVortexTwist: true,
+  cernNullKm: 1920,
+  globeMode: false,
+  flipped: false,
+  flipDeg: 0,
+  flipAxis: 'x',
+  eyeView: true,
+  wasdTarget: 'lighthouse',
+  ride: null,
+  speedValue: '1',
+  timeSpeed: 1,
+  timeSpeedMag: 1,
+  timeDir: 1,
+  simTimeMs: Date.now(),
+  dayOfYear: 1,
+  exaggeration: 101,
+  wireframeColor: DEFAULT_WIREFRAME_COLOR,
+  bandStep: 500,
+  agl: 1000,
+  meshDetail: 1024,
+  autoMeshLod: true,
+  polarityDir: 1,
+  sunLat: 0,
+  sunLon: 0,
+  moonLat: 0,
+  moonLon: 0,
+  moonPhaseName: 'New moon',
+  moonIllumPct: 0,
+  lunarAgeDays: 0,
+  lunarElongDeg: 0,
+  sunMoonSepDeg: 90,
+  obsLat: 27.988,
+  obsLon: 86.925,
+  obsGroundAlt: 8849,
+  obsAlt: 9849,
+  obsLocationLabel: 'Mt. Everest',
+  obsWeather: {
+    status: 'idle',
+    placeName: 'Mt. Everest',
+    lat: 27.988,
+    lon: 86.925,
+    tempC: null,
+    humidityPct: null,
+    pressureHpa: null,
+    windKmh: null,
+    windDirDeg: null,
+    cloudTotalPct: null,
+    wmoCode: null,
+    wmoLabel: 'Weather off',
+    precipKind: 'none',
+  },
+  obsSunAlt: 0,
+  obsSunAz: 180,
+  obsSunDayMin: -20,
+  obsSunDayMax: 45,
+  obsMoonAlt: 0,
+  obsMoonAz: 180,
+  dataMin: -11000,
+  dataMax: 8849,
+  compassDeg: 0,
+  compassHeading: '28.0° 86.9°',
+  compassEastLabel: 'E',
+  compassWestLabel: 'W',
+  camDist: 28,
+  camRotDeg: 0,
+  activePresetLabel: 'Mt. Everest · NW Lighthouse',
+  activeEclipseId: null,
+  layers: {
+    water: true,
+    flatOceans: false,
+    graticule: true,
+    dayNight: true,
+    terminatorLine: false,
+    sunMoon: true,
+    peakLabels: true,
+    cityLabels: true,
+    trenchLabels: true,
+    lidarLabels: true,
+    geoLabels: true,
+    autoCullZoomLabels: true,
+    magLines: false,
+    magDots: true,
+    magRings: true,
+    seaDots: true,
+    seaLines: false,
+    flightRoutes: false,
+    yachtRoutes: false,
+    weatherClouds: false,
+    disasters: false,
+    subseaCables: false,
+    issOrbit: false,
+    historyMap: false,
+    aurora: true,
+    legend: true,
+    seasonalSnow: true,
+    sunTrack: true,
+    coffeeCup: false,
+    secondSunCusp: false,
+    altitudeSlice: true,
+    faceted: false,
+    wireframe: true,
+    navRig: true,
+  },
+  ruler: {
+    active: false,
+    points: [],
+    segmentsKm: [],
+    totalKm: 0,
+  },
+  flight: {
+    activeRouteId: 'nz-europe-dxb',
+    playing: true,
+    speedMult: 250,
+    progress: 0,
+    cockpitView: false,
+    exaggeratedAlt: true,
+    curLat: -37.01,
+    curLon: 174.79,
+    curAltM: 11300,
+    curSpeedKmh: 910,
+    headingDeg: 315,
+    legIndex: 0,
+    legLabel: 'AKL → SIN',
+    totalKm: 20450,
+    flownKm: 0,
+  },
+  yacht: {
+    activeRouteId: 'jules-verne',
+    playing: true,
+    speedMult: 1500,
+    progress: 0,
+    bowView: false,
+    curLat: 48.46,
+    curLon: -5.2,
+    curKnots: 26.8,
+    headingDeg: 198,
+    legIndex: 0,
+    legLabel: 'USH → CAN',
+    totalNm: 26412,
+    sailedNm: 0,
+  },
+  weather: {
+    status: 'idle',
+    lastUpdatedIso: null,
+    errorText: null,
+    playing: true,
+    speedMult: 180,
+    realAltMode: false,
+    showLowClouds: true,
+    showMidClouds: true,
+    showHighClouds: true,
+    showPrecip: true,
+    selectedStationId: 'wx-zurich',
+    stations: [],
+  },
+  disasters: {
+    status: 'idle',
+    lastUpdatedIso: null,
+    errorText: null,
+    showRingOfFire: true,
+    showEarthquakes: true,
+    showVolcanoes: true,
+    selectedId: null,
+    earthquakes: [],
+    volcanoes: [],
+  },
+  localGround: {
+    active: false,
+    status: 'idle',
+    dataSource: 'hd-live',
+    areaLabel: 'Mont Blanc',
+    centerLat: 45.833,
+    centerLon: 6.865,
+    radiusKm: 9,
+    resolutionM: 28,
+    minAltM: 0,
+    maxAltM: 4808,
+    eyeAglM: 28,
+    reliefScale: 1.35,
+    wireframe: false,
+    showRivers: true,
+    showLabels: true,
+    filter: 'all',
+    pinnedOffline: false,
+    features: [],
+    waterwaysCount: 0,
+    savedAreas: [],
+    errorText: null,
+  },
+  cables: {
+    enabled: false,
+    showPulses: false,
+    showStations: true,
+    showTransatlantic: true,
+    showTranspacific: true,
+    showEurasiaAfrica: true,
+    showAmericasPolar: true,
+    seabedMode: true,
+    selectedCableId: null,
+    activeCount: 22,
+  },
+  iss: {
+    active: false,
+    playing: true,
+    cockpitView: false,
+    speedMult: 180,
+    trailEnabled: true,
+    trailColor: '#22d3ee',
+    trailThickness: 2.6,
+    showFutureArc: true,
+    curLat: 39.2,
+    curLon: 18.0,
+    altKm: 408,
+    speedKmh: 27580,
+    headingDeg: 52,
+    orbitCount: 1,
+    trailPoints: 1,
+    isDaylit: true,
+  },
+  race: {
+    active: false,
+    phase: 'idle',
+    trackId: 'antarctica-circle',
+    trackName: 'Antarctic Circle Relief Run',
+    subRouteId: 'antarctica-665',
+    subRoutes: getRaceTrackMeta('antarctica-circle').subRoutes,
+    cameraMode: 'chase15m',
+    zoomDist: 38,
+    isUnderside: false,
+    difficulty: 'standard',
+    steerAssist: true,
+    muted: false,
+    paused: false,
+    countdownNum: 3,
+    elapsedSec: 0,
+    targetTimeSec: 60,
+    bestTimeSec: null,
+    realRecordLabel: '1 Day (24h) = 1 Rev · 665 km/h avg',
+    dayRefLabel: '60s Day = 1 Rev (665 km/h)',
+    progress: 0,
+    distanceTotalKm: 15962,
+    distanceCoveredKm: 0,
+    speedKmh: 0,
+    avgSpeedKmh: 0,
+    refSpeedKmh: 665,
+    boostPct: 100,
+    boosting: false,
+    rank: 1,
+    totalRacers: 4,
+    finishRank: null,
+    isNewRecord: false,
+    curLat: -64.8,
+    curLon: -63.0,
+    curAltM: 0,
+    headingDeg: 90,
+    currentRegionLabel: 'Antarctic Peninsula & Weddell Sector',
+    nearbyContinentHint: 'Ahead-Left: South America',
+    visibleContinents: [],
+    nextCheckpointName: 'Drake Passage Gate',
+    nextCheckpointRegion: 'Antarctic Peninsula',
+    nextCheckpointFact: '',
+    distanceToNextKm: 1200,
+    checkpointsPassed: 0,
+    totalCheckpoints: 9,
+    lastPassedTitle: null,
+    lastPassedFact: null,
+    opponents: [],
+    recordsByTrack: loadRaceRecords(),
+  },
+};
+
+const INITIAL_CONTEXT_MENU: ContextMenuState = {
+  open: false,
+  x: 0,
+  y: 0,
+  hitValid: false,
+  lat: 0,
+  lon: 0,
+  alt: 0,
+  u: 0.5,
+  v: 0.5,
+};
+
+export default function App() {
+  const canvasMountRef = useRef<HTMLDivElement>(null);
+  const labelLayerRef = useRef<HTMLDivElement>(null);
+  const engineRef = useRef<EarthEngine | null>(null);
+
+  const [snap, setSnap] = useState<EngineSnapshot>(INITIAL_SNAPSHOT);
+  const snapRef = useRef<EngineSnapshot>(snap);
+  snapRef.current = snap;
+
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [mainBarVisible, setMainBarVisible] = useState(true);
+  const [bottomNavVisible, setBottomNavVisible] = useState(true);
+  const [activeBottomTab, setActiveBottomTab] = useState<BottomNavTab | null>(null);
+  const [flightHudOpen, setFlightHudOpen] = useState(false);
+  const [yachtHudOpen, setYachtHudOpen] = useState(false);
+  const [weatherPanelOpen, setWeatherPanelOpen] = useState(false);
+  const [issHudOpen, setIssHudOpen] = useState(false);
+  const [kugelOpen, setKugelOpen] = useState<boolean>(
+    () => typeof window !== 'undefined' && window.innerWidth < 768
+  );
+  const [lidarCardOpen, setLidarCardOpen] = useState(true);
+  const [contextMenu, setContextMenu] = useState<ContextMenuState>(INITIAL_CONTEXT_MENU);
+  const [cupSun, setCupSun] = useState({ az: 180, alt: 30 });
+  const [impressumOpen, setImpressumOpen] = useState(false);
+  const [gpsBusy, setGpsBusy] = useState(false);
+  const [gpsError, setGpsError] = useState<string | null>(null);
+  const [nativeFullscreen, setNativeFullscreen] = useState(false);
+  const [theaterFullscreen, setTheaterFullscreen] = useState(false);
+  const isFullscreen = nativeFullscreen || theaterFullscreen;
+
+  useEffect(() => {
+    const onFsChange = () => {
+      const fs = Boolean(document.fullscreenElement);
+      setNativeFullscreen(fs);
+      if (!fs) setTheaterFullscreen(false);
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  const handleToggleFullscreen = useCallback(() => {
+    if (isFullscreen) {
+      setTheaterFullscreen(false);
+      if (document.fullscreenElement && document.exitFullscreen) {
+        void document.exitFullscreen().catch(() => {});
+      }
+      return;
+    }
+    setTheaterFullscreen(true);
+    const el = document.documentElement;
+    if (el.requestFullscreen) {
+      void el.requestFullscreen().catch(() => {
+        // In iframe or restricted context, theaterFullscreen stays active cleanly
+      });
+    }
+  }, [isFullscreen]);
+
+  const handleStartRace = useCallback((trackId?: RaceTrackId, subRouteId?: string) => {
+    setDrawerOpen(false);
+    setActiveBottomTab(null);
+    setFlightHudOpen(false);
+    setYachtHudOpen(false);
+    setWeatherPanelOpen(false);
+    setIssHudOpen(false);
+    setKugelOpen(false);
+    setMainBarVisible(false);
+    engineRef.current?.startRace(trackId, subRouteId);
+  }, []);
+
+  const handleStopRace = useCallback(() => {
+    engineRef.current?.stopRace();
+    setTheaterFullscreen(false);
+    if (document.fullscreenElement && document.exitFullscreen) {
+      void document.exitFullscreen().catch(() => {});
+    }
+    setMainBarVisible(true);
+    setBottomNavVisible(true);
+  }, []);
+
+  const isCompactViewport = () =>
+    typeof window !== 'undefined' && window.innerWidth < 768;
+
+  const toggleDrawer = useCallback(() => {
+    setDrawerOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        setActiveBottomTab(null);
+        if (isCompactViewport()) {
+          setFlightHudOpen(false);
+          setYachtHudOpen(false);
+          setWeatherPanelOpen(false);
+          setIssHudOpen(false);
+        }
+      }
+      return next;
+    });
+  }, []);
+
+  const handleSelectBottomTab = useCallback((tab: BottomNavTab | null) => {
+    setBottomNavVisible(true);
+    setActiveBottomTab(tab);
+    if (tab !== null && isCompactViewport()) {
+      setDrawerOpen(false);
+    }
+  }, []);
+
+  const toggleMainBar = useCallback(() => {
+    setMainBarVisible((prev) => !prev);
+  }, []);
+
+  const toggleBottomNav = useCallback(() => {
+    setBottomNavVisible((prev) => !prev);
+  }, []);
+
+  const toggleKugel = useCallback(() => {
+    setKugelOpen((prev) => !prev);
+  }, []);
+
+  const enterZenMode = useCallback(() => {
+    setActiveBottomTab(null);
+    setBottomNavVisible(false);
+    setDrawerOpen(false);
+    setMainBarVisible(false);
+    setKugelOpen(false);
+  }, []);
+
+  const toggleFlightHud = useCallback(() => {
+    setFlightHudOpen((prev) => {
+      const next = !prev;
+      engineRef.current?.setLayer('flightRoutes', next);
+      if (next) {
+        setYachtHudOpen(false);
+        setIssHudOpen(false);
+        if (isCompactViewport()) {
+          setWeatherPanelOpen(false);
+          setDrawerOpen(false);
+          setActiveBottomTab(null);
+        }
+      }
+      return next;
+    });
+  }, []);
+
+  const toggleYachtHud = useCallback(() => {
+    setYachtHudOpen((prev) => {
+      const next = !prev;
+      engineRef.current?.setLayer('yachtRoutes', next);
+      if (next) {
+        setFlightHudOpen(false);
+        setIssHudOpen(false);
+        if (isCompactViewport()) {
+          setWeatherPanelOpen(false);
+          setDrawerOpen(false);
+          setActiveBottomTab(null);
+        }
+      }
+      return next;
+    });
+  }, []);
+
+  const toggleWeatherPanel = useCallback(() => {
+    setWeatherPanelOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        engineRef.current?.refreshWeather();
+        setIssHudOpen(false);
+        if (isCompactViewport()) {
+          setFlightHudOpen(false);
+          setYachtHudOpen(false);
+          setDrawerOpen(false);
+          setActiveBottomTab(null);
+        }
+      } else {
+        engineRef.current?.setLayer('weatherClouds', false);
+        if (snapRef.current.mode === 'weather') {
+          engineRef.current?.setMode('terrain');
+        }
+      }
+      return next;
+    });
+  }, []);
+
+  const toggleIssHud = useCallback(() => {
+    setIssHudOpen((prev) => {
+      const next = !prev;
+      engineRef.current?.setIssActive(next);
+      if (next) {
+        setFlightHudOpen(false);
+        setYachtHudOpen(false);
+        setWeatherPanelOpen(false);
+        if (isCompactViewport()) {
+          setDrawerOpen(false);
+          setActiveBottomTab(null);
+        }
+      }
+      return next;
+    });
+  }, []);
+
+  const launchYachtRecord = useCallback((routeId: string, bowView = false) => {
+    engineRef.current?.setLayer('yachtRoutes', true);
+    engineRef.current?.selectYachtRoute(routeId);
+    engineRef.current?.setYachtPlaying(true);
+    if (bowView) {
+      engineRef.current?.toggleYachtBowView(true);
+    }
+    setYachtHudOpen(true);
+    setFlightHudOpen(false);
+    setWeatherPanelOpen(false);
+    setIssHudOpen(false);
+    if (isCompactViewport()) {
+      setDrawerOpen(false);
+      setActiveBottomTab(null);
+    }
+  }, []);
+
+  const launchFlightRecord = useCallback((routeId: string, cockpitView = false) => {
+    engineRef.current?.setLayer('flightRoutes', true);
+    engineRef.current?.selectFlightRoute(routeId);
+    engineRef.current?.setFlightPlaying(true);
+    if (cockpitView) {
+      engineRef.current?.toggleFlightCockpitView(true);
+    }
+    setFlightHudOpen(true);
+    setYachtHudOpen(false);
+    setWeatherPanelOpen(false);
+    setIssHudOpen(false);
+    if (isCompactViewport()) {
+      setDrawerOpen(false);
+      setActiveBottomTab(null);
+    }
+  }, []);
+
+  const collapseSecondaryPanelsOnMobile = useCallback(() => {
+    if (!isCompactViewport()) return;
+    setDrawerOpen(false);
+    setActiveBottomTab(null);
+    setFlightHudOpen(false);
+    setYachtHudOpen(false);
+    setWeatherPanelOpen(false);
+    setIssHudOpen(false);
+  }, []);
+
+  const handleToggleMode = useCallback((m: TerrainMode) => {
+    const cur = snapRef.current;
+    const nextMode: TerrainMode = cur.mode === m && m !== 'terrain' ? 'terrain' : m;
+    if (nextMode === 'lidarXray') setLidarCardOpen(true);
+    if (nextMode === 'weather') {
+      setWeatherPanelOpen(true);
+      setFlightHudOpen(false);
+      setYachtHudOpen(false);
+      setIssHudOpen(false);
+    } else if (cur.mode === 'weather' && nextMode === 'terrain') {
+      setWeatherPanelOpen(false);
+      engineRef.current?.setLayer('weatherClouds', false);
+    }
+    engineRef.current?.setMode(nextMode);
+  }, []);
+
+  const handleToggleEyeAltitudePreset = useCallback(
+    (p: EyeAltitudePreset) => {
+      const cur = snapRef.current;
+      const presetAgl =
+        p === 'localDetail'
+          ? 28
+          : p === 'ground'
+            ? 0
+            : p === 'lighthouse'
+              ? 1000
+              : p === 'airliner'
+                ? 10000
+                : 400000;
+      const isActive =
+        p === 'localDetail'
+          ? cur.localGround.active
+          : !cur.localGround.active &&
+            cur.eyeView &&
+            Math.abs(cur.agl - presetAgl) < (presetAgl >= 10000 ? 1500 : 120);
+
+      if (isActive) {
+        if (p === 'localDetail') engineRef.current?.exitLocalGroundExplorer();
+        else engineRef.current?.toggleEyeView(false);
+        return;
+      }
+
+      if (p === 'localDetail') collapseSecondaryPanelsOnMobile();
+      engineRef.current?.setEyeAltitudePreset(p);
+    },
+    [collapseSecondaryPanelsOnMobile]
+  );
+
+  const handleToggleFlightCockpitView = useCallback(() => {
+    const next = !snapRef.current.flight.cockpitView;
+    if (next) {
+      engineRef.current?.setLayer('flightRoutes', true);
+      engineRef.current?.setFlightPlaying(true);
+      setFlightHudOpen(true);
+      setYachtHudOpen(false);
+      setIssHudOpen(false);
+    }
+    engineRef.current?.toggleFlightCockpitView(next);
+  }, []);
+
+  const handleToggleYachtBowView = useCallback(() => {
+    const next = !snapRef.current.yacht.bowView;
+    if (next) {
+      engineRef.current?.setLayer('yachtRoutes', true);
+      engineRef.current?.setYachtPlaying(true);
+      setYachtHudOpen(true);
+      setFlightHudOpen(false);
+      setIssHudOpen(false);
+    }
+    engineRef.current?.toggleYachtBowView(next);
+  }, []);
+
+  const handleToggleIssCupola = useCallback(() => {
+    const next = !snapRef.current.iss.cockpitView;
+    if (next) {
+      engineRef.current?.setIssActive(true);
+      setIssHudOpen(true);
+      setFlightHudOpen(false);
+      setYachtHudOpen(false);
+      setWeatherPanelOpen(false);
+    }
+    engineRef.current?.toggleIssCockpitView(next);
+  }, []);
+
+  const handleFocusIssOverview = useCallback(
+    (subject: 'flights' | 'yachts' | 'iss' | 'cables' | 'weather' | 'disasters') => {
+      if (subject === 'flights') {
+        engineRef.current?.setLayer('flightRoutes', true);
+        setFlightHudOpen(true);
+        setYachtHudOpen(false);
+        setIssHudOpen(false);
+      } else if (subject === 'yachts') {
+        engineRef.current?.setLayer('yachtRoutes', true);
+        setYachtHudOpen(true);
+        setFlightHudOpen(false);
+        setIssHudOpen(false);
+      } else if (subject === 'iss') {
+        engineRef.current?.setIssActive(true);
+        setIssHudOpen(true);
+        setFlightHudOpen(false);
+        setYachtHudOpen(false);
+        setWeatherPanelOpen(false);
+      } else if (subject === 'cables') {
+        engineRef.current?.setLayer('subseaCables', true);
+      } else if (subject === 'weather') {
+        engineRef.current?.setLayer('weatherClouds', true);
+        if (snapRef.current.weather.status === 'idle') {
+          engineRef.current?.refreshWeather();
+        }
+        setWeatherPanelOpen(true);
+        setFlightHudOpen(false);
+        setYachtHudOpen(false);
+        setIssHudOpen(false);
+      } else if (subject === 'disasters') {
+        engineRef.current?.setLayer('disasters', true);
+      }
+      engineRef.current?.focusIssOverview(subject);
+    },
+    []
+  );
+
+  const handleUseMyGps = useCallback(() => {
+    setGpsError(null);
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setGpsError('GPS geolocation is unavailable in this browser. Pick a city or tap anywhere on the map.');
+      return;
+    }
+    setGpsBusy(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setGpsBusy(false);
+        setGpsError(null);
+        collapseSecondaryPanelsOnMobile();
+        void engineRef.current?.enterLocalGroundExplorer(
+          pos.coords.latitude,
+          pos.coords.longitude,
+          'My GPS Area'
+        );
+      },
+      (err) => {
+        setGpsBusy(false);
+        setGpsError(
+          err.code === err.PERMISSION_DENIED
+            ? 'Location permission denied. Allow GPS access or select any place to inspect its HD ground terrain.'
+            : 'Unable to determine GPS position right now.'
+        );
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
+    );
+  }, [collapseSecondaryPanelsOnMobile]);
+
+  useEffect(() => {
+    const mount = canvasMountRef.current;
+    const labels = labelLayerRef.current;
+    if (!mount || !labels) return;
+
+    const engine = new EarthEngine(mount, labels, {
+      onSnapshot: (next) => setSnap(next),
+      onContextMenu: (menu) => setContextMenu(menu),
+      onToggleMenuShortcut: () => setDrawerOpen((prev) => !prev),
+      onCupCanvasUpdate: (az, alt) => setCupSun({ az, alt }),
+    });
+    engineRef.current = engine;
+
+    return () => {
+      engine.dispose();
+      engineRef.current = null;
+    };
+  }, []);
+
+  const closeMenu = useCallback(() => {
+    setContextMenu((prev) => (prev.open ? { ...prev, open: false } : prev));
+  }, []);
+
+  return (
+    <div className="relative w-screen h-screen overflow-hidden bg-[#03050a] select-none">
+      {/* Isolated WebGL canvas mount */}
+      <div ref={canvasMountRef} className="fixed inset-0 w-full h-full" />
+
+      {/* Projected 3D map labels */}
+      <div ref={labelLayerRef} className="fixed inset-0 pointer-events-none z-10 overflow-hidden" />
+
+      {/* Cockpit Windshield Struts / Yacht Bow Frame / Circular ISS Cupola Overlay */}
+      <VehicleFrameOverlay
+        flight={snap.flight}
+        yacht={snap.yacht}
+        iss={snap.iss}
+        globeMode={snap.globeMode}
+      />
+
+      {/* Loading / error overlay */}
+      {(!snap.loaded || snap.errorText) && (
+        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#03050a]/95 px-6 text-center">
+          <div className="text-lg font-semibold text-slate-100">
+            {snap.errorText ? 'Unable to load elevation tiles' : snap.loadingText}
+          </div>
+          {snap.errorText && (
+            <p className="mt-2 max-w-md text-xs text-rose-300">{snap.errorText}</p>
+          )}
+        </div>
+      )}
+
+      {/* All Settings · Earth Disk Controller Drawer */}
+      <ControlDrawer
+        open={drawerOpen}
+        hideCollapsedHandle={true}
+        onToggleOpen={toggleDrawer}
+        snap={snap}
+        flightHudOpen={flightHudOpen}
+        yachtHudOpen={yachtHudOpen}
+        weatherPanelOpen={weatherPanelOpen}
+        issHudOpen={issHudOpen}
+        kugelOpen={kugelOpen}
+        mainBarVisible={mainBarVisible}
+        bottomNavVisible={bottomNavVisible}
+        onToggleKugel={toggleKugel}
+        onToggleMainBar={toggleMainBar}
+        onToggleBottomNav={toggleBottomNav}
+        onZenMode={enterZenMode}
+        onSelectBottomTab={handleSelectBottomTab}
+        onTogglePointWeather={() => engineRef.current?.togglePointWeather()}
+        onApplySphere={(dx, dy, dz, mode, sp, dt) =>
+          engineRef.current?.applySphereControl(dx, dy, dz, mode, sp, dt)
+        }
+        onSetWasdTarget={(t) => engineRef.current?.setWasdTarget(t)}
+        onToggleEyeAltitudePreset={handleToggleEyeAltitudePreset}
+        onSetZoomDistance={(d) => engineRef.current?.setCameraZoomDistance(d)}
+        onZoomStep={(f) => engineRef.current?.zoomByFactor(f)}
+        onSetDiskRotationDeg={(deg) => engineRef.current?.setDiskRotationDeg(deg)}
+        onRotateStep={(deg) => engineRef.current?.rotateByDeg(deg)}
+        onSetDiskFlipDeg={(deg) => engineRef.current?.setDiskFlipDeg(deg)}
+        onFlipStep={(delta) => engineRef.current?.flipByDeg(delta)}
+        onSetFlipAxis={(ax) => engineRef.current?.setFlipAxis(ax)}
+        onNudgeWasd={(code, fast) => engineRef.current?.nudgeWasd(code, fast)}
+        onVirtualKey={(code, down) => engineRef.current?.setVirtualKey(code, down)}
+        onSelectFlightRoute={(id) => engineRef.current?.selectFlightRoute(id)}
+        onSelectYachtRoute={(id) => engineRef.current?.selectYachtRoute(id)}
+        onToggleCockpitView={handleToggleFlightCockpitView}
+        onToggleBowView={handleToggleYachtBowView}
+        onRefreshWeather={() => engineRef.current?.refreshWeather()}
+        onSetWeatherFilters={(f) => engineRef.current?.setWeatherFilters(f)}
+        onSetWeatherRealAlt={(ra) => engineRef.current?.setWeatherRealAlt(ra)}
+        onSetTimePlayback={(action) => engineRef.current?.setTimePlayback(action)}
+        onSetTimeWarpSpeed={(mag, dir) => engineRef.current?.setTimeWarpSpeed(mag, dir)}
+        onJumpHours={(h) => engineRef.current?.jumpHours(h)}
+        onJumpYears={(y) => engineRef.current?.jumpYears(y)}
+        onSetYearDate={(iso) => engineRef.current?.setSimYearDate(iso)}
+        onStartCelestialMotion={(k) => engineRef.current?.startCelestialMotion(k)}
+        onNow={() => engineRef.current?.setNow()}
+        onDayOfYear={(d) => engineRef.current?.setDayOfYear(d)}
+        onSeason={(s) => engineRef.current?.setSeason(s)}
+        onStartRide={(m) => engineRef.current?.startRide(m)}
+        onStopRide={() => engineRef.current?.stopRide()}
+        onToggleFlightHud={toggleFlightHud}
+        onToggleYachtHud={toggleYachtHud}
+        onToggleWeatherPanel={toggleWeatherPanel}
+        onToggleIssHud={toggleIssHud}
+        onToggleIssCupola={handleToggleIssCupola}
+        onFocusIssOverview={handleFocusIssOverview}
+        onSetIssPlaying={(pl) => engineRef.current?.setIssPlaying(pl)}
+        onSetIssSpeed={(sp) => engineRef.current?.setIssSpeed(sp)}
+        onSetIssTrailEnabled={(en) => engineRef.current?.setIssTrailEnabled(en)}
+        onSetIssTrailColor={(hex) => engineRef.current?.setIssTrailColor(hex)}
+        onSetIssTrailThickness={(px) => engineRef.current?.setIssTrailThickness(px)}
+        onSetIssShowFutureArc={(sh) => engineRef.current?.setIssShowFutureArc(sh)}
+        onClearIssTrail={() => engineRef.current?.clearIssTrail()}
+        onSetSubseaCableOptions={(opts) => engineRef.current?.setSubseaCableOptions(opts)}
+        onFocusSubseaCable={(id) => engineRef.current?.focusSubseaCable(id)}
+        onInspectBottomCables={() => engineRef.current?.inspectBottomSeabedCables()}
+        onToggleRuler={() => engineRef.current?.setRulerActive(!snapRef.current.ruler.active)}
+        onTraceCableOnRuler={(id) => engineRef.current?.traceCableOnRuler(id)}
+        onLaunchYachtRecord={launchYachtRecord}
+        onLaunchFlightRecord={launchFlightRecord}
+        onSelectPlace={(id) => {
+          setLidarCardOpen(true);
+          engineRef.current?.goToPlace(id);
+        }}
+        onApplyPreset={(id) => {
+          if (id === 'localGroundHd') collapseSecondaryPanelsOnMobile();
+          engineRef.current?.applyPreset(id);
+        }}
+        onSelectEclipse={(eclipse) => engineRef.current?.goToEclipse(eclipse)}
+        onJumpLunarPhase={(elongDeg, offsetDays, lookAtSky) =>
+          engineRef.current?.jumpToLunarPhase(elongDeg, offsetDays, lookAtSky)
+        }
+        onSetMode={handleToggleMode}
+        onSetMagnetismEnabled={(en) => engineRef.current?.setMagnetismEnabled(en)}
+        onSetMagneticPreset={(p) => engineRef.current?.setMagneticPreset(p)}
+        onSetMagneticFlowMode={(fm) => engineRef.current?.setMagneticFlowMode(fm)}
+        onSetMagDotScale={(s) => engineRef.current?.setMagDotScale(s)}
+        onSetMagLineWidth={(w) => engineRef.current?.setMagLineWidth(w)}
+        onSetAuroraIntensity={(v) => engineRef.current?.setAuroraIntensity(v)}
+        onSetHistoryMap={(id) => engineRef.current?.setHistoryMap(id)}
+        onSetHistoryMapOpacity={(op) => engineRef.current?.setHistoryMapOpacity(op)}
+        onFocusHistoryLandmark={(lat, lon, lbl) =>
+          engineRef.current?.focusHistoryLandmark(lat, lon, lbl)
+        }
+        onSetCernActive={(en) => engineRef.current?.setCernActive(en)}
+        onSetCernMode={(m) => engineRef.current?.setCernMode(m)}
+        onSetExaggeration={(v) => engineRef.current?.setExaggeration(v)}
+        onSetBandStep={(v) => engineRef.current?.setBandStep(v)}
+        onSetMeshDetail={(d) => engineRef.current?.setMeshDetail(d)}
+        onSetAutoMeshLod={(en) => engineRef.current?.setAutoMeshLod(en)}
+        onSetWireframeColor={(hex) => engineRef.current?.setWireframeColor(hex)}
+        onSetAgl={(v) => engineRef.current?.setAgl(v)}
+        onSetLayer={(k: keyof LayerToggles, val) => {
+          engineRef.current?.setLayer(k, val);
+          if (k === 'flightRoutes') setFlightHudOpen(Boolean(val));
+          if (k === 'yachtRoutes') setYachtHudOpen(Boolean(val));
+          if (k === 'issOrbit') setIssHudOpen(Boolean(val));
+          if (k === 'weatherClouds') {
+            if (val) {
+              setWeatherPanelOpen(true);
+              if (snap.weather.status === 'idle') engineRef.current?.refreshWeather();
+            } else {
+              setWeatherPanelOpen(false);
+            }
+          }
+        }}
+        onToggleFlip={() => engineRef.current?.toggleFlip()}
+        onToggleGlobe={() => engineRef.current?.toggleGlobe()}
+        onGlobeBodyView={(w) => engineRef.current?.setGlobeBodyView(w)}
+        onCameraPresetView={(v) => engineRef.current?.setCameraPresetView(v)}
+        onToggleEyeView={() => engineRef.current?.toggleEyeView()}
+        onReversePolarity={() => engineRef.current?.reversePolarity()}
+        onOpenImpressum={() => setImpressumOpen(true)}
+        onRefreshDisasters={() => engineRef.current?.refreshDisasters()}
+        onSetDisasterFilters={(opts) => engineRef.current?.setDisasterFilters(opts)}
+        onSelectDisaster={(id) => engineRef.current?.selectDisaster(id)}
+        onFocusRingOfFire={() => engineRef.current?.focusRingOfFire()}
+        onUseMyGps={handleUseMyGps}
+        gpsBusy={gpsBusy}
+      />
+
+      {/* Compact Top Info Bar: Jump, Weather Icon & Temp, Time/Day-Night, NPC Elev & Coords */}
+      {!snap.race.active && !isFullscreen && (
+        <MainInspectionBar
+          snap={snap}
+          visible={mainBarVisible}
+          onShow={() => setMainBarVisible(true)}
+          onHide={() => setMainBarVisible(false)}
+          onSelectPlace={(id) => {
+            setLidarCardOpen(true);
+            engineRef.current?.goToPlace(id);
+          }}
+          onToggleEyeView={() => engineRef.current?.toggleEyeView()}
+          onToggleEyeAltitudePreset={handleToggleEyeAltitudePreset}
+          onToggleMode={handleToggleMode}
+          onToggleGlobe={() => engineRef.current?.toggleGlobe()}
+          onToggleFlip={() => engineRef.current?.toggleFlip()}
+          onCameraPresetView={(v) => engineRef.current?.setCameraPresetView(v)}
+          onGlobeBodyView={(w) => engineRef.current?.setGlobeBodyView(w)}
+          onUseMyGps={handleUseMyGps}
+          gpsBusy={gpsBusy}
+          onUndoRuler={() => engineRef.current?.undoRulerPoint()}
+          onFinishRulerPlacing={() => engineRef.current?.setRulerActive(false)}
+          onClearRuler={() => engineRef.current?.clearRuler()}
+          onTogglePointWeather={() => engineRef.current?.togglePointWeather()}
+        />
+      )}
+
+      {/* iOS-Style Full-Width Bottom Navbar & Expandable Horizontal Control Trays */}
+      {!isFullscreen && (
+      <IosBottomDock
+        visible={bottomNavVisible}
+        activeTab={activeBottomTab}
+        drawerOpen={drawerOpen}
+        snap={snap}
+        flightHudOpen={flightHudOpen}
+        yachtHudOpen={yachtHudOpen}
+        weatherPanelOpen={weatherPanelOpen}
+        issHudOpen={issHudOpen}
+        kugelOpen={kugelOpen}
+        mainBarVisible={mainBarVisible}
+        onSelectTab={handleSelectBottomTab}
+        onToggleDrawer={toggleDrawer}
+        onToggleKugel={toggleKugel}
+        onToggleMainBar={toggleMainBar}
+        onHideNavbar={() => setBottomNavVisible(false)}
+        onShowNavbar={() => setBottomNavVisible(true)}
+        onToggleMode={handleToggleMode}
+        onToggleEyeView={() => engineRef.current?.toggleEyeView()}
+        onToggleEyeAltitudePreset={handleToggleEyeAltitudePreset}
+        onToggleGlobe={() => engineRef.current?.toggleGlobe()}
+        onToggleFlip={() => engineRef.current?.toggleFlip()}
+        onCameraPresetView={(v) => engineRef.current?.setCameraPresetView(v)}
+        onGlobeBodyView={(w) => engineRef.current?.setGlobeBodyView(w)}
+        onSetWasdTarget={(t) => engineRef.current?.setWasdTarget(t)}
+        onSetAgl={(v) => engineRef.current?.setAgl(v)}
+        onSetExaggeration={(v) => engineRef.current?.setExaggeration(v)}
+        onSetBandStep={(v) => engineRef.current?.setBandStep(v)}
+        onSetMeshDetail={(d) => engineRef.current?.setMeshDetail(d)}
+        onSetAutoMeshLod={(en) => engineRef.current?.setAutoMeshLod(en)}
+        onSetWireframeColor={(hex) => engineRef.current?.setWireframeColor(hex)}
+        onSetLayer={(k: keyof LayerToggles, val) => {
+          engineRef.current?.setLayer(k, val);
+          if (k === 'flightRoutes') setFlightHudOpen(Boolean(val));
+          if (k === 'yachtRoutes') setYachtHudOpen(Boolean(val));
+          if (k === 'issOrbit') setIssHudOpen(Boolean(val));
+          if (k === 'weatherClouds') {
+            if (val) {
+              setWeatherPanelOpen(true);
+              if (snap.weather.status === 'idle') engineRef.current?.refreshWeather();
+            } else {
+              setWeatherPanelOpen(false);
+            }
+          }
+        }}
+        onSetSubseaCableOptions={(opts) => engineRef.current?.setSubseaCableOptions(opts)}
+        onInspectBottomCables={() => engineRef.current?.inspectBottomSeabedCables()}
+        onToggleRuler={() => engineRef.current?.setRulerActive(!snapRef.current.ruler.active)}
+        onFocusRingOfFire={() => engineRef.current?.focusRingOfFire()}
+        onToggleFlightHud={toggleFlightHud}
+        onToggleYachtHud={toggleYachtHud}
+        onToggleWeatherPanel={toggleWeatherPanel}
+        onToggleIssHud={toggleIssHud}
+        onToggleCockpitView={handleToggleFlightCockpitView}
+        onToggleBowView={handleToggleYachtBowView}
+        onToggleIssCupola={handleToggleIssCupola}
+        onSelectFlightRoute={(id) => engineRef.current?.selectFlightRoute(id)}
+        onSelectYachtRoute={(id) => engineRef.current?.selectYachtRoute(id)}
+        onSetIssTrailEnabled={(en) => engineRef.current?.setIssTrailEnabled(en)}
+        onFocusIssOverview={handleFocusIssOverview}
+        onSetMagnetismEnabled={(en) => engineRef.current?.setMagnetismEnabled(en)}
+        onSetMagneticPreset={(p) => engineRef.current?.setMagneticPreset(p)}
+        onSetMagneticFlowMode={(fm) => engineRef.current?.setMagneticFlowMode(fm)}
+        onReversePolarity={() => engineRef.current?.reversePolarity()}
+        onSetMagDotScale={(s) => engineRef.current?.setMagDotScale(s)}
+        onSetMagLineWidth={(w) => engineRef.current?.setMagLineWidth(w)}
+        onSetAuroraIntensity={(v) => engineRef.current?.setAuroraIntensity(v)}
+        onSetCernActive={(en) => engineRef.current?.setCernActive(en)}
+        onSetCernMode={(m) => engineRef.current?.setCernMode(m)}
+        onSetHistoryMap={(id) => engineRef.current?.setHistoryMap(id)}
+        onSetHistoryMapOpacity={(op) => engineRef.current?.setHistoryMapOpacity(op)}
+        onStartRide={(m) => engineRef.current?.startRide(m)}
+        onStopRide={() => engineRef.current?.stopRide()}
+        onToggleSunMoon={(en) => engineRef.current?.setLayer('sunMoon', en)}
+        onToggleSecondSun={(en) => engineRef.current?.setLayer('secondSunCusp', en)}
+        onSetTimeWarpSpeed={(mag, dir) => engineRef.current?.setTimeWarpSpeed(mag, dir)}
+        onSetTimePlayback={(action) => engineRef.current?.setTimePlayback(action)}
+        onJumpHours={(h) => engineRef.current?.jumpHours(h)}
+        onJumpYears={(y) => engineRef.current?.jumpYears(y)}
+        onSetYearDate={(iso) => engineRef.current?.setSimYearDate(iso)}
+        onStartCelestialMotion={(k) => engineRef.current?.startCelestialMotion(k)}
+        onNow={() => engineRef.current?.setNow()}
+        onDayOfYear={(d) => engineRef.current?.setDayOfYear(d)}
+        onSeason={(s) => engineRef.current?.setSeason(s)}
+        onNudgeWasd={(code, fast) => engineRef.current?.nudgeWasd(code, fast)}
+        onVirtualKey={(code, down) => engineRef.current?.setVirtualKey(code, down)}
+        onSetZoomDistance={(d) => engineRef.current?.setCameraZoomDistance(d)}
+        onZoomStep={(f) => engineRef.current?.zoomByFactor(f)}
+        onSetDiskRotationDeg={(deg) => engineRef.current?.setDiskRotationDeg(deg)}
+        onRotateStep={(deg) => engineRef.current?.rotateByDeg(deg)}
+        onSetDiskFlipDeg={(deg) => engineRef.current?.setDiskFlipDeg(deg)}
+        onFlipStep={(delta) => engineRef.current?.flipByDeg(delta)}
+        onSetFlipAxis={(axis) => engineRef.current?.setFlipAxis(axis)}
+        onApplySphere={(dx, dy, dz, mode, sp, dt) =>
+          engineRef.current?.applySphereControl(dx, dy, dz, mode, sp, dt)
+        }
+        onOpenImpressum={() => setImpressumOpen(true)}
+        onZenMode={enterZenMode}
+        isFullscreen={isFullscreen}
+        onToggleFullscreen={handleToggleFullscreen}
+        onStartRace={handleStartRace}
+        onStopRace={handleStopRace}
+        onSetRaceCameraMode={(m) => engineRef.current?.setRaceCameraMode(m)}
+        onSetRaceDifficulty={(d) => engineRef.current?.setRaceDifficulty(d)}
+        onSetRaceSteerAssist={(en) => engineRef.current?.setRaceSteerAssist(en)}
+        onFocusHistoryLandmark={(lat, lon, lbl) =>
+          engineRef.current?.focusHistoryLandmark(lat, lon, lbl)
+        }
+      />
+      )}
+
+      {/* Floating 3D XYZ Steuerungskugel (Default On for Mobile, Optional in Move/All Settings on Desktop) */}
+      <Steuerungskugel
+        open={kugelOpen}
+        variant="floating"
+        snap={snap}
+        onClose={() => setKugelOpen(false)}
+        onApplySphere={(dx, dy, dz, mode, sp, dt) =>
+          engineRef.current?.applySphereControl(dx, dy, dz, mode, sp, dt)
+        }
+        onRotateStep={(deg) => engineRef.current?.rotateByDeg(deg)}
+        onSetDiskRotationDeg={(deg) => engineRef.current?.setDiskRotationDeg(deg)}
+        onSetWasdTarget={(t) => engineRef.current?.setWasdTarget(t)}
+        onFocusIssOverview={handleFocusIssOverview}
+        onResetTop={() => {
+          engineRef.current?.setDiskRotationDeg(0);
+          engineRef.current?.setCameraPresetView('top');
+        }}
+      />
+
+      {/* Commercial Long-Haul Flight Corridors & Cockpit View Card */}
+      {flightHudOpen && (
+        <FlightCockpitCard
+          flight={snap.flight}
+          globeMode={snap.globeMode}
+          rightDockOpen={false}
+          onClose={() => {
+            engineRef.current?.setLayer('flightRoutes', false);
+            setFlightHudOpen(false);
+          }}
+          onSelectRoute={(id) => engineRef.current?.selectFlightRoute(id)}
+          onSetPlaying={(pl) => engineRef.current?.setFlightPlaying(pl)}
+          onSetSpeed={(sp) => engineRef.current?.setFlightSpeed(sp)}
+          onSetProgress={(p) => engineRef.current?.setFlightProgress(p)}
+          onSetAltitudeMode={(ex) => engineRef.current?.setFlightAltitudeMode(ex)}
+          onToggleCockpitView={handleToggleFlightCockpitView}
+          onFocusIssOverview={() => handleFocusIssOverview('flights')}
+          onToggleGlobe={() => engineRef.current?.toggleGlobe()}
+        />
+      )}
+
+      {/* World-Record Yacht Voyages & Front-of-Boat Bow View Card */}
+      {yachtHudOpen && !flightHudOpen && (
+        <YachtJourneyCard
+          yacht={snap.yacht}
+          globeMode={snap.globeMode}
+          rightDockOpen={false}
+          onClose={() => {
+            engineRef.current?.setLayer('yachtRoutes', false);
+            setYachtHudOpen(false);
+          }}
+          onSelectRoute={(id) => engineRef.current?.selectYachtRoute(id)}
+          onSetPlaying={(pl) => engineRef.current?.setYachtPlaying(pl)}
+          onSetSpeed={(sp) => engineRef.current?.setYachtSpeed(sp)}
+          onSetProgress={(p) => engineRef.current?.setYachtProgress(p)}
+          onToggleBowView={handleToggleYachtBowView}
+          onFocusIssOverview={() => handleFocusIssOverview('yachts')}
+          onToggleGlobe={() => engineRef.current?.toggleGlobe()}
+        />
+      )}
+
+      {/* ISS Orbital Ride, Persistent Ground-Track Trail & Circular Cupola Deck */}
+      {issHudOpen && !flightHudOpen && !yachtHudOpen && !weatherPanelOpen && (
+        <IssCockpitCard
+          iss={snap.iss}
+          globeMode={snap.globeMode}
+          rightDockOpen={false}
+          onClose={() => {
+            engineRef.current?.setIssActive(false);
+            setIssHudOpen(false);
+          }}
+          onSetPlaying={(pl) => engineRef.current?.setIssPlaying(pl)}
+          onSetSpeed={(sp) => engineRef.current?.setIssSpeed(sp)}
+          onSetTrailEnabled={(en) => engineRef.current?.setIssTrailEnabled(en)}
+          onSetTrailColor={(hex) => engineRef.current?.setIssTrailColor(hex)}
+          onSetTrailThickness={(px) => engineRef.current?.setIssTrailThickness(px)}
+          onSetShowFutureArc={(sh) => engineRef.current?.setIssShowFutureArc(sh)}
+          onClearTrail={() => engineRef.current?.clearIssTrail()}
+          onToggleCockpitView={handleToggleIssCupola}
+          onFocusIssOverview={() => handleFocusIssOverview('iss')}
+          onToggleGlobe={() => engineRef.current?.toggleGlobe()}
+        />
+      )}
+
+      {/* Live Global Weather, 3D Cloud Forms & Precipitation Navigation Panel */}
+      {weatherPanelOpen && (
+        <WeatherPanel
+          weather={snap.weather}
+          globeMode={snap.globeMode}
+          rightDockOpen={false}
+          flightHudOpen={flightHudOpen || yachtHudOpen || issHudOpen}
+          onClose={() => {
+            engineRef.current?.setLayer('weatherClouds', false);
+            setWeatherPanelOpen(false);
+          }}
+          onRefresh={() => engineRef.current?.refreshWeather()}
+          onSetPlaying={(pl) => engineRef.current?.setWeatherPlaying(pl)}
+          onSetSpeed={(sp) => engineRef.current?.setWeatherSpeed(sp)}
+          onSetRealAlt={(ra) => engineRef.current?.setWeatherRealAlt(ra)}
+          onSetFilters={(f) => engineRef.current?.setWeatherFilters(f)}
+          onSelectStation={(id) => engineRef.current?.selectWeatherStation(id)}
+          onFocusIssOverview={() => handleFocusIssOverview('weather')}
+          onToggleGlobe={() => engineRef.current?.toggleGlobe()}
+        />
+      )}
+
+      {/* Selected Earthquake or Volcano Detail Card */}
+      {(() => {
+        if (
+          !snap.layers.disasters ||
+          !snap.disasters.selectedId ||
+          flightHudOpen ||
+          yachtHudOpen ||
+          weatherPanelOpen ||
+          issHudOpen
+        ) {
+          return null;
+        }
+        const selectedDisaster =
+          snap.disasters.earthquakes.find((e) => e.id === snap.disasters.selectedId) ??
+          snap.disasters.volcanoes.find((v) => v.id === snap.disasters.selectedId) ??
+          null;
+        if (!selectedDisaster) return null;
+        return (
+          <DisasterDetailCard
+            event={selectedDisaster}
+            globeMode={snap.globeMode}
+            rightDockOpen={false}
+            onClose={() => engineRef.current?.selectDisaster(null, false)}
+            onFocusEvent={(id) => engineRef.current?.selectDisaster(id, true)}
+            onToggleGlobe={() => engineRef.current?.toggleGlobe()}
+          />
+        );
+      })()}
+
+      {/* Detailed LiDAR Bare-Earth Scenery & Findings Overlay */}
+      {snap.mode === 'lidarXray' && lidarCardOpen && !flightHudOpen && !yachtHudOpen && !weatherPanelOpen && !issHudOpen && (
+        <LidarSiteOverlay
+          obsLat={snap.obsLat}
+          obsLon={snap.obsLon}
+          eyeView={snap.eyeView}
+          globeMode={snap.globeMode}
+          rightDockOpen={false}
+          onSelectSite={(id) => engineRef.current?.goToPlace(id)}
+          onToggleEyeView={() => engineRef.current?.toggleEyeView()}
+          onClose={() => setLidarCardOpen(false)}
+        />
+      )}
+
+      {/* CERN Large Hadron Collider Magnetic Ring Mode Switcher */}
+      {snap.cernActive && snap.mode !== 'lidarXray' && !flightHudOpen && !yachtHudOpen && !weatherPanelOpen && !issHudOpen && (
+        <CernLhcCard
+          cernMode={snap.cernMode}
+          magneticFlowMode={snap.magneticFlowMode}
+          polarityDir={snap.polarityDir}
+          cernVortexTwist={snap.cernVortexTwist}
+          cernNullKm={snap.cernNullKm}
+          rightDockOpen={false}
+          onSetCernMode={(m) => engineRef.current?.setCernMode(m)}
+          onSetMagneticFlowMode={(fm) => engineRef.current?.setMagneticFlowMode(fm)}
+          onToggleVortexTwist={(en) => engineRef.current?.setCernVortexTwist(en)}
+          onReversePolarity={() => engineRef.current?.reversePolarity()}
+          onHideCern={() => engineRef.current?.setCernActive(false)}
+        />
+      )}
+
+      {/* Compass, Dynamic Legend & Cup Caustic */}
+      {!snap.race.active && !isFullscreen && (
+        <CompassAndLegend
+          snap={snap}
+          cupSun={cupSun}
+          rightDockOpen={false}
+          getMinimapCanvas={() => engineRef.current?.getMinimapCanvas() ?? null}
+          onCloseCoffeeCup={() => engineRef.current?.setLayer('coffeeCup', false)}
+          onCloseLegend={() => engineRef.current?.setLayer('legend', false)}
+        />
+      )}
+
+      {/* Non-race Fullscreen Exit Floating Button */}
+      {isFullscreen && !snap.race.active && (
+        <button
+          type="button"
+          onClick={handleToggleFullscreen}
+          className="fixed top-3 right-3 z-40 px-3 py-1.5 rounded-lg bg-[#060b16]/90 border border-amber-400/70 text-xs font-semibold text-amber-200 hover:bg-slate-800 cursor-pointer shadow-xl"
+        >
+          Exit Fullscreen
+        </button>
+      )}
+
+      {/* Playful 1-Minute World Geography Race HUD */}
+      <RaceHudOverlay
+        race={snap.race}
+        isFullscreen={isFullscreen}
+        onToggleFullscreen={handleToggleFullscreen}
+        onStartRace={handleStartRace}
+        onStopRace={handleStopRace}
+        onRestartRace={() => engineRef.current?.restartRace()}
+        onSetSubRoute={(id) => engineRef.current?.setRaceSubRoute(id)}
+        onSetCameraMode={(m) => engineRef.current?.setRaceCameraMode(m)}
+        onSetDifficulty={(d) => engineRef.current?.setRaceDifficulty(d)}
+        onSetSteerAssist={(en) => engineRef.current?.setRaceSteerAssist(en)}
+        onSetMuted={(mu) => engineRef.current?.setRaceMuted(mu)}
+        onSetPaused={(p) => engineRef.current?.setRacePaused(p)}
+        onResetLook={() => engineRef.current?.resetRaceLook()}
+        onVirtualControls={(st, th, bs) =>
+          engineRef.current?.setRaceVirtualControls(st, th, bs)
+        }
+      />
+
+      {/* Right-Click Spatial & Side-Expanding Context Menu */}
+      <ContextMenu
+        menu={contextMenu}
+        snap={snap}
+        drawerOpen={drawerOpen}
+        mainBarVisible={mainBarVisible}
+        bottomNavVisible={bottomNavVisible}
+        activeBottomTab={activeBottomTab}
+        flightHudOpen={flightHudOpen}
+        yachtHudOpen={yachtHudOpen}
+        weatherPanelOpen={weatherPanelOpen}
+        issHudOpen={issHudOpen}
+        kugelOpen={kugelOpen}
+        onClose={closeMenu}
+        onMoveLighthouse={(u, v) => engineRef.current?.setObserverFromUV(u, v)}
+        onStartRuler={(lat, lon, alt) => engineRef.current?.startRulerAt(lat, lon, alt)}
+        onMeasureFromLighthouse={(lat, lon, alt) =>
+          engineRef.current?.measureFromLighthouseTo(lat, lon, alt)
+        }
+        onAddWaypoint={(lat, lon, alt) => engineRef.current?.addRulerWaypoint(lat, lon, alt)}
+        onUndoWaypoint={() => engineRef.current?.undoRulerPoint()}
+        onClearRuler={() => engineRef.current?.clearRuler()}
+        onToggleMode={handleToggleMode}
+        onSetExaggeration={(v) => engineRef.current?.setExaggeration(v)}
+        onSetBandStep={(v) => engineRef.current?.setBandStep(v)}
+        onSetMeshDetail={(d) => engineRef.current?.setMeshDetail(d)}
+        onSetAutoMeshLod={(en) => engineRef.current?.setAutoMeshLod(en)}
+        onSetWireframeColor={(hex) => engineRef.current?.setWireframeColor(hex)}
+        onSetMagnetismEnabled={(en) => engineRef.current?.setMagnetismEnabled(en)}
+        onSetMagneticPreset={(p) => engineRef.current?.setMagneticPreset(p)}
+        onSetMagneticFlowMode={(fm) => engineRef.current?.setMagneticFlowMode(fm)}
+        onReversePolarity={() => engineRef.current?.reversePolarity()}
+        onSetMagDotScale={(s) => engineRef.current?.setMagDotScale(s)}
+        onSetMagLineWidth={(w) => engineRef.current?.setMagLineWidth(w)}
+        onSetAuroraIntensity={(v) => engineRef.current?.setAuroraIntensity(v)}
+        onSetCernActive={(en) => engineRef.current?.setCernActive(en)}
+        onSetCernMode={(m) => engineRef.current?.setCernMode(m)}
+        onSetHistoryMap={(id) => engineRef.current?.setHistoryMap(id)}
+        onSetHistoryMapOpacity={(op) => engineRef.current?.setHistoryMapOpacity(op)}
+        onSetLayer={(k, val) => {
+          engineRef.current?.setLayer(k, val);
+          if (k === 'flightRoutes') setFlightHudOpen(Boolean(val));
+          if (k === 'yachtRoutes') setYachtHudOpen(Boolean(val));
+          if (k === 'issOrbit') setIssHudOpen(Boolean(val));
+          if (k === 'weatherClouds') {
+            if (val) {
+              setWeatherPanelOpen(true);
+              if (snap.weather.status === 'idle') engineRef.current?.refreshWeather();
+            } else {
+              setWeatherPanelOpen(false);
+            }
+          }
+        }}
+        onSetSubseaCableOptions={(opts) => engineRef.current?.setSubseaCableOptions(opts)}
+        onZoomStep={(f) => engineRef.current?.zoomByFactor(f)}
+        onRotateStep={(deg) => engineRef.current?.rotateByDeg(deg)}
+        onCameraPresetView={(v) => engineRef.current?.setCameraPresetView(v)}
+        onToggleEyeView={() => engineRef.current?.toggleEyeView()}
+        onToggleEyeAltitudePreset={handleToggleEyeAltitudePreset}
+        onSetWasdTarget={(t) => engineRef.current?.setWasdTarget(t)}
+        onSetAgl={(v) => engineRef.current?.setAgl(v)}
+        onSetFlipAxis={(ax) => engineRef.current?.setFlipAxis(ax)}
+        onStartCelestialMotion={(k) => engineRef.current?.startCelestialMotion(k)}
+        onSetTimePlayback={(action) => engineRef.current?.setTimePlayback(action)}
+        onSetTimeWarpSpeed={(mag) => engineRef.current?.setTimeWarpSpeed(mag)}
+        onJumpYears={(y) => engineRef.current?.jumpYears(y)}
+        onNow={() => engineRef.current?.setNow()}
+        onToggleFlip={() => engineRef.current?.toggleFlip()}
+        onToggleGlobe={() => engineRef.current?.toggleGlobe()}
+        onToggleMainBar={toggleMainBar}
+        onToggleBottomNav={toggleBottomNav}
+        onSelectBottomTab={handleSelectBottomTab}
+        onToggleDrawer={toggleDrawer}
+        onToggleFlightHud={toggleFlightHud}
+        onToggleCockpitView={handleToggleFlightCockpitView}
+        onToggleYachtHud={toggleYachtHud}
+        onToggleBowView={handleToggleYachtBowView}
+        onToggleWeatherPanel={toggleWeatherPanel}
+        onToggleIssHud={toggleIssHud}
+        onToggleIssCupola={handleToggleIssCupola}
+        onToggleKugel={toggleKugel}
+        onOpenImpressum={() => setImpressumOpen(true)}
+        onFocusRingOfFire={() => engineRef.current?.focusRingOfFire()}
+        onInspectBottomCables={() => engineRef.current?.inspectBottomSeabedCables()}
+        onToggleRuler={() => engineRef.current?.setRulerActive(!snapRef.current.ruler.active)}
+        onFocusIssOverview={handleFocusIssOverview}
+        onInspectPointHd={(lat, lon) => void engineRef.current?.enterLocalGroundExplorer(lat, lon)}
+        isFullscreen={isFullscreen}
+        onToggleFullscreen={handleToggleFullscreen}
+        onZenMode={enterZenMode}
+        onStartRace={handleStartRace}
+        onStopRace={handleStopRace}
+        onSetRaceCameraMode={(m) => engineRef.current?.setRaceCameraMode(m)}
+        onSetRaceDifficulty={(d) => engineRef.current?.setRaceDifficulty(d)}
+        onSetRaceSteerAssist={(en) => engineRef.current?.setRaceSteerAssist(en)}
+      />
+
+      {/* Detailed Local Ground Explorer HUD (18×18 km HD Terrain, Rivers, Peaks & Offline Packs) */}
+      <LocalGroundHud
+        local={snap.localGround}
+        onExit={() => engineRef.current?.exitLocalGroundExplorer()}
+        onUseMyGps={handleUseMyGps}
+        gpsBusy={gpsBusy}
+        gpsError={gpsError}
+        onSaveOffline={() => engineRef.current?.saveCurrentLocalAreaOffline()}
+        onLoadSavedArea={(lat, lon, label) =>
+          engineRef.current?.loadSavedLocalArea(lat, lon, label)
+        }
+        onDeleteSavedArea={(key) => void engineRef.current?.deleteSavedLocalArea(key)}
+        onFocusFeature={(lat, lon) => engineRef.current?.focusLocalFeature(lat, lon)}
+        onUpdateOptions={(opts) => engineRef.current?.setLocalGroundOptions(opts)}
+        cityLabels={snap.layers.cityLabels}
+        peakLabels={snap.layers.peakLabels}
+        onToggleCityLabels={() =>
+          engineRef.current?.setLayer('cityLabels', !snapRef.current.layers.cityLabels)
+        }
+        onTogglePeakLabels={() =>
+          engineRef.current?.setLayer('peakLabels', !snapRef.current.layers.peakLabels)
+        }
+      />
+
+      {/* Offline Connectivity Banner */}
+      <OfflineIndicator />
+
+      {/* Impressum, Data Sources & Credentials Modal */}
+      <ImpressumModal open={impressumOpen} onClose={() => setImpressumOpen(false)} />
+    </div>
+  );
+}

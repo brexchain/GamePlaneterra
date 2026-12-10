@@ -1,0 +1,1725 @@
+import * as THREE from 'three';
+import {
+  buildRaceTrackSpec,
+  computeVisibleContinents,
+  describeGeoRegion,
+  getRaceTrackMeta,
+  loadRaceRecords,
+  makeRecordKey,
+  RaceTrackSpec,
+  saveRaceRecord,
+} from '../data/raceTracks';
+import {
+  RaceCameraMode,
+  RaceDifficulty,
+  RaceOpponentSnap,
+  RacePhase,
+  RaceSnapshot,
+  RaceTrackId,
+} from '../types/earth';
+import {
+  DISK_RAD,
+  haversineKm,
+  morphNormal,
+  morphPos,
+  RAD_DEG,
+  sphDir,
+} from './astronomy';
+import { ISS_HEIGHT_UNITS } from './issOrbit';
+
+interface SamplePoint {
+  lon: number;
+  lat: number;
+  sDisk: number;
+  progress: number;
+  cumKm: number;
+}
+
+interface RacerInternal {
+  id: string;
+  name: string;
+  color: string;
+  isPlayer: boolean;
+  progress: number; // 0..1
+  speedProgPerSec: number;
+  laneOffset: number; // -1.2 .. +1.2 (normalized to road half-width)
+  targetLaneOffset: number;
+  basePaceMult: number;
+  weaveFreq: number;
+  weavePhase: number;
+  mesh: THREE.Group;
+  finishTimeSec: number | null;
+}
+
+interface GateVisual {
+  group: THREE.Group;
+  ringMat: THREE.MeshStandardMaterial;
+  passed: boolean;
+  progress: number;
+}
+
+export interface RaceStepResult {
+  countdownChanged: boolean;
+  checkpointJustPassed: boolean;
+  justFinished: boolean;
+}
+
+export const MIN_RACE_ZOOM = 16;
+export const DEFAULT_RACE_ZOOM = 38;
+export const MAX_RACE_ZOOM = 1100;
+
+export interface RaceSystem {
+  group: THREE.Group;
+  isActive: () => boolean;
+  needsFlatOceans: () => boolean;
+  needsUndersideFlip: () => boolean;
+  getSnapshot: () => RaceSnapshot;
+  startRace: (trackId?: RaceTrackId, subRouteId?: string) => void;
+  stopRace: () => void;
+  restartRace: () => void;
+  setSubRoute: (subRouteId: string) => void;
+  setCameraMode: (mode: RaceCameraMode) => void;
+  setZoomDist: (dist: number) => void;
+  adjustZoom: (factor: number) => void;
+  setDifficulty: (diff: RaceDifficulty) => void;
+  setSteerAssist: (on: boolean) => void;
+  setMuted: (muted: boolean) => void;
+  setPaused: (paused: boolean) => void;
+  setControlsInput: (steer: number, throttle: number, boost: boolean) => void;
+  addLookOffset: (dYaw: number, dPitch: number) => void;
+  resetLookOffset: () => void;
+  invalidateGeometry: () => void;
+  step: (
+    dt: number,
+    sampleGroundM: (lon: number, lat: number) => number,
+    uHS: number,
+    gK: number,
+    gY: number,
+    flatOceans: boolean,
+    globeMode: boolean
+  ) => RaceStepResult;
+  getCameraTransform: (
+    sampleGroundM: (lon: number, lat: number) => number,
+    uHS: number,
+    gK: number,
+    gY: number,
+    flatOceans: boolean,
+    outPos: THREE.Vector3,
+    outLookAt: THREE.Vector3,
+    outUp: THREE.Vector3
+  ) => boolean;
+  dispose: () => void;
+}
+
+// Pre-allocated math scratch objects to avoid per-frame GC allocations
+const _pA = new THREE.Vector3();
+const _pB = new THREE.Vector3();
+const _pC = new THREE.Vector3();
+const _fwd = new THREE.Vector3();
+const _horizFwd = new THREE.Vector3();
+const _right = new THREE.Vector3();
+const _basisX = new THREE.Vector3();
+const _lookFwd = new THREE.Vector3();
+const _up = new THREE.Vector3();
+const _basis = new THREE.Matrix4();
+const _sV1 = new THREE.Vector3();
+const _sV2 = new THREE.Vector3();
+const _sRes = new THREE.Vector3();
+const _sPerp = new THREE.Vector3();
+
+function wrapLon(lon: number): number {
+  let x = lon;
+  while (x > 180) x -= 360;
+  while (x < -180) x += 360;
+  return x;
+}
+
+function slerpGeo(
+  lat1Deg: number,
+  lon1Deg: number,
+  lat2Deg: number,
+  lon2Deg: number,
+  t: number
+): [number, number] {
+  sphDir(lat1Deg, lon1Deg, _sV1);
+  sphDir(lat2Deg, lon2Deg, _sV2);
+  const dot = THREE.MathUtils.clamp(_sV1.dot(_sV2), -1, 1);
+  const omega = Math.acos(dot);
+  const sinO = Math.sin(omega);
+  if (omega < 1e-4 || sinO < 1e-4) {
+    _sRes.copy(_sV1).lerp(_sV2, t);
+    if (_sRes.lengthSq() < 1e-8) {
+      _sPerp.set(0, 1, 0).cross(_sV1).normalize();
+      if (_sPerp.lengthSq() < 0.01) _sPerp.set(1, 0, 0).cross(_sV1).normalize();
+      const ang = t * Math.PI;
+      _sRes
+        .copy(_sV1)
+        .multiplyScalar(Math.cos(ang))
+        .addScaledVector(_sPerp, Math.sin(ang))
+        .normalize();
+    } else {
+      _sRes.normalize();
+    }
+  } else {
+    const w1 = Math.sin((1 - t) * omega) / sinO;
+    const w2 = Math.sin(t * omega) / sinO;
+    _sRes
+      .copy(_sV1)
+      .multiplyScalar(w1)
+      .addScaledVector(_sV2, w2)
+      .normalize();
+  }
+  const lat = Math.asin(THREE.MathUtils.clamp(_sRes.y, -1, 1)) / RAD_DEG;
+  const lon = Math.atan2(_sRes.x, _sRes.z) / RAD_DEG;
+  return [lat, lon];
+}
+
+function createProceduralRoadTexture(
+  kind: 'water' | 'cable' | 'antarctica' | 'iss' | 'subsea',
+  primaryHex: string,
+  accentHex: string
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    if (kind === 'water') {
+      // Flowing turquoise ocean current ribbon with directional whitecap chevrons
+      const grad = ctx.createLinearGradient(0, 0, 256, 0);
+      grad.addColorStop(0, 'rgba(14, 116, 144, 0.08)');
+      grad.addColorStop(0.18, 'rgba(20, 184, 166, 0.68)');
+      grad.addColorStop(0.5, 'rgba(45, 212, 191, 0.88)');
+      grad.addColorStop(0.82, 'rgba(20, 184, 166, 0.68)');
+      grad.addColorStop(1, 'rgba(14, 116, 144, 0.08)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 256, 512);
+
+      // Streamlines & foam waves
+      ctx.strokeStyle = 'rgba(224, 242, 254, 0.55)';
+      ctx.lineWidth = 4;
+      for (let y = 32; y < 512; y += 64) {
+        ctx.beginPath();
+        ctx.moveTo(48, y + 26);
+        ctx.lineTo(128, y);
+        ctx.lineTo(208, y + 26);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = 'rgba(186, 230, 253, 0.42)';
+      ctx.lineWidth = 3;
+      for (const sx of [38, 86, 170, 218]) {
+        ctx.beginPath();
+        ctx.setLineDash([28, 22]);
+        ctx.moveTo(sx, 0);
+        ctx.lineTo(sx, 512);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+    } else if (kind === 'subsea') {
+      // Glowing purple-cyan abyssal sonar trench circuit ribbon
+      ctx.fillStyle = 'rgba(17, 12, 42, 0.82)';
+      ctx.fillRect(0, 0, 256, 512);
+      ctx.fillStyle = primaryHex;
+      ctx.fillRect(10, 0, 12, 512);
+      ctx.fillRect(234, 0, 12, 512);
+      ctx.strokeStyle = accentHex;
+      ctx.lineWidth = 4;
+      for (let y = 28; y < 512; y += 72) {
+        ctx.beginPath();
+        ctx.moveTo(52, y + 24);
+        ctx.lineTo(128, y);
+        ctx.lineTo(204, y + 24);
+        ctx.stroke();
+      }
+      ctx.fillStyle = 'rgba(167, 139, 250, 0.72)';
+      for (let y = 12; y < 512; y += 64) {
+        ctx.fillRect(122, y, 12, 26);
+      }
+    } else if (kind === 'cable') {
+      // Glowing subsea telecom fiber highway
+      ctx.fillStyle = 'rgba(7, 15, 30, 0.88)';
+      ctx.fillRect(0, 0, 256, 512);
+      ctx.fillStyle = primaryHex;
+      ctx.fillRect(14, 0, 10, 512);
+      ctx.fillRect(232, 0, 10, 512);
+      // Center fiber pulse line
+      ctx.fillStyle = accentHex;
+      for (let y = 0; y < 512; y += 64) {
+        ctx.fillRect(122, y + 8, 12, 34);
+      }
+      // Subtle transverse packet grid
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.28)';
+      ctx.lineWidth = 2;
+      for (let y = 0; y < 512; y += 64) {
+        ctx.beginPath();
+        ctx.moveTo(28, y);
+        ctx.lineTo(228, y);
+        ctx.stroke();
+      }
+    } else if (kind === 'iss') {
+      ctx.fillStyle = 'rgba(14, 165, 233, 0.22)';
+      ctx.fillRect(0, 0, 256, 512);
+      ctx.fillStyle = 'rgba(224, 242, 254, 0.85)';
+      ctx.fillRect(10, 0, 8, 512);
+      ctx.fillRect(238, 0, 8, 512);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+      ctx.lineWidth = 4;
+      for (let y = 24; y < 512; y += 85) {
+        ctx.beginPath();
+        ctx.moveTo(64, y + 24);
+        ctx.lineTo(128, y);
+        ctx.lineTo(192, y + 24);
+        ctx.stroke();
+      }
+    } else {
+      // Antarctica high-visibility golden-amber & cyan alpine relief road
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.56)';
+      ctx.fillRect(0, 0, 256, 512);
+      ctx.fillStyle = primaryHex;
+      ctx.fillRect(8, 0, 14, 512);
+      ctx.fillRect(234, 0, 14, 512);
+      ctx.fillStyle = 'rgba(251, 191, 36, 0.82)';
+      for (let y = 12; y < 512; y += 64) {
+        ctx.fillRect(122, y, 12, 32);
+      }
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.52)';
+      ctx.lineWidth = 3;
+      for (let y = 32; y < 512; y += 128) {
+        ctx.beginPath();
+        ctx.moveTo(56, y + 22);
+        ctx.lineTo(128, y);
+        ctx.lineTo(200, y + 22);
+        ctx.stroke();
+      }
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+// Composite 5-9 part 3D vehicle builders (pointed along +Z, resting near y=0)
+function buildVehicleMesh(
+  trackId: RaceTrackId,
+  colorHex: string,
+  isPlayer: boolean
+): THREE.Group {
+  const g = new THREE.Group();
+  const bodyMat = new THREE.MeshStandardMaterial({
+    color: isPlayer ? 0xf8fafc : colorHex,
+    emissive: colorHex,
+    emissiveIntensity: isPlayer ? 0.35 : 0.22,
+    roughness: 0.32,
+    metalness: 0.45,
+  });
+  const trimMat = new THREE.MeshStandardMaterial({
+    color: 0x0f172a,
+    roughness: 0.5,
+    metalness: 0.65,
+  });
+  const glowMat = new THREE.MeshBasicMaterial({
+    color: isPlayer ? 0xfbbf24 : colorHex,
+  });
+  const canopyMat = new THREE.MeshStandardMaterial({
+    color: 0x38bdf8,
+    emissive: 0x0284c7,
+    emissiveIntensity: 0.45,
+    roughness: 0.15,
+    metalness: 0.8,
+  });
+
+  if (trackId === 'yacht-current') {
+    // Sleek Foiling Trimaran Racing Yacht
+    const hullGeo = new THREE.ConeGeometry(0.65, 5.2, 6);
+    hullGeo.rotateX(Math.PI / 2);
+    hullGeo.scale(0.8, 0.55, 1);
+    const hull = new THREE.Mesh(hullGeo, bodyMat);
+    hull.position.set(0, 0.35, 0.3);
+    g.add(hull);
+
+    // Bowsprit forward
+    const spritGeo = new THREE.CylinderGeometry(0.06, 0.1, 2.0, 5);
+    spritGeo.rotateX(Math.PI / 2);
+    const sprit = new THREE.Mesh(spritGeo, trimMat);
+    sprit.position.set(0, 0.5, 3.2);
+    g.add(sprit);
+
+    // Port & Starboard Outriggers
+    const amaGeo = new THREE.ConeGeometry(0.28, 3.4, 5);
+    amaGeo.rotateX(Math.PI / 2);
+    const leftAma = new THREE.Mesh(amaGeo, bodyMat);
+    leftAma.position.set(-1.35, 0.28, -0.1);
+    const rightAma = new THREE.Mesh(amaGeo, bodyMat);
+    rightAma.position.set(1.35, 0.28, -0.1);
+    g.add(leftAma, rightAma);
+
+    // Crossbeams
+    const beam = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.12, 0.22), trimMat);
+    beam.position.set(0, 0.4, 0.2);
+    g.add(beam);
+
+    // Mast & Main Wing Sail
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 4.1, 6), trimMat);
+    mast.position.set(0, 2.4, 0.2);
+    g.add(mast);
+
+    const sailShape = new THREE.Shape();
+    sailShape.moveTo(0, 0);
+    sailShape.lineTo(0, 3.6);
+    sailShape.lineTo(-2.1, 0.2);
+    sailShape.closePath();
+    const sailGeo = new THREE.ShapeGeometry(sailShape);
+    sailGeo.rotateY(-Math.PI / 2);
+    const sailMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      emissive: colorHex,
+      emissiveIntensity: isPlayer ? 0.5 : 0.35,
+      side: THREE.DoubleSide,
+      roughness: 0.3,
+    });
+    const sail = new THREE.Mesh(sailGeo, sailMat);
+    sail.position.set(0, 0.65, 0.25);
+    g.add(sail);
+  } else if (trackId === 'iss-orbit') {
+    // Sleek Orbital Spaceplane
+    const fuseGeo = new THREE.ConeGeometry(0.65, 4.6, 8);
+    fuseGeo.rotateX(Math.PI / 2);
+    const fuse = new THREE.Mesh(fuseGeo, bodyMat);
+    fuse.position.set(0, 0.6, 0);
+    g.add(fuse);
+
+    const wing = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.14, 1.8), trimMat);
+    wing.position.set(0, 0.55, -0.6);
+    g.add(wing);
+
+    const cockpit = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.35, 1.2), canopyMat);
+    cockpit.position.set(0, 0.92, 0.6);
+    g.add(cockpit);
+
+    const finL = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.9, 0.7), bodyMat);
+    finL.position.set(-1.3, 1.0, -1.3);
+    const finR = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.9, 0.7), bodyMat);
+    finR.position.set(1.3, 1.0, -1.3);
+    g.add(finL, finR);
+
+    const thruster = new THREE.Mesh(new THREE.SphereGeometry(0.32, 8, 8), glowMat);
+    thruster.position.set(0, 0.6, -2.35);
+    g.add(thruster);
+  } else if (trackId === 'telecom-cables') {
+    // Cyber Fiber Light-Runner Pod
+    const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.55, 3.8), bodyMat);
+    chassis.position.set(0, 0.48, 0);
+    g.add(chassis);
+
+    const noseGeo = new THREE.ConeGeometry(0.65, 1.5, 6);
+    noseGeo.rotateX(Math.PI / 2);
+    const nose = new THREE.Mesh(noseGeo, bodyMat);
+    nose.position.set(0, 0.48, 2.55);
+    g.add(nose);
+
+    const canopy = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.45, 1.5), canopyMat);
+    canopy.position.set(0, 0.85, 0.35);
+    g.add(canopy);
+
+    const railL = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.32, 3.4), glowMat);
+    railL.position.set(-0.82, 0.42, 0);
+    const railR = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.32, 3.4), glowMat);
+    railR.position.set(0.82, 0.42, 0);
+    g.add(railL, railR);
+
+    const jet = new THREE.Mesh(new THREE.SphereGeometry(0.28, 8, 8), glowMat);
+    jet.position.set(0, 0.5, -2.05);
+    g.add(jet);
+  } else if (trackId === 'subsea-trenches') {
+    // Deep-Sea Research Submarine (Hull, Conning Tower Sail, Dive Planes, Periscope & Twin Searchlights)
+    const hullGeo = new THREE.CapsuleGeometry(0.68, 3.2, 6, 12);
+    hullGeo.rotateX(Math.PI / 2);
+    const hull = new THREE.Mesh(hullGeo, bodyMat);
+    hull.position.set(0, 0.72, 0);
+    g.add(hull);
+
+    // Conning tower sail + viewport + periscope mast
+    const sail = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.82, 1.35), bodyMat);
+    sail.position.set(0, 1.48, 0.35);
+    g.add(sail);
+
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.24, 0.45), canopyMat);
+    visor.position.set(0, 1.56, 0.88);
+    g.add(visor);
+
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.65, 6), trimMat);
+    mast.position.set(0, 2.08, 0.25);
+    g.add(mast);
+
+    // Forward & aft hydroplane wings
+    const divePlanes = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.1, 0.48), trimMat);
+    divePlanes.position.set(0, 1.45, 0.45);
+    g.add(divePlanes);
+
+    const tailV = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.45, 0.62), trimMat);
+    tailV.position.set(0, 0.78, -1.78);
+    const tailH = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.12, 0.62), trimMat);
+    tailH.position.set(0, 0.72, -1.78);
+    g.add(tailV, tailH);
+
+    // Propeller ring + glowing thrusters
+    const propRing = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.09, 6, 14), glowMat);
+    propRing.position.set(0, 0.72, -2.22);
+    g.add(propRing);
+
+    // Bow sonar searchlight bar
+    const lampBar = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.22, 0.2), glowMat);
+    lampBar.position.set(0, 0.62, 2.15);
+    g.add(lampBar);
+  } else {
+    // Antarctic Snowcat / Hover-Rover
+    const body = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.72, 3.6), bodyMat);
+    body.position.set(0, 0.62, 0);
+    g.add(body);
+
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.62, 1.75), canopyMat);
+    cabin.position.set(0, 1.15, 0.42);
+    g.add(cabin);
+
+    // Twin heavy tracks / skis
+    const skiGeo = new THREE.BoxGeometry(0.42, 0.32, 3.8);
+    const skiL = new THREE.Mesh(skiGeo, trimMat);
+    skiL.position.set(-0.98, 0.22, 0.1);
+    const skiR = new THREE.Mesh(skiGeo, trimMat);
+    skiR.position.set(0.98, 0.22, 0.1);
+    g.add(skiL, skiR);
+
+    // Headlight visor & rear thruster bar
+    const lampBar = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.18, 0.16), glowMat);
+    lampBar.position.set(0, 0.72, 1.85);
+    const rearGlow = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.24, 0.18), glowMat);
+    rearGlow.position.set(0, 0.65, -1.85);
+    g.add(lampBar, rearGlow);
+
+    // Roof beacon
+    const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 0.28, 8), glowMat);
+    beacon.position.set(0, 1.58, -0.2);
+    g.add(beacon);
+  }
+
+  return g;
+}
+
+class RaceAudioSynth {
+  private ctx: AudioContext | null = null;
+  public muted = false;
+
+  private ensureCtx(): AudioContext | null {
+    if (this.muted || typeof window === 'undefined') return null;
+    if (!this.ctx) {
+      const AC =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext })
+          .webkitAudioContext;
+      if (!AC) return null;
+      try {
+        this.ctx = new AC();
+      } catch {
+        return null;
+      }
+    }
+    if (this.ctx.state === 'suspended') {
+      void this.ctx.resume();
+    }
+    return this.ctx;
+  }
+
+  public tone(freq: number, dur = 0.14, type: OscillatorType = 'triangle', gainPeak = 0.11) {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(gainPeak, now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + dur + 0.02);
+    } catch {
+      // Ignore audio failures
+    }
+  }
+
+  public playCountdown(num: number) {
+    if (num > 0) this.tone(440, 0.16, 'sine', 0.1);
+    else {
+      this.tone(660, 0.12, 'triangle', 0.12);
+      setTimeout(() => this.tone(880, 0.25, 'triangle', 0.12), 70);
+    }
+  }
+
+  public playCheckpoint() {
+    this.tone(587.33, 0.11, 'triangle', 0.09);
+    setTimeout(() => this.tone(880, 0.16, 'triangle', 0.09), 75);
+  }
+
+  public playFinish(isWin: boolean) {
+    const notes = isWin ? [523.25, 659.25, 783.99, 1046.5] : [440, 523.25, 659.25];
+    notes.forEach((f, idx) => {
+      setTimeout(() => this.tone(f, 0.22, 'triangle', 0.1), idx * 90);
+    });
+  }
+}
+
+export function createRaceSystem(): RaceSystem {
+  const group = new THREE.Group();
+  group.visible = false;
+
+  const audio = new RaceAudioSynth();
+
+  let active = false;
+  let phase: RacePhase = 'idle';
+  let trackId: RaceTrackId = 'antarctica-circle';
+  let spec: RaceTrackSpec = buildRaceTrackSpec('antarctica-circle');
+  let cameraMode: RaceCameraMode = 'chase15m';
+  let zoomDist = DEFAULT_RACE_ZOOM;
+  let difficulty: RaceDifficulty = 'standard';
+  let steerAssist = true;
+  let paused = false;
+
+  let recordsByTrack: Record<string, number> = loadRaceRecords();
+
+  let countdownTimer = 3.2;
+  let countdownNum = 3;
+  let elapsedSec = 0;
+  let boostPct = 100;
+  let boosting = false;
+  let finishRank: number | null = null;
+  let isNewRecord = false;
+  let checkpointsPassed = 0;
+  let lastPassedTitle: string | null = null;
+  let lastPassedFact: string | null = null;
+
+  let steerInput = 0; // -1..1
+  let throttleInput = 0; // -1..1
+  let boostInput = false;
+
+  let samples: SamplePoint[] = [];
+  let smoothedHeights: number[] = [];
+  let roadMesh: THREE.Mesh | null = null;
+  let roadGeo: THREE.BufferGeometry | null = null;
+  let roadMat: THREE.MeshStandardMaterial | null = null;
+  let roadTex: THREE.CanvasTexture | null = null;
+  let gates: GateVisual[] = [];
+  let racers: RacerInternal[] = [];
+
+  let cachedGK = -1;
+  let cachedGY = -1;
+  let cachedUHS = -1;
+  let cachedFlat = false;
+  let geometryDirty = true;
+
+  // Last sampled telemetry
+  let playerLat = -64.8;
+  let playerLon = -63.0;
+  let playerAltM = 0;
+  let playerHeadingDeg = 90;
+  let playerSpeedKmh = 665;
+  let playerAvgSpeedKmh = 0;
+  let visibleContinents = computeVisibleContinents(-64.8, -63.0, 0, 1, false);
+
+  // Smooth camera filter & look-around offset state
+  let smoothCamInitialized = false;
+  let lookYaw = 0;
+  let lookPitch = 0;
+  const smoothCamPos = new THREE.Vector3();
+  const smoothCamLook = new THREE.Vector3();
+  const smoothCamUp = new THREE.Vector3(0, 1, 0);
+
+  function disposeVisuals() {
+    if (roadMesh) {
+      group.remove(roadMesh);
+      roadMesh = null;
+    }
+    if (roadGeo) {
+      roadGeo.dispose();
+      roadGeo = null;
+    }
+    if (roadMat) {
+      roadMat.dispose();
+      roadMat = null;
+    }
+    if (roadTex) {
+      roadTex.dispose();
+      roadTex = null;
+    }
+    for (const g of gates) {
+      group.remove(g.group);
+      g.group.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.geometry.dispose();
+          if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+          else obj.material.dispose();
+        }
+      });
+    }
+    gates = [];
+    for (const r of racers) {
+      group.remove(r.mesh);
+      r.mesh.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.geometry.dispose();
+          if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+          else obj.material.dispose();
+        }
+      });
+    }
+    racers = [];
+  }
+
+  function buildTrackSamples(s: RaceTrackSpec) {
+    const pts = s.waypoints;
+    const rawCum: number[] = [0];
+    let totalKm = 0;
+    for (let i = 0; i < pts.length - 1; i++) {
+      totalKm += Math.max(
+        1,
+        haversineKm(pts[i][1], pts[i][0], pts[i + 1][1], pts[i + 1][0])
+      );
+      rawCum.push(totalKm);
+    }
+
+    const numSamples = 260;
+    const out: SamplePoint[] = [];
+    let segIdx = 0;
+    for (let i = 0; i <= numSamples; i++) {
+      const frac = i / numSamples;
+      const targetKm = frac * totalKm;
+      while (segIdx < rawCum.length - 2 && rawCum[segIdx + 1] < targetKm) {
+        segIdx++;
+      }
+      const segStart = rawCum[segIdx];
+      const segEnd = rawCum[segIdx + 1] ?? segStart + 1;
+      const localT =
+        segEnd > segStart
+          ? THREE.MathUtils.clamp((targetKm - segStart) / (segEnd - segStart), 0, 1)
+          : 0;
+      const a = pts[segIdx];
+      const b = pts[Math.min(pts.length - 1, segIdx + 1)];
+      const [lat, lon] = slerpGeo(a[1], a[0], b[1], b[0], localT);
+      out.push({
+        lon,
+        lat,
+        sDisk: ((90 - lat) / 180) * DISK_RAD,
+        progress: frac,
+        cumKm: targetKm,
+      });
+    }
+    samples = out;
+  }
+
+  function samplePointAtProgress(prog: number): {
+    lon: number;
+    lat: number;
+    sDisk: number;
+  } {
+    if (samples.length === 0) return { lon: 0, lat: 0, sDisk: DISK_RAD * 0.5 };
+    const p = THREE.MathUtils.clamp(prog, 0, 1);
+    const fIdx = p * (samples.length - 1);
+    const i0 = Math.floor(fIdx);
+    const i1 = Math.min(samples.length - 1, i0 + 1);
+    const t = fIdx - i0;
+    const a = samples[i0];
+    const b = samples[i1];
+    let dLon = b.lon - a.lon;
+    if (dLon > 180) dLon -= 360;
+    if (dLon < -180) dLon += 360;
+    const lon = wrapLon(a.lon + dLon * t);
+    const lat = a.lat + (b.lat - a.lat) * t;
+    return { lon, lat, sDisk: ((90 - lat) / 180) * DISK_RAD };
+  }
+
+  function surfaceHeightRawUnits(
+    lon: number,
+    lat: number,
+    sampleGroundM: (lon: number, lat: number) => number,
+    uHS: number,
+    flatOceans: boolean
+  ): number {
+    if (spec.isOrbital) {
+      return ISS_HEIGHT_UNITS;
+    }
+    if (spec.isWaterCurrent) {
+      // Yachts glide strictly over flat sea level while surrounding islands/coasts keep full exaggeration
+      return 0.72;
+    }
+    const rawM = sampleGroundM(lon, lat);
+    if (spec.isUnderside) {
+      // Submarine hovers smoothly along flipped seabed depths (negative local Y -> upward after 180° disk flip)
+      const depthM = Math.min(-2400, Number.isFinite(rawM) ? rawM : -4200);
+      return depthM * uHS - 5.2;
+    }
+    if (spec.isCableHighway) {
+      const shelfM = Math.max(0, Math.min(280, rawM));
+      return shelfM * uHS + 1.15;
+    }
+    const effM = flatOceans ? Math.max(0, rawM) : Math.max(-200, rawM);
+    return effM * uHS + 1.35;
+  }
+
+  function rebuildSmoothedHeights(
+    sampleGroundM: (lon: number, lat: number) => number,
+    uHS: number,
+    flatOceans: boolean
+  ) {
+    const n = samples.length;
+    if (n === 0) {
+      smoothedHeights = [];
+      return;
+    }
+    let arr = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      arr[i] = surfaceHeightRawUnits(
+        samples[i].lon,
+        samples[i].lat,
+        sampleGroundM,
+        uHS,
+        flatOceans
+      );
+    }
+    // Flat sea current or fixed-altitude orbit need zero terrain smoothing
+    if (!spec.isWaterCurrent && !spec.isOrbital) {
+      const passes = 18;
+      let tmp = new Float64Array(n);
+      for (let p = 0; p < passes; p++) {
+        for (let i = 0; i < n; i++) {
+          const iPrev =
+            i === 0 ? (spec.isClosedLoop ? n - 2 : 0) : i - 1;
+          const iNext =
+            i === n - 1 ? (spec.isClosedLoop ? 1 : n - 1) : i + 1;
+          tmp[i] = arr[iPrev] * 0.25 + arr[i] * 0.5 + arr[iNext] * 0.25;
+        }
+        const swap = arr;
+        arr = tmp;
+        tmp = swap;
+      }
+    }
+    smoothedHeights = Array.from(arr);
+  }
+
+  function smoothedHeightAtProgress(
+    prog: number,
+    lon: number,
+    lat: number,
+    sampleGroundM: (lon: number, lat: number) => number,
+    uHS: number,
+    flatOceans: boolean
+  ): number {
+    if (spec.isWaterCurrent) return 0.72;
+    if (spec.isOrbital) return ISS_HEIGHT_UNITS;
+    const n = smoothedHeights.length;
+    if (n < 2) {
+      return surfaceHeightRawUnits(lon, lat, sampleGroundM, uHS, flatOceans);
+    }
+    const f = THREE.MathUtils.clamp(prog, 0, 1) * (n - 1);
+    const i0 = Math.floor(f);
+    const i1 = Math.min(n - 1, i0 + 1);
+    return smoothedHeights[i0] + (smoothedHeights[i1] - smoothedHeights[i0]) * (f - i0);
+  }
+
+  function computeTrackUp(sDisk: number, lon: number, gK: number, out: THREE.Vector3) {
+    morphNormal(sDisk, lon, gK, out).normalize();
+    if (spec.isUnderside) {
+      out.negate();
+    }
+  }
+
+  function buildTrackAndRacers(nextTrackId: RaceTrackId, nextSubRouteId?: string) {
+    disposeVisuals();
+    trackId = nextTrackId;
+    spec = buildRaceTrackSpec(trackId, nextSubRouteId);
+    buildTrackSamples(spec);
+    smoothedHeights = [];
+
+    // Build ribbon geometry
+    const vertCount = samples.length * 2;
+    const positions = new Float32Array(vertCount * 3);
+    const uvs = new Float32Array(vertCount * 2);
+    const indices: number[] = [];
+    for (let i = 0; i < samples.length; i++) {
+      const vCoord = (i / (samples.length - 1)) * 28;
+      uvs[i * 4 + 0] = 0;
+      uvs[i * 4 + 1] = vCoord;
+      uvs[i * 4 + 2] = 1;
+      uvs[i * 4 + 3] = vCoord;
+      if (i < samples.length - 1) {
+        const a = i * 2;
+        const b = a + 1;
+        const c = a + 2;
+        const d = a + 3;
+        indices.push(a, c, b, b, c, d);
+      }
+    }
+
+    roadGeo = new THREE.BufferGeometry();
+    roadGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    roadGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    roadGeo.setIndex(indices);
+
+    const texKind = spec.isWaterCurrent
+      ? 'water'
+      : spec.isUnderside
+        ? 'subsea'
+        : spec.isCableHighway
+          ? 'cable'
+          : spec.isOrbital
+            ? 'iss'
+            : 'antarctica';
+    roadTex = createProceduralRoadTexture(texKind, spec.roadColor, spec.accentColor);
+    roadMat = new THREE.MeshStandardMaterial({
+      map: roadTex,
+      emissive: new THREE.Color(spec.roadColor),
+      emissiveMap: roadTex,
+      emissiveIntensity: spec.isWaterCurrent ? 0.55 : spec.isUnderside ? 0.88 : 0.78,
+      transparent: true,
+      opacity: spec.isWaterCurrent ? 0.88 : spec.isOrbital ? 0.75 : 0.94,
+      roughness: spec.isWaterCurrent ? 0.25 : 0.45,
+      metalness: 0.15,
+      side: THREE.DoubleSide,
+      depthWrite: !spec.isWaterCurrent && !spec.isOrbital,
+    });
+
+    roadMesh = new THREE.Mesh(roadGeo, roadMat);
+    roadMesh.frustumCulled = false;
+    roadMesh.renderOrder = 3;
+    group.add(roadMesh);
+
+    // Build checkpoint gates
+    for (const cp of spec.checkpoints) {
+      const gGroup = new THREE.Group();
+      const ringMat = new THREE.MeshStandardMaterial({
+        color: 0xfbbf24,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 0.85,
+        roughness: 0.25,
+        metalness: 0.4,
+      });
+      const halfW = spec.roadWidthUnits * 0.54;
+      const pillarH = spec.isWaterCurrent ? 2.6 : 4.2;
+
+      const pillarGeo = new THREE.CylinderGeometry(0.24, 0.34, pillarH, 8);
+      const pLeft = new THREE.Mesh(pillarGeo, ringMat);
+      pLeft.position.set(-halfW, pillarH * 0.5, 0);
+      const pRight = new THREE.Mesh(pillarGeo, ringMat);
+      pRight.position.set(halfW, pillarH * 0.5, 0);
+      gGroup.add(pLeft, pRight);
+
+      const archGeo = new THREE.TorusGeometry(halfW, 0.22, 8, 20, Math.PI);
+      const arch = new THREE.Mesh(archGeo, ringMat);
+      arch.position.set(0, pillarH * 0.92, 0);
+      gGroup.add(arch);
+
+      group.add(gGroup);
+      gates.push({
+        group: gGroup,
+        ringMat,
+        passed: false,
+        progress: cp.progress,
+      });
+    }
+
+    // Build 4 racers (Player + 3 NPC rivals)
+    const npcConfigs = [
+      { id: 'npc-1', name: 'Polar Arrow', color: '#38bdf8', pace: 1.015, lane: -0.58, freq: 0.55 },
+      { id: 'npc-2', name: 'Magellan AI', color: '#fb7185', pace: 0.985, lane: 0.55, freq: 0.72 },
+      { id: 'npc-3', name: 'Southern Wind', color: '#a78bfa', pace: 0.955, lane: 0.05, freq: 0.45 },
+    ];
+
+    const playerMesh = buildVehicleMesh(trackId, '#fbbf24', true);
+    group.add(playerMesh);
+    racers.push({
+      id: 'player',
+      name: 'You',
+      color: '#fbbf24',
+      isPlayer: true,
+      progress: 0.002,
+      speedProgPerSec: 0,
+      laneOffset: 0,
+      targetLaneOffset: 0,
+      basePaceMult: 1,
+      weaveFreq: 0,
+      weavePhase: 0,
+      mesh: playerMesh,
+      finishTimeSec: null,
+    });
+
+    npcConfigs.forEach((cfg, idx) => {
+      const m = buildVehicleMesh(trackId, cfg.color, false);
+      group.add(m);
+      racers.push({
+        id: cfg.id,
+        name: cfg.name,
+        color: cfg.color,
+        isPlayer: false,
+        progress: 0.004 + idx * 0.002,
+        speedProgPerSec: 0,
+        laneOffset: cfg.lane,
+        targetLaneOffset: cfg.lane,
+        basePaceMult: cfg.pace,
+        weaveFreq: cfg.freq,
+        weavePhase: idx * 2.1,
+        mesh: m,
+        finishTimeSec: null,
+      });
+    });
+
+    geometryDirty = true;
+    smoothCamInitialized = false;
+  }
+
+  function resetRaceTimersAndPositions() {
+    phase = 'countdown';
+    countdownTimer = 3.2;
+    countdownNum = 3;
+    elapsedSec = 0;
+    playerSpeedKmh = spec.isOrbital ? spec.refSpeedKmh : 0;
+    playerAvgSpeedKmh = 0;
+    boostPct = 100;
+    boosting = false;
+    finishRank = null;
+    isNewRecord = false;
+    checkpointsPassed = 0;
+    lastPassedTitle = null;
+    lastPassedFact = null;
+    paused = false;
+
+    for (const g of gates) {
+      g.passed = false;
+      g.ringMat.color.setHex(0xfbbf24);
+      g.ringMat.emissive.setHex(0xf59e0b);
+    }
+
+    racers.forEach((r, idx) => {
+      r.progress = r.isPlayer ? 0.002 : 0.005 + idx * 0.0025;
+      r.speedProgPerSec = 0;
+      r.finishTimeSec = null;
+      if (r.isPlayer) {
+        r.laneOffset = 0;
+        r.targetLaneOffset = 0;
+      }
+    });
+
+    smoothCamInitialized = false;
+    audio.playCountdown(3);
+  }
+
+  function updateRoadAndGatePositions(
+    sampleGroundM: (lon: number, lat: number) => number,
+    uHS: number,
+    gK: number,
+    gY: number,
+    flatOceans: boolean
+  ) {
+    if (!roadGeo || samples.length < 2) return;
+    rebuildSmoothedHeights(sampleGroundM, uHS, flatOceans);
+
+    const posAttr = roadGeo.attributes.position as THREE.BufferAttribute;
+    const halfW = spec.roadWidthUnits * 0.5;
+
+    for (let i = 0; i < samples.length; i++) {
+      const s = samples[i];
+      const hCur = smoothedHeights[i] ?? 0;
+      morphPos(s.sDisk, s.lon, hCur, gK, gY, _pA);
+
+      const nextIdx = Math.min(samples.length - 1, i + 1);
+      const prevIdx = Math.max(0, i - 1);
+      const sNext = samples[nextIdx];
+      const sPrev = samples[prevIdx];
+      const hNext = smoothedHeights[nextIdx] ?? hCur;
+      const hPrev = smoothedHeights[prevIdx] ?? hCur;
+
+      morphPos(sNext.sDisk, sNext.lon, hNext, gK, gY, _pB);
+      morphPos(sPrev.sDisk, sPrev.lon, hPrev, gK, gY, _pC);
+
+      _fwd.copy(_pB).sub(_pC);
+      if (_fwd.lengthSq() < 1e-6) _fwd.set(0, 0, 1);
+      _fwd.normalize();
+
+      computeTrackUp(s.sDisk, s.lon, gK, _up);
+      _right.crossVectors(_fwd, _up);
+      if (_right.lengthSq() < 1e-6) _right.set(1, 0, 0);
+      _right.normalize();
+
+      posAttr.setXYZ(
+        i * 2,
+        _pA.x - _right.x * halfW,
+        _pA.y - _right.y * halfW,
+        _pA.z - _right.z * halfW
+      );
+      posAttr.setXYZ(
+        i * 2 + 1,
+        _pA.x + _right.x * halfW,
+        _pA.y + _right.y * halfW,
+        _pA.z + _right.z * halfW
+      );
+    }
+    posAttr.needsUpdate = true;
+    roadGeo.computeVertexNormals();
+
+    // Update checkpoint gates along the smoothed horizontal road
+    for (const g of gates) {
+      const pt = samplePointAtProgress(g.progress);
+      const progA = Math.min(1, g.progress + 0.008);
+      const progB = Math.max(0, g.progress - 0.008);
+      const ptAhead = samplePointAtProgress(progA);
+      const ptBehind = samplePointAtProgress(progB);
+      const hC = smoothedHeightAtProgress(g.progress, pt.lon, pt.lat, sampleGroundM, uHS, flatOceans);
+      const hA = smoothedHeightAtProgress(progA, ptAhead.lon, ptAhead.lat, sampleGroundM, uHS, flatOceans);
+      const hB = smoothedHeightAtProgress(progB, ptBehind.lon, ptBehind.lat, sampleGroundM, uHS, flatOceans);
+
+      morphPos(pt.sDisk, pt.lon, hC, gK, gY, _pA);
+      morphPos(ptAhead.sDisk, ptAhead.lon, hA, gK, gY, _pB);
+      morphPos(ptBehind.sDisk, ptBehind.lon, hB, gK, gY, _pC);
+
+      _fwd.copy(_pB).sub(_pC);
+      if (_fwd.lengthSq() < 1e-6) _fwd.set(0, 0, 1);
+      _fwd.normalize();
+      computeTrackUp(pt.sDisk, pt.lon, gK, _up);
+      _right.crossVectors(_fwd, _up);
+      if (_right.lengthSq() < 1e-6) _right.set(1, 0, 0);
+      _right.normalize();
+      _fwd.crossVectors(_up, _right).normalize();
+      _basisX.copy(_right).negate();
+
+      _basis.makeBasis(_basisX, _up, _fwd);
+      g.group.position.copy(_pA);
+      g.group.quaternion.setFromRotationMatrix(_basis);
+    }
+
+    cachedGK = gK;
+    cachedGY = gY;
+    cachedUHS = uHS;
+    cachedFlat = flatOceans;
+    geometryDirty = false;
+  }
+
+  function placeRacerMesh(
+    r: RacerInternal,
+    sampleGroundM: (lon: number, lat: number) => number,
+    uHS: number,
+    gK: number,
+    gY: number,
+    flatOceans: boolean,
+    bankRad = 0
+  ) {
+    const pt = samplePointAtProgress(r.progress);
+    const progA = Math.min(1, r.progress + 0.01);
+    const progB = Math.max(0, r.progress - 0.006);
+    const ptAhead = samplePointAtProgress(progA);
+    const ptBehind = samplePointAtProgress(progB);
+    const hC = smoothedHeightAtProgress(r.progress, pt.lon, pt.lat, sampleGroundM, uHS, flatOceans);
+    const hA = smoothedHeightAtProgress(progA, ptAhead.lon, ptAhead.lat, sampleGroundM, uHS, flatOceans);
+    const hB = smoothedHeightAtProgress(progB, ptBehind.lon, ptBehind.lat, sampleGroundM, uHS, flatOceans);
+
+    morphPos(pt.sDisk, pt.lon, hC, gK, gY, _pA);
+    morphPos(ptAhead.sDisk, ptAhead.lon, hA, gK, gY, _pB);
+    morphPos(ptBehind.sDisk, ptBehind.lon, hB, gK, gY, _pC);
+
+    _fwd.copy(_pB).sub(_pC);
+    if (_fwd.lengthSq() < 1e-6) _fwd.set(0, 0, 1);
+    _fwd.normalize();
+    computeTrackUp(pt.sDisk, pt.lon, gK, _up);
+    _right.crossVectors(_fwd, _up);
+    if (_right.lengthSq() < 1e-6) _right.set(1, 0, 0);
+    _right.normalize();
+    // Horizon-locked forward vector orthogonal to _up so chassis stays horizontally level while surrounding relief moves
+    _horizFwd.crossVectors(_up, _right).normalize();
+    if (!spec.isWaterCurrent && !spec.isOrbital) {
+      _horizFwd.lerp(_fwd, 0.14).normalize();
+      _right.crossVectors(_horizFwd, _up).normalize();
+      _horizFwd.crossVectors(_up, _right).normalize();
+    }
+    _basisX.copy(_right).negate();
+
+    const latUnits = r.laneOffset * (spec.roadWidthUnits * 0.42);
+    r.mesh.position.copy(_pA).addScaledVector(_right, latUnits);
+
+    _basis.makeBasis(_basisX, _up, _horizFwd);
+    r.mesh.quaternion.setFromRotationMatrix(_basis);
+    if (Math.abs(bankRad) > 0.001) {
+      r.mesh.rotateZ(-bankRad);
+    }
+
+    if (r.isPlayer) {
+      playerLat = pt.lat;
+      playerLon = pt.lon;
+      playerAltM = spec.isOrbital
+        ? 408000
+        : Math.round(sampleGroundM(pt.lon, pt.lat));
+      // True compass heading
+      const dLon = (ptAhead.lon - pt.lon) * RAD_DEG;
+      const y = Math.sin(dLon) * Math.cos(ptAhead.lat * RAD_DEG);
+      const x =
+        Math.cos(pt.lat * RAD_DEG) * Math.sin(ptAhead.lat * RAD_DEG) -
+        Math.sin(pt.lat * RAD_DEG) *
+          Math.cos(ptAhead.lat * RAD_DEG) *
+          Math.cos(dLon);
+      playerHeadingDeg = ((Math.atan2(y, x) / RAD_DEG) + 360) % 360;
+    }
+  }
+
+  return {
+    group,
+
+    isActive: () => active,
+
+    needsFlatOceans: () => active && spec.isWaterCurrent === true,
+
+    needsUndersideFlip: () => active && spec.isUnderside === true,
+
+    startRace(nextTrackId, subRouteId) {
+      const tId = nextTrackId ?? trackId;
+      active = true;
+      group.visible = true;
+      buildTrackAndRacers(tId, subRouteId);
+      resetRaceTimersAndPositions();
+    },
+
+    stopRace() {
+      active = false;
+      phase = 'idle';
+      group.visible = false;
+      smoothCamInitialized = false;
+      steerInput = 0;
+      throttleInput = 0;
+      boostInput = false;
+    },
+
+    restartRace() {
+      if (!active) {
+        active = true;
+        group.visible = true;
+        buildTrackAndRacers(trackId, spec.subRouteId);
+      }
+      resetRaceTimersAndPositions();
+    },
+
+    setSubRoute(subRouteId) {
+      buildTrackAndRacers(trackId, subRouteId);
+      if (active) {
+        resetRaceTimersAndPositions();
+      }
+    },
+
+    setCameraMode(mode) {
+      cameraMode = mode;
+      if (mode === 'chase15m') zoomDist = DEFAULT_RACE_ZOOM;
+      else if (mode === 'spotter') zoomDist = 96;
+      else if (mode === 'overhead') zoomDist = 260;
+      else if (mode === 'cockpit') zoomDist = MIN_RACE_ZOOM;
+      smoothCamInitialized = false;
+    },
+
+    setZoomDist(dist) {
+      zoomDist = THREE.MathUtils.clamp(dist, MIN_RACE_ZOOM, MAX_RACE_ZOOM);
+      if (cameraMode === 'cockpit' && zoomDist > 22) {
+        cameraMode = 'chase15m';
+      }
+    },
+
+    adjustZoom(factor) {
+      const base =
+        cameraMode === 'cockpit' ? 22 : zoomDist;
+      const next = THREE.MathUtils.clamp(base * factor, MIN_RACE_ZOOM, MAX_RACE_ZOOM);
+      zoomDist = next;
+      if (cameraMode === 'cockpit' && factor > 1.01) {
+        cameraMode = 'chase15m';
+      }
+    },
+
+    setDifficulty(diff) {
+      difficulty = diff;
+    },
+
+    setSteerAssist(on) {
+      steerAssist = on;
+    },
+
+    setMuted(muted) {
+      audio.muted = muted;
+    },
+
+    setPaused(p) {
+      paused = p;
+    },
+
+    setControlsInput(steer, throttle, boost) {
+      steerInput = THREE.MathUtils.clamp(steer, -1, 1);
+      throttleInput = THREE.MathUtils.clamp(throttle, -1, 1);
+      boostInput = boost;
+    },
+
+    addLookOffset(dYaw, dPitch) {
+      lookYaw = THREE.MathUtils.clamp(lookYaw + dYaw, -2.2, 2.2);
+      lookPitch = THREE.MathUtils.clamp(lookPitch + dPitch, -0.55, 0.75);
+    },
+
+    resetLookOffset() {
+      lookYaw = 0;
+      lookPitch = 0;
+    },
+
+    invalidateGeometry() {
+      geometryDirty = true;
+    },
+
+    step(dt, sampleGroundM, uHS, gK, gY, flatOceans, globeMode) {
+      const res: RaceStepResult = {
+        countdownChanged: false,
+        checkpointJustPassed: false,
+        justFinished: false,
+      };
+      if (!active) return res;
+
+      if (
+        geometryDirty ||
+        Math.abs(gK - cachedGK) > 1e-4 ||
+        Math.abs(gY - cachedGY) > 0.05 ||
+        Math.abs(uHS - cachedUHS) > 1e-6 ||
+        flatOceans !== cachedFlat
+      ) {
+        updateRoadAndGatePositions(sampleGroundM, uHS, gK, gY, flatOceans);
+      }
+
+      // Scroll procedural road / water current texture smoothly
+      if (roadTex && !paused) {
+        const scrollRate = spec.isWaterCurrent ? 1.55 : spec.isCableHighway ? 2.1 : 1.1;
+        roadTex.offset.y = (roadTex.offset.y - dt * scrollRate) % 1;
+      }
+
+      if (paused) {
+        for (const r of racers) {
+          placeRacerMesh(r, sampleGroundM, uHS, gK, gY, flatOceans);
+        }
+        return res;
+      }
+
+      if (phase === 'countdown') {
+        countdownTimer -= dt;
+        const nextNum =
+          countdownTimer > 2.2
+            ? 3
+            : countdownTimer > 1.2
+              ? 2
+              : countdownTimer > 0.2
+                ? 1
+                : 0;
+        if (nextNum !== countdownNum) {
+          countdownNum = nextNum;
+          res.countdownChanged = true;
+          audio.playCountdown(nextNum);
+        }
+        if (countdownTimer <= 0) {
+          phase = 'racing';
+          countdownNum = 0;
+          res.countdownChanged = true;
+        }
+        for (const r of racers) {
+          placeRacerMesh(r, sampleGroundM, uHS, gK, gY, flatOceans);
+        }
+        // Compute initial continent bearings along smoothed track
+        const pt = samplePointAtProgress(0.002);
+        const ptA = samplePointAtProgress(0.014);
+        const hC = smoothedHeightAtProgress(0.002, pt.lon, pt.lat, sampleGroundM, uHS, flatOceans);
+        const hA = smoothedHeightAtProgress(0.014, ptA.lon, ptA.lat, sampleGroundM, uHS, flatOceans);
+        morphPos(pt.sDisk, pt.lon, hC, gK, gY, _pA);
+        morphPos(ptA.sDisk, ptA.lon, hA, gK, gY, _pB);
+        _fwd.copy(_pB).sub(_pA).normalize();
+        visibleContinents = computeVisibleContinents(
+          pt.lat,
+          pt.lon,
+          _fwd.x,
+          _fwd.z,
+          globeMode
+        );
+        return res;
+      }
+
+      const player = racers[0];
+      if (!player) return res;
+
+      if (phase === 'racing') {
+        elapsedSec += dt;
+
+        // Player longitudinal & lateral controls
+        const diffSpeedMult =
+          difficulty === 'chill' ? 0.96 : difficulty === 'turbo' ? 1.14 : 1.02;
+        const baseProgPerSec = (1 / spec.targetTimeSec) * diffSpeedMult;
+
+        // Smooth glide cruise when neutral (so geography exploration feels effortless), W accelerates, S brakes
+        const throttleFactor =
+          throttleInput > 0.1
+            ? 1.16
+            : throttleInput < -0.1
+              ? 0.42
+              : steerAssist
+                ? 0.94
+                : 0.72;
+
+        if (boostInput && boostPct > 4) {
+          boosting = true;
+          boostPct = Math.max(0, boostPct - dt * 34);
+        } else {
+          boosting = false;
+          boostPct = Math.min(100, boostPct + dt * 15);
+        }
+        const boostMult = boosting ? 1.38 : 1.0;
+
+        // Steering across wide ribbon
+        if (Math.abs(steerInput) > 0.05) {
+          player.laneOffset = THREE.MathUtils.clamp(
+            player.laneOffset + steerInput * dt * 1.9,
+            -1.08,
+            1.08
+          );
+        } else if (steerAssist) {
+          // Gentle lane recentering when user isn't actively steering
+          player.laneOffset *= Math.exp(-1.1 * dt);
+        }
+
+        const edgePenalty = Math.abs(player.laneOffset) > 0.94 ? 0.91 : 1.0;
+        const targetSpeed =
+          baseProgPerSec * throttleFactor * boostMult * edgePenalty;
+        player.speedProgPerSec = THREE.MathUtils.lerp(
+          player.speedProgPerSec,
+          targetSpeed,
+          1 - Math.exp(-6.5 * dt)
+        );
+        player.progress = Math.min(1, player.progress + player.speedProgPerSec * dt);
+
+        if (spec.isOrbital) {
+          // ISS orbital speed in low Earth orbit is constant (~27,580 km/h, ~16.5 ground laps / 24h day)
+          playerSpeedKmh = spec.refSpeedKmh;
+        } else {
+          playerSpeedKmh = Math.round(
+            spec.refSpeedKmh * (player.speedProgPerSec * spec.targetTimeSec)
+          );
+        }
+        const coveredFrac = Math.max(0, player.progress - 0.002);
+        const avgProgPerSec =
+          elapsedSec > 0.25 ? coveredFrac / elapsedSec : player.speedProgPerSec;
+        playerAvgSpeedKmh = Math.round(
+          spec.refSpeedKmh * (avgProgPerSec * spec.targetTimeSec)
+        );
+
+        // NPC racers AI with subtle rubber-banding so race stays exciting
+        const npcDiffMult =
+          difficulty === 'chill' ? 0.85 : difficulty === 'turbo' ? 1.08 : 0.97;
+        for (let i = 1; i < racers.length; i++) {
+          const npc = racers[i];
+          if (npc.progress >= 1) {
+            if (npc.finishTimeSec === null) npc.finishTimeSec = elapsedSec;
+            continue;
+          }
+          const gap = player.progress - npc.progress;
+          const rubberBand = THREE.MathUtils.clamp(1 + gap * 0.45, 0.88, 1.12);
+          const npcSp =
+            (1 / spec.targetTimeSec) * npcDiffMult * npc.basePaceMult * rubberBand;
+          npc.speedProgPerSec = npcSp;
+          npc.progress = Math.min(1, npc.progress + npcSp * dt);
+          npc.laneOffset =
+            Math.sin(elapsedSec * npc.weaveFreq + npc.weavePhase) * 0.62;
+          if (npc.progress >= 1 && npc.finishTimeSec === null) {
+            npc.finishTimeSec = elapsedSec;
+          }
+        }
+
+        // Checkpoint detection
+        for (let i = 0; i < gates.length; i++) {
+          const g = gates[i];
+          if (!g.passed && player.progress >= g.progress) {
+            g.passed = true;
+            g.ringMat.color.setHex(0x34d399);
+            g.ringMat.emissive.setHex(0x10b981);
+            checkpointsPassed++;
+            const cp = spec.checkpoints[i];
+            if (cp) {
+              lastPassedTitle = cp.name;
+              lastPassedFact = cp.fact;
+            }
+            boostPct = Math.min(100, boostPct + 18);
+            res.checkpointJustPassed = true;
+            audio.playCheckpoint();
+          }
+        }
+
+        // Finish check
+        if (player.progress >= 1) {
+          player.finishTimeSec = elapsedSec;
+          phase = 'finished';
+          res.justFinished = true;
+          const aheadCount = racers.filter(
+            (r) =>
+              !r.isPlayer &&
+              r.finishTimeSec !== null &&
+              r.finishTimeSec < elapsedSec
+          ).length;
+          finishRank = aheadCount + 1;
+
+          const recKey = makeRecordKey(trackId, spec.subRouteId, difficulty);
+          const prevBest = recordsByTrack[recKey];
+          if (prevBest === undefined || elapsedSec < prevBest) {
+            isNewRecord = true;
+            recordsByTrack = saveRaceRecord(recKey, elapsedSec);
+          }
+          audio.playFinish(finishRank === 1);
+        }
+      } else if (phase === 'finished') {
+        // Gentle victory coast
+        for (let i = 1; i < racers.length; i++) {
+          const npc = racers[i];
+          if (npc.progress < 1) {
+            npc.progress = Math.min(1, npc.progress + npc.speedProgPerSec * dt);
+          }
+        }
+      }
+
+      // Position 3D vehicle meshes
+      for (const r of racers) {
+        const bank = r.isPlayer ? -steerInput * 0.22 : 0;
+        placeRacerMesh(r, sampleGroundM, uHS, gK, gY, flatOceans, bank);
+      }
+
+      // Refresh nearby visible continents relative to track forward direction
+      const pt = samplePointAtProgress(player.progress);
+      const progA = Math.min(1, player.progress + 0.012);
+      const ptA = samplePointAtProgress(progA);
+      const hC = smoothedHeightAtProgress(player.progress, pt.lon, pt.lat, sampleGroundM, uHS, flatOceans);
+      const hA = smoothedHeightAtProgress(progA, ptA.lon, ptA.lat, sampleGroundM, uHS, flatOceans);
+      morphPos(pt.sDisk, pt.lon, hC, gK, gY, _pA);
+      morphPos(ptA.sDisk, ptA.lon, hA, gK, gY, _pB);
+      _fwd.copy(_pB).sub(_pA);
+      if (_fwd.lengthSq() > 1e-6) {
+        _fwd.normalize();
+        visibleContinents = computeVisibleContinents(
+          pt.lat,
+          pt.lon,
+          _fwd.x,
+          _fwd.z,
+          globeMode
+        );
+      }
+
+      return res;
+    },
+
+    getCameraTransform(
+      sampleGroundM,
+      uHS,
+      gK,
+      gY,
+      flatOceans,
+      outPos,
+      outLookAt,
+      outUp
+    ) {
+      if (!active || racers.length === 0) return false;
+      const player = racers[0];
+      const pt = samplePointAtProgress(player.progress);
+      const progA = Math.min(1, player.progress + 0.018);
+      const ptAhead = samplePointAtProgress(progA);
+      const hC = smoothedHeightAtProgress(player.progress, pt.lon, pt.lat, sampleGroundM, uHS, flatOceans);
+      const hA = smoothedHeightAtProgress(progA, ptAhead.lon, ptAhead.lat, sampleGroundM, uHS, flatOceans);
+
+      morphPos(pt.sDisk, pt.lon, hC, gK, gY, _pA);
+      morphPos(ptAhead.sDisk, ptAhead.lon, hA, gK, gY, _pB);
+      _fwd.copy(_pB).sub(_pA);
+      if (_fwd.lengthSq() < 1e-6) _fwd.set(0, 0, 1);
+      _fwd.normalize();
+      computeTrackUp(pt.sDisk, pt.lon, gK, _up);
+      _right.crossVectors(_fwd, _up);
+      if (_right.lengthSq() < 1e-6) _right.set(1, 0, 0);
+      _right.normalize();
+      // Keep camera forward horizontally stabilized along the surface tangent so vehicle/road never bounce or tilt abruptly
+      _horizFwd.crossVectors(_up, _right).normalize();
+
+      const latUnits = player.laneOffset * (spec.roadWidthUnits * 0.42);
+      _pA.addScaledVector(_right, latUnits);
+
+      const cosY = Math.cos(lookYaw);
+      const sinY = Math.sin(lookYaw);
+      const cosP = Math.cos(lookPitch);
+      const sinP = Math.sin(lookPitch);
+      _lookFwd
+        .copy(_horizFwd)
+        .multiplyScalar(cosY * cosP)
+        .addScaledVector(_right, sinY * cosP)
+        .addScaledVector(_up, sinP)
+        .normalize();
+
+      if (cameraMode === 'cockpit') {
+        // Front hood / bowsprit / submarine periscope view
+        _pC
+          .copy(_pA)
+          .addScaledVector(_horizFwd, 2.2)
+          .addScaledVector(_up, 2.1);
+        _pB
+          .copy(_pC)
+          .addScaledVector(_lookFwd, 65)
+          .addScaledVector(_up, 0.5);
+      } else {
+        // Smooth zoom-driven chase -> wide plane overview so player always knows where on the Earth Disk they are
+        const overviewBlend = THREE.MathUtils.clamp(
+          (zoomDist - DEFAULT_RACE_ZOOM) / 380,
+          0,
+          1
+        );
+        const backDist =
+          THREE.MathUtils.lerp(zoomDist * 0.88, zoomDist * 0.44, overviewBlend) *
+          (boosting ? 1.08 : 1.0);
+        const heightUp = THREE.MathUtils.lerp(
+          Math.max(11, zoomDist * 0.46),
+          zoomDist * 0.92,
+          overviewBlend
+        );
+        const lookAheadDist = THREE.MathUtils.lerp(56, 20, overviewBlend);
+        const targetLift = THREE.MathUtils.lerp(1.4, 0, overviewBlend);
+
+        _pC
+          .copy(_pA)
+          .addScaledVector(_lookFwd, -backDist)
+          .addScaledVector(_up, heightUp);
+        _pB
+          .copy(_pA)
+          .addScaledVector(_lookFwd, lookAheadDist)
+          .addScaledVector(_up, targetLift + sinP * 14);
+      }
+
+      if (!smoothCamInitialized) {
+        smoothCamPos.copy(_pC);
+        smoothCamLook.copy(_pB);
+        smoothCamUp.copy(_up);
+        smoothCamInitialized = true;
+      } else {
+        smoothCamPos.lerp(_pC, 0.22);
+        smoothCamLook.lerp(_pB, 0.26);
+        smoothCamUp.lerp(_up, 0.22).normalize();
+      }
+
+      outPos.copy(smoothCamPos);
+      outLookAt.copy(smoothCamLook);
+      outUp.copy(smoothCamUp);
+      return true;
+    },
+
+    getSnapshot() {
+      const meta = getRaceTrackMeta(trackId);
+      const player = racers[0];
+      const playerProg = player?.progress ?? 0;
+
+      // Sort standings
+      const ranked = [...racers].sort((a, b) => {
+        if (a.finishTimeSec !== null && b.finishTimeSec !== null) {
+          return a.finishTimeSec - b.finishTimeSec;
+        }
+        if (a.finishTimeSec !== null) return -1;
+        if (b.finishTimeSec !== null) return 1;
+        return b.progress - a.progress;
+      });
+      const rankMap = new Map<string, number>();
+      ranked.forEach((r, idx) => rankMap.set(r.id, idx + 1));
+      const playerRank = rankMap.get('player') ?? 1;
+
+      const opponents: RaceOpponentSnap[] = racers
+        .filter((r) => !r.isPlayer)
+        .map((r) => {
+          const pt = samplePointAtProgress(r.progress);
+          return {
+            id: r.id,
+            name: r.name,
+            color: r.color,
+            progress: r.progress,
+            lat: pt.lat,
+            lon: pt.lon,
+            rank: rankMap.get(r.id) ?? 2,
+          };
+        });
+
+      const nextCp =
+        spec.checkpoints.find((c) => c.progress > playerProg) ??
+        spec.checkpoints[spec.checkpoints.length - 1];
+      const distToNextKm = nextCp
+        ? Math.max(
+            0,
+            Math.round((nextCp.progress - playerProg) * spec.totalKm)
+          )
+        : 0;
+
+      const recKey = makeRecordKey(trackId, spec.subRouteId, difficulty);
+      const bestTimeSec = recordsByTrack[recKey] ?? null;
+
+      const currentRegionLabel = describeGeoRegion(playerLat, playerLon);
+      const firstCont = visibleContinents[0];
+      const nearbyContinentHint = firstCont
+        ? `${firstCont.relativeDir}: ${firstCont.name} (${firstCont.distanceKm.toLocaleString('en-US')} km)`
+        : currentRegionLabel;
+
+      return {
+        active,
+        phase,
+        trackId,
+        trackName: spec.trackName,
+        subRouteId: spec.subRouteId,
+        subRoutes: meta.subRoutes,
+        cameraMode,
+        zoomDist: Math.round(zoomDist),
+        isUnderside: Boolean(spec.isUnderside),
+        difficulty,
+        steerAssist,
+        muted: audio.muted,
+        paused,
+        countdownNum,
+        elapsedSec,
+        targetTimeSec: spec.targetTimeSec,
+        bestTimeSec,
+        realRecordLabel: spec.realRecordLabel,
+        dayRefLabel: spec.dayRefLabel,
+        progress: playerProg,
+        distanceTotalKm: spec.totalKm,
+        distanceCoveredKm: Math.round(playerProg * spec.totalKm),
+        speedKmh: playerSpeedKmh,
+        avgSpeedKmh: playerAvgSpeedKmh,
+        refSpeedKmh: spec.refSpeedKmh,
+        boostPct: Math.round(boostPct),
+        boosting,
+        rank: playerRank,
+        totalRacers: racers.length || 4,
+        finishRank,
+        isNewRecord,
+        curLat: playerLat,
+        curLon: playerLon,
+        curAltM: playerAltM,
+        headingDeg: Math.round(playerHeadingDeg),
+        currentRegionLabel,
+        nearbyContinentHint,
+        visibleContinents,
+        nextCheckpointName: nextCp?.name ?? 'Finish Gate',
+        nextCheckpointRegion: nextCp?.region ?? currentRegionLabel,
+        nextCheckpointFact: nextCp?.fact ?? '',
+        distanceToNextKm: distToNextKm,
+        checkpointsPassed,
+        totalCheckpoints: spec.checkpoints.length,
+        lastPassedTitle,
+        lastPassedFact,
+        opponents,
+        recordsByTrack: { ...recordsByTrack },
+      };
+    },
+
+    dispose() {
+      disposeVisuals();
+    },
+  };
+}

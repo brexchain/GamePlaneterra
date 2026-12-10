@@ -1,0 +1,182 @@
+@import "tailwindcss";
+
+:root {
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+html, body, #root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #03050a;
+  color: #e2ecf8;
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle dark custom scrollbars for collapsible drawer */
+.drawer-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+.drawer-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.drawer-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.25);
+  border-radius: 3px;
+}
+.drawer-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.45);
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* 3D projected labels */
+.map-label {
+  position: fixed;
+  left: 0;
+  top: 0;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 500;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.96), 0 0 3px rgba(0, 0, 0, 0.9);
+  transform-origin: 50% 100%;
+  will-change: transform;
+  user-select: none;
+  pointer-events: auto;
+}
+.map-label.pk,
+.map-label.tr,
+.map-label.city,
+.map-label.lidar,
+.map-label.geo {
+  transition: filter 120ms ease;
+}
+.map-label.pk:hover,
+.map-label.tr:hover,
+.map-label.city:hover,
+.map-label.lidar:hover,
+.map-label.geo:hover {
+  text-decoration: underline;
+  filter: brightness(1.18);
+}
+.map-label.pk {
+  color: #f9a8d4;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.map-label.tr {
+  color: #7dd3fc;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.map-label.city {
+  color: #f1f5f9;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.map-label.geo {
+  color: rgba(226, 232, 240, 0.84);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  pointer-events: auto;
+  cursor: pointer;
+}
+.map-label.mag {
+  color: #93c5fd;
+  font-size: 11.5px;
+  font-weight: 500;
+  pointer-events: none;
+}
+.map-label.lidar {
+  color: #5eead4;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.map-label.airport {
+  color: #e0f2fe;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: rgba(10, 17, 32, 0.72);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  border-radius: 5px;
+  padding: 1px 5px;
+  cursor: pointer;
+}
+.map-label.wx {
+  color: #e0f2fe;
+  font-weight: 500;
+  cursor: pointer;
+  background: rgba(10, 17, 32, 0.56);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  border-radius: 5px;
+  padding: 1px 5px;
+  font-size: 10.5px;
+}
+.map-label.npc-hint {
+  color: #fef3c7;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(10, 17, 32, 0.82);
+  border: 1px solid rgba(251, 191, 36, 0.5);
+  border-radius: 6px;
+  padding: 2px 7px;
+  pointer-events: none;
+}
+
+.map-label.local-feature {
+  color: #f8fafc;
+  font-size: 12px;
+  font-weight: 600;
+  background: rgba(7, 13, 25, 0.84);
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  border-left-width: 3px;
+  border-radius: 6px;
+  padding: 2px 7px;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+  transition: transform 110ms ease, filter 110ms ease;
+}
+.map-label.local-feature:hover {
+  filter: brightness(1.15);
+}
+.map-label.local-feature.kind-peak {
+  border-left-color: #f59e0b;
+  color: #fde68a;
+}
+.map-label.local-feature.kind-hill {
+  border-left-color: #34d399;
+  color: #a7f3d0;
+}
+.map-label.local-feature.kind-river,
+.map-label.local-feature.kind-lake {
+  border-left-color: #38bdf8;
+  color: #bae6fd;
+}
+.map-label.local-feature.kind-town {
+  border-left-color: #cbd5e1;
+  color: #f1f5f9;
+}
+.map-label.local-feature.kind-landmark {
+  border-left-color: #f472b6;
+  color: #fbcfe8;
+}

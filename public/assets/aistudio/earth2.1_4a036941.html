@@ -1,0 +1,603 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Earth Disk – Elevation, Trenches, Sun & Moon</title>
+<style>
+ html,body{margin:0;height:100%;background:#03050a;color:#dbeaff;font:13px system-ui,sans-serif;overflow:hidden}
+ canvas{display:block}
+ #ui,#legend{position:fixed;padding:12px;background:#0b1220d9;border:1px solid #234;border-radius:8px}
+ #ui{top:10px;left:10px;width:268px;max-height:calc(100% - 40px);overflow:auto}
+ #ui label{display:block;margin:6px 0 2px}#ui select,#ui input[type=range]{width:100%}
+ #ui button{padding:6px;background:#12304a;color:#dbeaff;border:1px solid #2a8;border-radius:4px;cursor:pointer}
+ .row{display:flex;gap:4px;margin:6px 0}.row button{flex:1}
+ #flip{width:100%;background:#4a1a5a!important;border-color:#e6f!important;font-weight:700}
+ #hud{margin-top:8px;color:#ffd08a;line-height:1.45;font-size:12px}
+ #legend{right:10px;bottom:10px;width:300px}
+ #bar{height:14px;border-radius:3px;margin:6px 0 2px;background:linear-gradient(90deg,#730a8c 0%,#1f0a4d 8%,#0a2473 25%,#2480d9 45%,#59ccf7 54.5%,#14802e 55.5%,#8dcc40 61%,#fae040 69%,#ff8020 79%,#f52650 88%,#ff14c7 95%,#ff73ff 100%)}
+ #scale{display:flex;justify-content:space-between;font-size:11px;color:#9ab}
+ .lab{position:fixed;left:0;top:0;white-space:nowrap;font-size:11px;text-shadow:0 0 3px #000,0 0 3px #000,0 0 6px #000;cursor:pointer;will-change:transform}
+ .pk{color:#ff6cf4}.tr{color:#6ff0ff}.geo{color:#fff;font-size:12px;opacity:.85;letter-spacing:1px;pointer-events:none}
+ #modes{display:flex;gap:4px;margin:6px 0}#modes button{flex:1;font-size:12px;line-height:1.2}#modes button.on{background:#1b6a4a;border-color:#6fd;font-weight:700}
+ #compass{position:fixed;top:10px;right:10px;width:96px;height:96px}
+ #dial{position:absolute;inset:0;border:2px solid #7ad;border-radius:50%;background:#0b1220cc}
+ #dial span{position:absolute;font-weight:700}
+ #dial .n{left:50%;top:3px;transform:translateX(-50%);color:#f55}#dial .s{left:50%;bottom:3px;transform:translateX(-50%)}#dial .e{right:7px;top:50%;transform:translateY(-50%)}#dial .w{left:7px;top:50%;transform:translateY(-50%)}
+ #needle{position:absolute;left:50%;top:-13px;margin-left:-6px;border:6px solid transparent;border-top:0;border-bottom:12px solid #fc6}
+ #hdg{position:absolute;left:-40px;right:-40px;bottom:-34px;text-align:center;color:#fc6;font-size:11px}
+ .cap{color:#fff}
+ .mag{color:#8fd0ff;font-weight:600;pointer-events:none}
+ .grid{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin:6px 0}.lab{transform-origin:50% 100%}
+ #msg{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;font-size:18px;background:#03050a;z-index:9;text-align:center;padding:20px}
+</style>
+<script type="importmap">{"imports":{
+ "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+ "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+</head><body>
+<div id="msg">Loading global elevation + bathymetry tiles…</div>
+<div id="compass"><div id="dial"><span class="n">N</span><span class="e" id="de">E</span><span class="s">S</span><span class="w" id="dw">W</span></div><div id="needle"></div><div id="hdg"></div></div>
+<div id="ui">
+ <b>Earth disk · north pole in the centre</b>
+ <button id="globe" style="width:100%;margin:8px 0 2px;background:#1b4a8a;border-color:#7cf;font-weight:700">🌐 I am a globetard</button>
+ <div class="row" id="grow" style="display:none"><button id="vmoon">🌙 Earth–Moon view</button><button id="vsun">☀ Sun view</button></div>
+ <label>Go to (trenches flip the disk automatically)</label><select id="place"></select>
+ <label>Presets (maximum exaggeration)</label>
+ <div class="grid"><button data-p="disk">🌍 Flat disk 45°</button><button data-p="depths">🌊 Depths 45°</button><button data-p="sight">☀ Eye of sight</button><button data-p="infra">🔥 Infrared</button><button data-p="himalaya">🏔 Himalaya</button><button data-p="mariana">🕳 Mariana</button><button data-p="mag">🧲 Magnetic field</button><button data-p="magdeep">🧲 Field in the depths</button><button data-p="winter">❄ Winter snow (Capricorn)</button><button data-p="summer">🌞 Summer (Cancer)</button><button data-p="union">🧊 Union Glacier 24 h sun</button><button data-p="unioneye">👁 Union Glacier sky</button><button data-p="cupp">☕ Coffee-cup caustic</button></div>
+ <div class="row"><button data-v="top">Disk</button><button data-v="tilt">Tilted</button><button data-v="edge">Edge</button></div>
+ <button id="flip">⟲ Flip disk (mountains ⇄ trenches)</button>
+ <label>Filter (observer = click the map, a label, or use Go to)</label>
+ <div id="modes"><button data-m="1">🔥 Infrared<br><small>above my level</small></button><button data-m="2">☀ Eye of sight<br><small>what I can see</small></button><button data-m="0">🗺 Terrain</button></div>
+ <label>Colour step (infrared): <span id="bandv">500</span> m</label><input id="band" type="range" min="100" max="2000" step="100" value="500">
+ <label>Eye height above ground: <span id="aglv">0</span> m</label><input id="agl" type="range" min="0" max="9000" step="100" value="0">
+ <button id="eye" style="width:100%;margin-top:6px">Eye view (WASD · Shift · drag)</button>
+ <label><input id="facet" type="checkbox"> faceted triangle shading</label>
+ <label><input id="wire" type="checkbox"> show triangle mesh (wireframe)</label>
+ <label><input id="slice" type="checkbox" checked> altitude plane</label>
+ <label>Vertical exaggeration: <span id="exv">500</span>×</label>
+ <input id="ex" type="range" min="10" max="500" value="500">
+ <label>Mesh detail</label>
+ <select id="detail"><option value="256">Coarse (big triangles)</option><option value="512">Low (512²)</option><option value="768">Medium (768²)</option><option value="1024" selected>Standard (1024²)</option><option value="1536">High (1536², heavy)</option></select>
+ <label>Time (sun &amp; moon)</label>
+ <select id="speed"><option value="0">Paused</option><option value="1" selected>Real time</option><option value="60">1 min / s</option><option value="3600">1 hour / s</option><option value="2880">1 day / 30 s</option><option value="86400">1 day / s</option><option value="2592000">30 days / s</option><option value="ana">Analemma: +1 day per 0.12 s (fixed hour)</option></select>
+ <div class="row"><button id="now">Now</button><button id="back">−6 h</button><button id="fwd">+6 h</button></div>
+ <label>Day of year: <span id="doyv"></span></label><input id="doy" type="range" min="1" max="365" value="1">
+ <div class="row"><button data-d="mar">Equinox</button><button data-d="jun">Cancer ☀</button><button data-d="sep">Equinox</button><button data-d="dec">Capricorn ☀</button></div>
+ <label><input id="wat" type="checkbox" checked> water surface</label>
+ <label><input id="grat" type="checkbox" checked> lat/lon grid + tropics</label>
+ <label><input id="dn" type="checkbox" checked> day / night shading</label>
+ <label><input id="sm" type="checkbox" checked> sun &amp; moon</label>
+ <label><input id="lpk" type="checkbox" checked> peak labels</label>
+ <label><input id="lcap" type="checkbox" checked> capitals</label>
+ <label><input id="ltr" type="checkbox" checked> trench labels</label>
+ <label><input id="lgeo" type="checkbox" checked> place names</label>
+ <label><input id="magl" type="checkbox" checked> magnetic field lines</label>
+ <label><input id="magr" type="checkbox" checked> ring magnets + equator null ring</label>
+ <button id="pol" style="width:100%;margin-top:4px">⇄ Reverse polarity (flow direction)</button>
+ <label><input id="snowc" type="checkbox" checked> seasonal snow &amp; sea ice (follows the sun, ~30 d lag)</label>
+ <label><input id="snowf" type="checkbox" checked> falling snow</label>
+ <label><input id="track" type="checkbox" checked> sun year track: tropics + analemma</label>
+ <label><input id="cup" type="checkbox"> coffee-cup caustic ("second sun")</label>
+ <label>Sun ride (camera follows the sun · Esc stops)</label>
+ <div class="grid"><button data-r="real">▶ 1× real time</button><button data-r="day">▶ 1 day / 30 s</button><button data-r="ana">▶ Analemma speed</button><button id="rstop">■ Stop ride</button></div>
+ <div style="margin-top:6px;color:#89a;font-size:11px">WASD move · Q/E rotate · R/F zoom · Shift = fast<br>click map or label = place observer</div><div id="hud"></div><div id="sunhud" style="margin-top:4px;color:#ffe49a;font-size:12px"></div>
+</div>
+<canvas id="cupc" width="200" height="220" style="position:fixed;right:330px;bottom:10px;display:none;border:1px solid #234;border-radius:8px"></canvas>
+<div id="legend"><b>Elevation / depth</b><div id="bar"></div><div id="scale"><span>−11 km</span><span>sea level</span><span>+9 km</span></div></div>
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+const rad=Math.PI/180, $=id=>document.getElementById(id), msg=$('msg');
+const Z=4, MW=256*2**Z, W=2000, RAD=1000, mPerUnit=Math.PI*6371008/RAD;   // disc radius 1000 u = 20 015 km (pole → pole)
+
+/* ---------- named features ---------- */
+const PEAKS=[['Everest',86.925,27.988,8849],['K2',76.515,35.88,8611],['Kangchenjunga',88.147,27.703,8586],['Denali',-151.007,63.069,6190],['Aconcagua',-70.011,-32.653,6961],['Ojos del Salado',-68.541,-27.109,6893],['Chimborazo',-78.82,-1.469,6263],['Mt Logan',-140.405,60.567,5959],['Kilimanjaro',37.356,-3.067,5895],['Elbrus',42.438,43.352,5642],['Puncak Jaya',137.158,-4.078,4884],['Mont Blanc',6.865,45.833,4808],['Mauna Kea',-155.468,19.82,4207],['Mt Cook',170.142,-43.595,3724],['Vinson (Antarctica)',-85.617,-78.525,4892],['Dome Argus (Antarctica)',77.37,-80.37,4093],['Erebus (Antarctica)',167.17,-77.53,3794]];
+const TRENCHES=[['Challenger Deep · Mariana Trench',142.2,11.37,-10935],['Horizon Deep · Tonga Trench',-174.72,-23.26,-10882],['Kuril–Kamchatka Trench ≈',152,45,-10542],['Emden Deep · Philippine Trench',126.6,10.4,-10540],['Kermadec Trench',-177.3,-31.9,-10047],['Izu–Ogasawara Trench ≈',142.8,29.5,-9780],['Japan Trench ≈',142.8,36,-8412],['Milwaukee Deep · Puerto Rico Trench',-66.5,19.6,-8376],['Meteor Deep · S. Sandwich Trench',-26,-55.5,-8202],['Richards Deep · Peru–Chile Trench',-71.4,-23.3,-8065],['Romanche Trench',-18,-.3,-7758],['Cayman Trough',-80,19.4,-7686],['Aleutian Trench ≈',-172,51,-7679],['Weber Deep · Banda Sea',131.6,-5,-7440],['Java (Sunda) Trench ≈',110,-10.5,-7290],['Molloy Hole · Arctic',2.8,79.1,-5669]];
+const GEO=[['NORTH POLE',0,89.5],['ANTARCTICA',0,-72],['ANTARCTICA',180,-72],['ANTARCTICA',90,-72],['ANTARCTICA',-90,-72],['PACIFIC OCEAN',-160,5],['ATLANTIC OCEAN',-30,10],['INDIAN OCEAN',80,-20],['ARCTIC OCEAN',-90,82],['SOUTHERN OCEAN',-130,-62],['AFRICA',20,5],['EUROPE',15,50],['ASIA',95,50],['N. AMERICA',-100,45],['S. AMERICA',-60,-15],['AUSTRALIA',134,-25]];
+
+/* ---------- download Terrarium tiles (land + bathymetry) ---------- */
+async function fetchMerc(){
+  const cv=document.createElement('canvas'); cv.width=cv.height=MW; const cx=cv.getContext('2d',{willReadFrequently:true});
+  const HOSTS=['https://s3.amazonaws.com/elevation-tiles-prod','https://elevation-tiles-prod.s3.amazonaws.com'];
+  const q=[]; let done=0; const n=2**Z; for(let x=0;x<n;x++) for(let y=0;y<n;y++) q.push([x,y]);
+  async function tile(x,y){ let err;
+    for(let a=0;a<4;a++){ try{
+      const r=await fetch(`${HOSTS[a%2]}/terrarium/${Z}/${x}/${y}.png`,{mode:'cors'}); if(!r.ok) throw new Error('HTTP '+r.status);
+      cx.drawImage(await createImageBitmap(await r.blob(),{colorSpaceConversion:'none',premultiplyAlpha:'none'}),x*256,y*256); msg.textContent=`Loading tiles… ${++done}/${n*n}`; return;
+    }catch(e){err=e; await new Promise(r=>setTimeout(r,300*(a+1)));} }
+    throw new Error(`tile ${Z}/${x}/${y}: ${err&&err.message}`); }
+  await Promise.all(Array.from({length:8},async()=>{let t; while((t=q.pop())) await tile(...t);}));
+  const px=cx.getImageData(0,0,MW,MW).data, out=new Float32Array(MW*MW);
+  for(let i=0;i<out.length;i++) out[i]=px[i*4]*256+px[i*4+1]+px[i*4+2]/256-32768;
+  return out;
+}
+let MERC; try{MERC=await fetchMerc();}catch(e){msg.innerHTML='Could not load tiles ('+e.message+').<br>Serve this file with a local server (npx serve .) and internet access.'; throw e;}
+
+function mSample(lon,lat){                                   // bilinear lookup in the Mercator grid
+  const s=Math.sin(lat*rad), fx=(lon+180)/360*MW-.5, fy=(.5-Math.log((1+s)/(1-s))/(4*Math.PI))*MW-.5;
+  const x0=Math.floor(fx), y0=Math.max(0,Math.min(MW-2,Math.floor(fy))), tx=fx-x0, ty=Math.max(0,Math.min(1,fy-y0));
+  const xa=((x0%MW)+MW)%MW, xb=(xa+1)%MW, g=(x,y)=>MERC[y*MW+x];
+  return (g(xa,y0)*(1-tx)+g(xb,y0)*tx)*(1-ty)+(g(xa,y0+1)*(1-tx)+g(xb,y0+1)*tx)*ty;
+}
+function polarAvg(lat){let s=0; for(let i=0;i<256;i++) s+=mSample(i/256*360-180,lat); return s/256;}
+const AVN=polarAvg(83), AVS=polarAvg(-83);
+
+/* ---------- azimuthal equidistant heightmap (north pole centre, Greenwich towards the viewer) ---------- */
+let N=0, H=null, stats={min:0,max:0};
+function buildHeights(n){
+  N=n; H=new Float32Array(n*n); let mn=1e9,mx=-1e9; const o=.25*2/(n-1);
+  const one=(x,y)=>{ const r=Math.hypot(x,y); if(r>1) return 0;
+    let lat=90-180*r, lon=Math.atan2(x,-y)/rad, c=Math.max(-83,Math.min(83,lat)), v=mSample(lon,c);
+    if(Math.abs(lat)>83){ const w=(Math.abs(lat)-83)/7, a=lat>0?AVN:AVS; v=v*(1-w)+a*w; } return v; };
+  for(let j=0;j<n;j++) for(let i=0;i<n;i++){
+    const x=i/(n-1)*2-1, y=j/(n-1)*2-1;
+    const v=(one(x-o,y-o)+one(x+o,y-o)+one(x-o,y+o)+one(x+o,y+o))/4; H[j*n+i]=v;
+    if(Math.hypot(x,y)<=1){ if(v<mn) mn=v; if(v>mx) mx=v; }
+  }
+  stats={min:mn,max:mx};
+}
+const xy=(lon,lat)=>{const r=(90-lat)/180*RAD; return [r*Math.sin(lon*rad),-r*Math.cos(lon*rad)];};   // plane-local x, y(up on screen)
+const hAt=(lon,lat)=>{const [x,y]=xy(lon,lat); return H[Math.round((y/RAD+1)/2*(N-1))*N+Math.round((x/RAD+1)/2*(N-1))];};
+
+/* ---------- scene ---------- */
+const renderer=new THREE.WebGLRenderer({antialias:true}); renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(innerWidth,innerHeight); document.body.appendChild(renderer.domElement);
+renderer.debug.onShaderError=(gl,prog,vs,fs)=>{const d=document.createElement('div');
+  d.style.cssText='position:fixed;left:290px;right:10px;top:10px;z-index:20;background:#400;color:#fcc;padding:10px;font:12px monospace;white-space:pre-wrap;max-height:50%;overflow:auto';
+  d.textContent='SHADER ERROR\n'+(gl.getShaderInfoLog(fs)||'')+(gl.getShaderInfoLog(vs)||''); document.body.appendChild(d);};
+const scene=new THREE.Scene(); scene.background=null; renderer.setClearColor(0x03050a,1); renderer.autoClear=false;
+const camera=new THREE.PerspectiveCamera(50,innerWidth/innerHeight,.5,100000);
+const controls=new OrbitControls(camera,renderer.domElement); controls.maxPolarAngle=Math.PI/2.02; controls.enableDamping=true;
+camera.position.set(0,1250,1450); controls.update();
+const disk=new THREE.Group(); scene.add(disk);
+
+const MORPH_GLSL=`vec3 morphP(vec2 q,float hh){ float s=min(length(q),1000.); vec2 hd=s>1e-3?vec2(q.x,-q.y)/s:vec2(0.); float th=uK*s;
+  float horiz=uK<1e-5?s:sin(th)/uK, vert=uK<1e-5?0.:(cos(th)-1.)/uK;
+  vec3 G=vec3(horiz*hd.x+sin(th)*hd.x*hh, vert+uYoff+cos(th)*hh, horiz*hd.y+sin(th)*hd.y*hh); return vec3(G.x,-G.z,G.y); }`;
+const U={uK:{value:0},uYoff:{value:0},uTex:{value:null},uN:{value:2},uHS:{value:500/mPerUnit},uCell:{value:1},uSun:{value:new THREE.Vector2()},uMoon:{value:new THREE.Vector2()},uMoonK:{value:.5},uGrat:{value:1},uDN:{value:1},uMode:{value:0},uLOS:{value:0},uObsAlt:{value:0},uObsUv:{value:new THREE.Vector2(.5,.5)},uBand:{value:500},uFacet:{value:0},uSnow:{value:1},uDecLag:{value:0}};
+const VERT=`precision highp float; uniform sampler2D uTex; uniform float uN,uHS,uK,uYoff; varying vec2 vUv; varying float vH; varying vec3 vP; ${MORPH_GLSL}
+ vec2 tuv(vec2 uv){return (uv*(uN-1.0)+0.5)/uN;}
+ void main(){ vUv=uv; float h=texture2D(uTex,tuv(uv)).r; vH=h; vec3 p=position; p.z=h*uHS; vP=p; p=morphP(position.xy,h*uHS); gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);}`;
+const FRAG=`precision highp float; uniform sampler2D uTex; uniform float uN,uHS,uCell,uMoonK,uGrat,uDN,uMode,uLOS,uObsAlt,uBand,uFacet,uSnow,uDecLag; uniform vec2 uSun,uMoon,uObsUv; varying vec2 vUv; varying float vH; varying vec3 vP;
+ vec2 tuv(vec2 uv){return (uv*(uN-1.0)+0.5)/uN;} float H(vec2 uv){return texture2D(uTex,tuv(uv)).r;}
+ vec3 landCol(float h){ vec3 c=vec3(.08,.5,.18);
+  c=mix(c,vec3(.55,.8,.25),smoothstep(0.,500.,h)); c=mix(c,vec3(.98,.88,.25),smoothstep(500.,1500.,h));
+  c=mix(c,vec3(1.,.5,.12),smoothstep(1500.,2800.,h)); c=mix(c,vec3(.96,.15,.3),smoothstep(2800.,4200.,h));
+  c=mix(c,vec3(1.,.08,.78),smoothstep(4200.,5600.,h)); return mix(c,vec3(1.,.45,1.),smoothstep(5600.,7500.,h)); }
+ vec3 seaCol(float h){ float d=-h; vec3 c=vec3(.35,.8,.97);
+  c=mix(c,vec3(.15,.55,.9),smoothstep(0.,300.,d)); c=mix(c,vec3(.07,.32,.75),smoothstep(300.,2500.,d));
+  c=mix(c,vec3(.04,.14,.45),smoothstep(2500.,5500.,d)); c=mix(c,vec3(.12,.02,.3),smoothstep(5500.,8500.,d));
+  return mix(c,vec3(.45,0.,.55),smoothstep(8500.,11000.,d)); }
+ vec3 irPal(float i){ if(i<.5) return vec3(1.,.88,.15); if(i<1.5) return vec3(1.,.55,.08); if(i<2.5) return vec3(.95,.15,.15);
+  if(i<3.5) return vec3(.85,.1,.6); if(i<4.5) return vec3(.5,.2,.9); return vec3(.92,.96,1.); }
+ float visible(float h){ if(uLOS<.5) return 1.;
+  for(int i=1;i<400;i++){ float t=float(i)/400.; if(H(mix(uObsUv,vUv,t))>mix(uObsAlt,h,t)+2.) return 0.; } return 1.; }
+ float tempC(float lat,float h){ float la=radians(lat), dc=uDecLag, c=max(cos(la),1e-4);
+  float Hh=acos(clamp(-(sin(la)/c)*tan(dc),-1.,1.));
+  float Qn=max(Hh*sin(la)*sin(dc)+cos(la)*cos(dc)*sin(Hh),0.);
+  return -40.+72.*pow(Qn,.6)-6.5*max(h,0.)/1000.; }
+ float gln(float g){return 1.-smoothstep(0.,1.3*fwidth(g),abs(fract(g-.5)-.5));}
+ float ln(float v,float w){return 1.-smoothstep(0.,w*fwidth(v),abs(v));}
+ void main(){
+  vec2 p=(vUv-.5)*2.; float r=length(p); if(r>1.) discard;
+  float h=vH, lat=90.-180.*r, lonD=degrees(atan(p.x,-p.y)); vec2 px=1./vec2(uN);
+  float dx=(H(vUv+vec2(px.x,0.))-H(vUv-vec2(px.x,0.)))*uHS, dy=(H(vUv+vec2(0.,px.y))-H(vUv-vec2(0.,px.y)))*uHS;
+  vec3 n=normalize(vec3(-dx,-dy,2.*uCell)); if(uFacet>.5){ n=normalize(cross(dFdx(vP),dFdy(vP))); if(n.z<0.) n=-n; } if(!gl_FrontFacing) n=-n;
+  float relief=clamp(.62+.6*dot(n,normalize(vec3(-.4,-.5,.75))),.25,1.4);
+  vec3 col=h<=0.?seaCol(h):landCol(h);
+  if(uMode>.5){
+   if(uMode<1.5){ col=h>=uObsAlt?irPal(floor((h-uObsAlt)/uBand)):col*vec3(.42,.5,.7); }
+   else{ float vis=visible(h), dist=length(p-(uObsUv-.5)*2.)*1000.; vec3 sn;
+    if(h<=0.) sn=vec3(.35,.78,.97);
+    else{ sn=mix(vec3(.72,.84,.3),vec3(1.,.8,.25),smoothstep(0.,800.,h)); sn=mix(sn,vec3(1.,.55,.2),smoothstep(800.,2200.,h)); sn=mix(sn,vec3(1.,.94,.84),smoothstep(2200.,3800.,h)); sn*=vec3(1.1,1.05,.9); }
+    sn=mix(sn,vec3(1.,.83,.62),.4*(1.-exp(-dist/700.)));
+    col=vis>.5?sn:col*vec3(.3,.36,.55); } }
+  col=mix(col,col*.6,gln(h/(h<=0.?1000.:500.))*.3);
+  if(uSnow>.5&&uMode<.5){ float T=tempC(lat,h), nz=fract(sin(dot(floor(vUv*uN*.5),vec2(12.9898,78.233)))*43758.5453)-.5;
+   if(h>1.){ float perm=(lat<(-62.)||(lat>58.&&h>1200.)||h>4600.)?1.:0.; float snw=max(perm,1.-smoothstep(-5.,2.,T+nz*6.)); col=mix(col,vec3(.93,.96,1.),snw*.92); }
+   else { float ice=1.-smoothstep(-16.,-6.,T+nz*5.); col=mix(col,vec3(.78,.9,1.),ice*.85); } }
+  float la=radians(lat), lo=radians(lonD);
+  float sa=sin(la)*sin(uSun.x)+cos(la)*cos(uSun.x)*cos(lo-uSun.y);
+  float ma=sin(la)*sin(uMoon.x)+cos(la)*cos(uMoon.x)*cos(lo-uMoon.y);
+  vec3 tint=vec3(1.);
+  if(uDN>.5){ float day=smoothstep(-.12,.1,sa), night=.2+.22*uMoonK*smoothstep(0.,.5,ma);
+   tint=mix(vec3(.5,.62,1.)*night*1.3,vec3(1.,.97,.9),day);
+   col+=vec3(.22,.08,0.)*smoothstep(-.02,.1,sa)*(1.-smoothstep(.1,.3,sa)); }
+  col*=relief*tint;
+  if(uGrat>.5){ float g=max(gln(lat/15.),gln(lonD/15.))*.3;
+   col=mix(col,vec3(.75,.92,1.),g);
+   col=mix(col,vec3(1.,.7,.2),ln(lat,1.5)*.8);                              // equator
+   col=mix(col,vec3(1.,.9,.3),max(ln(lat-23.44,1.3),ln(lat+23.44,1.3))*.7); } // tropics
+  gl_FragColor=vec4(col,1.);
+ }`;
+const mat=new THREE.ShaderMaterial({uniforms:U,vertexShader:VERT,fragmentShader:FRAG,side:THREE.DoubleSide});
+let mesh,tex,wire; const wmat=new THREE.ShaderMaterial({uniforms:U,vertexShader:VERT,fragmentShader:'void main(){gl_FragColor=vec4(1.,1.,1.,.2);}',wireframe:true,transparent:true,depthWrite:false,side:THREE.DoubleSide});
+
+const rim=new THREE.Mesh(new THREE.CylinderGeometry(RAD+3,RAD+3,16,160,1,true),new THREE.MeshBasicMaterial({color:0xcfe6ff,side:THREE.DoubleSide})); disk.add(rim);
+const water=new THREE.Mesh(new THREE.PlaneGeometry(W,W,192,192),new THREE.ShaderMaterial({uniforms:{uK:U.uK,uYoff:U.uYoff},transparent:true,depthWrite:false,side:THREE.DoubleSide,
+  vertexShader:`uniform float uK,uYoff; varying vec2 vUv; ${MORPH_GLSL} void main(){ vUv=uv; vec3 p=morphP(position.xy,0.); gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.); }`,
+  fragmentShader:'varying vec2 vUv; void main(){ if(length((vUv-.5)*2.)>1.) discard; gl_FragColor=vec4(.1,.44,.88,.22); }'}));
+water.rotation.x=-Math.PI/2; water.renderOrder=2; disk.add(water);
+
+/* sun + moon */
+function glow(c){const k=document.createElement('canvas'); k.width=k.height=128; const g=k.getContext('2d'),r=g.createRadialGradient(64,64,0,64,64,64);
+  r.addColorStop(0,c); r.addColorStop(.25,c.replace('1)','.35)')); r.addColorStop(1,'rgba(0,0,0,0)'); g.fillStyle=r; g.fillRect(0,0,128,128); return new THREE.CanvasTexture(k);}
+const sun=new THREE.Mesh(new THREE.SphereGeometry(16,24,16),new THREE.MeshBasicMaterial({color:0xffd24a}));
+const sg=new THREE.Sprite(new THREE.SpriteMaterial({map:glow('rgba(255,210,80,1)'),blending:THREE.AdditiveBlending,depthWrite:false})); sg.scale.set(190,190,1); sun.add(sg);
+const moon=new THREE.Mesh(new THREE.SphereGeometry(11,24,16),new THREE.ShaderMaterial({uniforms:{uS:{value:1},uE:{value:3},uG:{value:0},uL:{value:new THREE.Vector3(0,0,1)}},
+ vertexShader:'varying vec3 vN,vW; void main(){vN=normalize(normalMatrix*normal); vW=normalize(mat3(modelMatrix)*normal); gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+ fragmentShader:'uniform float uS,uE,uG; uniform vec3 uL; varying vec3 vN,vW; void main(){vec3 L=vec3(uS*sin(uE),0.,-cos(uE)); float d=uG>.5?max(dot(normalize(vW),normalize(uL)),0.):max(dot(normalize(vN),normalize(L)),0.); gl_FragColor=vec4(mix(vec3(.07,.08,.13),vec3(.95,.95,.88),smoothstep(0.,.25,d)),1.);}'}));
+const mg=new THREE.Sprite(new THREE.SpriteMaterial({map:glow('rgba(200,220,255,1)'),blending:THREE.AdditiveBlending,depthWrite:false,opacity:.5})); mg.scale.set(80,80,1); moon.add(mg);
+const mkLine=(n,c)=>{const l=new THREE.Line(new THREE.BufferGeometry().setAttribute('position',new THREE.Float32BufferAttribute(new Float32Array(n*3),3)),new THREE.LineBasicMaterial({color:c,transparent:true,opacity:.5})); l.frustumCulled=false; return l;};
+const sunRing=mkLine(129,0xffcc55), moonRing=mkLine(129,0x99aacc), sunPin=mkLine(2,0xffcc55), moonPin=mkLine(2,0x99aacc);
+const SM=[sun,moon,sunRing,moonRing,sunPin,moonPin]; SM.forEach(o=>disk.add(o));
+const HSUN=240,HMOON=200;
+function setRing(l,r,h){const a=l.geometry.attributes.position; for(let i=0;i<=128;i++){const t=i/128*Math.PI*2; a.setXYZ(i,r*Math.cos(t),h,r*Math.sin(t));} a.needsUpdate=true;}
+function setPin(l,p){const a=l.geometry.attributes.position; a.setXYZ(0,p.x,p.y,p.z); a.setXYZ(1,p.x,0,p.z); a.needsUpdate=true;}
+
+/* ---------- astronomy (low-precision, enough for a clock) ---------- */
+const norm=a=>((a%360)+540)%360-180;
+function astro(t){
+  const d=(t-Date.UTC(2000,0,1,12))/864e5, gmst=280.46061837+360.98564736629*d, eps=(23.439-4e-7*d)*rad;
+  const eq=(l,b)=>{const x=Math.cos(b)*Math.cos(l),y=Math.cos(b)*Math.sin(l)*Math.cos(eps)-Math.sin(b)*Math.sin(eps),z=Math.cos(b)*Math.sin(l)*Math.sin(eps)+Math.sin(b)*Math.cos(eps); return {ra:Math.atan2(y,x)/rad,dec:Math.asin(z)/rad};};
+  const g=(357.528+.9856003*d)*rad, lam=(280.46+.9856474*d+1.915*Math.sin(g)+.02*Math.sin(2*g))*rad, S=eq(lam,0);
+  const M=(134.963+13.064993*d)*rad, F=(93.272+13.22935*d)*rad, ml=(218.316+13.176396*d+6.289*Math.sin(M))*rad, mb=5.128*Math.sin(F)*rad, Mo=eq(ml,mb);
+  const e=Math.acos(Math.cos(mb)*Math.cos(ml-lam));
+  return {sLat:S.dec,sLon:norm(S.ra-gmst),mLat:Mo.dec,mLon:norm(Mo.ra-gmst),e,waxing:Math.sin(ml-lam)>0,k:(1-Math.cos(e))/2};
+}
+const gpos=(lon,lat,h)=>{const r=(90-lat)/180*RAD; return new THREE.Vector3(r*Math.sin(lon*rad),h,r*Math.cos(lon*rad));};  // disk-group coords
+const phaseName=(k,w)=>k<.03?'New moon':k>.97?'Full moon':(k<.47?(w?'Waxing crescent':'Waning crescent'):k<.53?(w?'First quarter':'Last quarter'):(w?'Waxing gibbous':'Waning gibbous'));
+
+/* ---------- labels ---------- */
+const items=[];
+const add=(type,name,lon,lat,real,txt)=>{const el=document.createElement('div'); el.className='lab '+type; el.textContent=txt; document.body.appendChild(el);
+  const it={type,name,lon,lat,real,el,p:new THREE.Vector3()}; if(type!=='geo'&&type!=='mag') el.onclick=()=>goItem(it); items.push(it);};
+PEAKS.forEach(p=>add('pk',p[0],p[1],p[2],p[3],`▲ ${p[0]} ${p[3].toLocaleString('en-US')} m`));
+TRENCHES.forEach(t=>add('tr',t[0],t[1],t[2],t[3],`▼ ${t[0]} ${t[3].toLocaleString('en-US')} m`));
+const CAPS=[['London',-.12,51.5],['Paris',2.35,48.86],['Berlin',13.4,52.52],['Rome',12.5,41.9],['Madrid',-3.7,40.42],['Vienna',16.37,48.21],['Moscow',37.62,55.75],['Reykjavik',-21.94,64.15],['Cairo',31.24,30.04],['Nairobi',36.82,-1.29],['Cape Town',18.42,-33.92],['Delhi',77.2,28.61],['Beijing',116.4,39.9],['Tokyo',139.69,35.69],['Canberra',149.13,-35.28],['Wellington',174.78,-41.29],['Washington',-77.04,38.9],['Mexico City',-99.13,19.43],['Brasília',-47.93,-15.78],['Buenos Aires',-58.38,-34.6],['Santiago',-70.65,-33.45]];
+CAPS.forEach(c=>add('cap',c[0],c[1],c[2],null,'● '+c[0]));
+GEO.forEach(g=>add('geo',g[0],g[1],g[2],null,g[0]));
+function refreshLabels(){ const HS=U.uHS.value;
+  for(const it of items){ const [x,y]=xy(it.lon,it.lat); let h=hAt(it.lon,it.lat);
+    if(it.type==='pk') h=Math.max(h,it.real); else if(it.type==='tr') h=Math.min(h,it.real); else h=Math.max(h,0);
+    it.p.copy(morphPos((90-it.lat)/180*RAD,it.lon,h*HS+(it.type==='tr'?-2:4))); } }
+
+/* ---------- build / rebuild terrain ---------- */
+function build(n){
+  buildHeights(n);
+  if(mesh){disk.remove(mesh,wire); mesh.geometry.dispose(); tex.dispose();}
+  tex=new THREE.DataTexture(H,N,N,THREE.RedFormat,THREE.FloatType); tex.minFilter=tex.magFilter=THREE.NearestFilter; tex.needsUpdate=true;
+  U.uTex.value=tex; U.uN.value=N; U.uCell.value=W/N;
+  const geo=new THREE.PlaneGeometry(W,W,N-1,N-1); mesh=new THREE.Mesh(geo,mat); wire=new THREE.Mesh(geo,wmat); for(const m of [mesh,wire]){m.rotation.x=-Math.PI/2; m.frustumCulled=false; disk.add(m);} wire.visible=$('wire').checked;
+  refreshLabels();
+}
+
+/* ---------- UI ---------- */
+PEAKS.forEach(p=>$('place').add(new Option('▲ '+p[0],'pk:'+p[0]))); TRENCHES.forEach(t=>$('place').add(new Option('▼ '+t[0],'tr:'+t[0])));
+$('place').onchange=e=>{const [k,nm]=e.target.value.split(':'); goItem(items.find(i=>i.type===k&&i.name===nm));};
+let flip=0, flipTo=0, goal=null;
+$('flip').onclick=()=>{ if(!gTarget) flipTo=flipTo?0:1; };
+const VIEWS={top:[[0,2300,1],[0,0,0]],tilt:[[0,1250,1450],[0,0,0]],edge:[[0,70,2500],[0,0,0]]};
+document.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>{const v=VIEWS[b.dataset.v]; goal={pos:new THREE.Vector3(...v[0]),tgt:new THREE.Vector3(...v[1]),n:0};});
+function goItem(it){ flipTo=(it.type==='tr'&&!gTarget)?1:0; if(eye) $('eye').click(); setObs(it.lon,it.lat,it.real); const L=it.p, P=flipTo?new THREE.Vector3(-L.x,-L.y,L.z):L.clone();
+  goal=gTarget?{pos:L.clone().add(L.clone().normalize().multiplyScalar(420)),tgt:L.clone(),n:0}:{pos:P.clone().add(new THREE.Vector3(0,260,340)),tgt:P,n:0}; }
+$('ex').oninput=e=>setEx(+e.target.value);
+$('detail').onchange=e=>{document.body.appendChild(msg); msg.textContent='Rebuilding mesh…'; setTimeout(()=>{build(+e.target.value); applyObserver(); msg.remove();},40);};
+$('wat').onchange=()=>{}; $('grat').onchange=e=>U.uGrat.value=e.target.checked?1:0; $('dn').onchange=e=>U.uDN.value=e.target.checked?1:0;
+let simT=Date.now(), speed=1; $('speed').onchange=e=>{anaMode=e.target.value==='ana'; speed=anaMode?0:+e.target.value;};
+$('now').onclick=()=>simT=Date.now(); $('back').onclick=()=>simT-=6*36e5; $('fwd').onclick=()=>simT+=6*36e5;
+
+/* ---------- observer, filters, eye view ---------- */
+const obs={u:.5,v:.5,ground:0,agl:0,bonus:0,alt:0}; let mode=0;
+const marker=new THREE.Mesh(new THREE.ConeGeometry(5,18,12),new THREE.MeshBasicMaterial({color:0x00ffcc})); disk.add(marker);
+const slice=new THREE.Mesh(new THREE.CircleGeometry(RAD,128),new THREE.MeshBasicMaterial({color:0x33ccff,transparent:true,opacity:.1,depthWrite:false,side:THREE.DoubleSide})); slice.rotation.x=-Math.PI/2; disk.add(slice);
+const inDisc=(u,v)=>Math.hypot((u-.5)*2,(v-.5)*2)<=1;
+const hUV=(u,v)=>H[Math.round(THREE.MathUtils.clamp(v,0,1)*(N-1))*N+Math.round(THREE.MathUtils.clamp(u,0,1)*(N-1))];
+const rgb=c=>`rgb(${c.map(x=>Math.round(x*255)).join()})`, LEG0=$('legend').innerHTML;
+function legend(){ const a=Math.round(obs.alt), b=U.uBand.value; let h;
+  if(mode===1){ const P=[[1,.88,.15],[1,.55,.08],[.95,.15,.15],[.85,.1,.6],[.5,.2,.9]]; h=`<b>Infrared – relative to your ${a.toLocaleString('en-US')} m</b>`;
+    P.forEach((c,i)=>h+=`<div style="display:flex;gap:6px;align-items:center;margin:2px 0"><i style="width:22px;height:12px;background:${rgb(c)}"></i>${a+i*b} – ${a+(i+1)*b} m</div>`);
+    h+=`<div>▪ dimmed real terrain = below you</div>`; }
+  else if(mode===2) h=`<b>Eye of sight from ${a.toLocaleString('en-US')} m</b><div>☀ sunny colours = you can see it</div><div>▪ dimmed terrain = hidden behind relief</div>`;
+  else h=LEG0;
+  $('legend').innerHTML=h; }
+function applyObserver(){
+  obs.ground=hUV(obs.u,obs.v); obs.alt=obs.ground+obs.agl+obs.bonus; const HS=U.uHS.value;
+  U.uObsAlt.value=obs.alt; U.uObsUv.value.set(obs.u,obs.v);
+  { const g=obsGeo(), s=(90-g.lat)/180*RAD, th=gK*s, hx=Math.sin(g.lon*rad), hz=Math.cos(g.lon*rad); marker.position.copy(morphPos(s,g.lon,obs.alt*HS+9)); marker.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),new THREE.Vector3(Math.sin(th)*hx,Math.cos(th),Math.sin(th)*hz)); } slice.position.y=obs.alt*HS+.05; slice.visible=$('slice').checked&&mode!==0&&gm<.001; legend(); }
+function setObs(lon,lat,real){ const [x,y]=xy(lon,lat); obs.u=(x/RAD+1)/2; obs.v=(y/RAD+1)/2; obs.bonus=0; obs.ground=hUV(obs.u,obs.v); if(real!=null) obs.bonus=real-obs.ground; applyObserver(); }
+function setMode(m){ mode=m; U.uMode.value=m; U.uLOS.value=m===2?1:0; document.querySelectorAll('#modes button').forEach(b=>b.classList.toggle('on',+b.dataset.m===m)); applyObserver(); }
+document.querySelectorAll('#modes button').forEach(b=>b.onclick=()=>setMode(+b.dataset.m));
+$('band').oninput=e=>{U.uBand.value=+e.target.value; $('bandv').textContent=e.target.value; applyObserver();};
+$('agl').oninput=e=>{obs.agl=+e.target.value; obs.bonus=0; $('aglv').textContent=obs.agl; applyObserver();};
+$('facet').onchange=e=>U.uFacet.value=e.target.checked?1:0;
+$('wire').onchange=e=>{if(wire) wire.visible=e.target.checked;};
+$('slice').onchange=applyObserver;
+
+let down=null; const ray=new THREE.Raycaster(), ndc=new THREE.Vector2(), inv=new THREE.Matrix4();
+renderer.domElement.addEventListener('pointerdown',e=>down=[e.clientX,e.clientY]);
+renderer.domElement.addEventListener('pointerup',e=>{
+  if(eye||!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>4) return;
+  ndc.set(e.clientX/innerWidth*2-1,-(e.clientY/innerHeight)*2+1); ray.setFromCamera(ndc,camera); disk.updateMatrixWorld(); inv.copy(disk.matrixWorld).invert();
+  const o=ray.ray.origin.clone().applyMatrix4(inv), d=ray.ray.direction.clone().transformDirection(inv); let s0=0;
+  for(let t=0;t<9000;t+=2){ const x=o.x+d.x*t,y=o.y+d.y*t,z=o.z+d.z*t,u=x/W+.5,v=.5-z/W;
+    if(!inDisc(u,v)){s0=0;continue;}
+    const sg=Math.sign(y-hUV(u,v)*U.uHS.value); if(s0&&sg!==s0){obs.u=u;obs.v=v;obs.bonus=0;applyObserver();break;} s0=sg; }
+});
+let eye=false,yaw=0,pitch=0; const keys={};
+$('eye').onclick=()=>{ if(gTarget&&!eye) return;
+  eye=!eye; controls.enabled=!eye; $('eye').textContent=eye?'Back to orbit view':'Eye view (WASD · Shift · drag)';
+  if(eye){flipTo=0; yaw=0; pitch=0; camera.fov=70; goal=null;}
+  else{camera.fov=50; const m=marker.position.clone(); controls.target.copy(m); camera.position.copy(m).add(new THREE.Vector3(0,250,450));}
+  camera.updateProjectionMatrix(); };
+addEventListener('keydown',e=>keys[e.code]=true); addEventListener('keyup',e=>keys[e.code]=false);
+renderer.domElement.addEventListener('pointermove',e=>{if(eye&&e.buttons){yaw-=e.movementX*.003; pitch=THREE.MathUtils.clamp(pitch-e.movementY*.003,-1.5,1.5);}});
+renderer.domElement.addEventListener('wheel',e=>{if(eye){camera.fov=THREE.MathUtils.clamp(camera.fov+e.deltaY*.03,20,110); camera.updateProjectionMatrix();}},{passive:true});
+
+/* ---------- magnetism: two coaxial ring magnets (Biot–Savart) ---------- */
+/*MAG_MATH_START*/
+const A1=RAD, A2=60, REQ=RAD/2, MK=28;     // Antarctic ring (rim), polar ring (around the north pole), equator circle
+function loopB(a,n,r,y){                   // unit current loop of radius a in the plane y=0 (moment −y), field at (r,y,0)
+  let bx=0,by=0; const dl=2*Math.PI*a/n;
+  for(let i=0;i<n;i++){ const t=(i+.5)/n*2*Math.PI, c=Math.cos(t), sn=Math.sin(t);
+    const rx=r-a*c, rz=-a*sn, d2=rx*rx+y*y+rz*rz+1e-9, f=dl/(d2*Math.sqrt(d2));
+    bx+=(-c*y)*f; by+=(c*rx+sn*rz)*f; }
+  return [bx,by]; }
+const KQ=-loopB(A1,480,REQ,0)[1]/loopB(A2,160,REQ,0)[1];   // polar-ring strength chosen so the axial field cancels exactly on the equator circle
+function Bf(r,y){ const p=loopB(A1,480,r,y), q=loopB(A2,160,r,y); return [p[0]+KQ*q[0],p[1]+KQ*q[1]]; }
+function fl(r,y,dir){ const b=Bf(r,y), m=Math.hypot(b[0],b[1])||1e-12; return [dir*b[0]/m,dir*b[1]/m,m]; }
+function trace(r0,y0,dir){
+  let r=r0,y=y0,closed=false; const pts=[];
+  for(let n=0;n<2200;n++){
+    const h=Math.max(1.5,Math.min(16,.1*Math.min(Math.hypot(r-A1,y),Math.hypot(r-A2,y))));
+    const k1=fl(r,y,dir),k2=fl(r+h/2*k1[0],y+h/2*k1[1],dir),k3=fl(r+h/2*k2[0],y+h/2*k2[1],dir),k4=fl(r+h*k3[0],y+h*k3[1],dir);
+    r+=h/6*(k1[0]+2*k2[0]+2*k3[0]+k4[0]); y+=h/6*(k1[1]+2*k2[1]+2*k3[1]+k4[1]); pts.push([r,y,k1[2]]);
+    if(r*r+y*y>2300*2300) break;
+    if(n>25&&Math.hypot(r-r0,y-y0)<h*1.1){closed=true;break;}
+  }
+  return {pts,closed}; }
+const geo=(d0,d1,n)=>Array.from({length:n},(_,i)=>d0*Math.pow(d1/d0,n>1?i/(n-1):0));   // geometrically spaced distances → loops of every size
+function fieldPolylines(){
+  const R0=[6,20,34,46,...geo(10,430,8).map(d=>A2+d),...geo(25,470,12).map(d=>A1-d),...geo(25,900,12).map(d=>A1+d)], polys=[];
+  for(const r0 of R0){
+    const fw=trace(r0,0,1), bw=fw.closed?{pts:[]}:trace(r0,0,-1), seed=[r0,0,fl(r0,0,1)[2]];
+    const pts=[...bw.pts.reverse(),seed,...fw.pts]; if(fw.closed) pts.push(seed); polys.push(pts); }
+  return polys; }
+/*MAG_MATH_END*/
+const fU={uTime:{value:0},uDir:{value:1}};
+const fmat=new THREE.ShaderMaterial({uniforms:fU,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,
+  vertexShader:'attribute float aS; attribute float aB; varying float vS,vB; void main(){vS=aS;vB=aB;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+  fragmentShader:'uniform float uTime,uDir; varying float vS,vB; void main(){ float p=.5+.5*sin(vS*.014-uTime*2.4*uDir); vec3 c=mix(vec3(.12,.35,1.),vec3(.55,.95,1.),vB); gl_FragColor=vec4(c,(.12+.5*vB)*(.4+.6*p));}'});
+let fieldLines=new THREE.Object3D(); const ringGroup=new THREE.Group(); disk.add(ringGroup);
+(function buildField(){
+  const polys=fieldPolylines(), lnb=[]; polys.forEach(q=>q.forEach(v=>lnb.push(Math.log(v[2]))));
+  lnb.sort((a,b)=>a-b); const lo=lnb[Math.floor(lnb.length*.05)], hi=lnb[Math.floor(lnb.length*.95)];
+  const pos=[],aS=[],aB=[],idx=[]; let base=0;
+  for(const q of polys){ const S=[0]; for(let i=1;i<q.length;i++) S.push(S[i-1]+Math.hypot(q[i][0]-q[i-1][0],q[i][1]-q[i-1][1]));
+    const Bn=q.map(v=>Math.max(0,Math.min(1,(Math.log(v[2])-lo)/(hi-lo))));
+    for(let m=0;m<MK;m++){ const ph=m/MK*2*Math.PI, c=Math.cos(ph), sn=Math.sin(ph);
+      for(let i=0;i<q.length;i++){ pos.push(q[i][0]*c,q[i][1],q[i][0]*sn); aS.push(S[i]); aB.push(Bn[i]); if(i) idx.push(base+i-1,base+i); }
+      base+=q.length; } }
+  const g=new THREE.BufferGeometry(); g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  g.setAttribute('aS',new THREE.Float32BufferAttribute(aS,1)); g.setAttribute('aB',new THREE.Float32BufferAttribute(aB,1)); g.setIndex(new THREE.Uint32BufferAttribute(idx,1));
+  fieldLines=new THREE.LineSegments(g,fmat); fieldLines.frustumCulled=false; disk.add(fieldLines);
+  const torus=(r,t,c,o)=>{const m=new THREE.Mesh(new THREE.TorusGeometry(r,t,12,256),new THREE.MeshBasicMaterial({color:c,transparent:o<1,opacity:o})); m.rotation.x=Math.PI/2; ringGroup.add(m);};
+  torus(A1+4,7,0x8fd0ff,1); torus(A2,3.5,0x66f0ff,1); torus(REQ,1,0xffffff,.55);
+})();
+add('mag','Antarctic ring magnet',60,-89,null,'◎ ANTARCTIC RING MAGNET');
+add('mag','Polar ring magnet',90,79.2,null,'◎ POLAR RING MAGNET');
+add('mag','Equator null',-135,0,null,'⊘ EQUATOR · magnetic null (fields cancel)');
+$('pol').onclick=()=>fU.uDir.value*=-1;
+
+/* ---------- year of sun & moon, analemma, snow, sun ride, coffee-cup caustic ---------- */
+const V3=THREE.Vector3; let anaMode=false, anaAcc=0, ride=null;
+function azAlt(lat,lon,dec,sub){ const f=lat*rad, d=dec*rad, H=(lon-sub)*rad;
+  const alt=Math.asin(Math.sin(f)*Math.sin(d)+Math.cos(f)*Math.cos(d)*Math.cos(H));
+  const az=Math.atan2(-Math.sin(H)*Math.cos(d),Math.sin(d)*Math.cos(f)-Math.cos(d)*Math.sin(f)*Math.cos(H));
+  return {alt:alt/rad,az:((az/rad)+360)%360}; }
+function obsGeo(){ const x=(obs.u-.5)*W, y=(obs.v-.5)*W, r=Math.min(1,Math.hypot(x,y)/RAD); return {lat:90-180*r,lon:Math.atan2(x,-y)/rad}; }
+function skyDir(az,alt){ const x=(obs.u-.5)*W, z=(.5-obs.v)*W, r=Math.hypot(x,z), n=r<1?new V3(0,0,-1):new V3(-x/r,0,-z/r), e=new V3(-n.z,0,n.x), ca=Math.cos(alt*rad), A=az*rad;
+  return n.multiplyScalar(Math.cos(A)*ca).addScaledVector(e,Math.sin(A)*ca).add(new V3(0,Math.sin(alt*rad),0)); }
+const tod=()=>((simT%864e5)+864e5)%864e5;
+function setSim(m,d,h){ simT=Date.UTC(new Date(simT).getUTCFullYear(),m,d,h); anaMode=false; }
+function setSpeed(v){ speed=v; anaMode=false; $('speed').value=String(v); }
+
+/* sun's yearly range (tropics) + analemma at the current hour */
+const trackG=new THREE.Group(); disk.add(trackG);
+for(const [lat,c] of [[23.44,0xffa040],[0,0xffffff],[-23.44,0x60a0ff]]){ const l=mkLine(129,c); setRing(l,(90-lat)/180*RAD,HSUN); l.material.opacity=.4; trackG.add(l); }
+const anaL=mkLine(366,0xffee88), anaG=mkLine(366,0xffee88); anaG.material.depthTest=false; anaL.material.opacity=.9; anaG.material.opacity=.7; trackG.add(anaL,anaG);
+function updateAnalemma(){ const t0=Date.UTC(new Date(simT).getUTCFullYear(),0,1)+tod(), a=anaL.geometry.attributes.position, g=anaG.geometry.attributes.position;
+  for(let i=0;i<366;i++){ const q=astro(t0+i*864e5), p=gpos(q.sLon,q.sLat,HSUN); a.setXYZ(i,p.x,p.y,p.z); g.setXYZ(i,p.x,3,p.z); } a.needsUpdate=true; g.needsUpdate=true; }
+add('geo','Union Glacier',-83.27,-79.77,null,'⛺ Union Glacier Camp');
+
+/* sky sun / moon seen from the observer (eye view) */
+const skyMat=c=>new THREE.SpriteMaterial({map:glow(c),blending:THREE.AdditiveBlending,depthWrite:false,depthTest:false});
+const skySun=new THREE.Sprite(skyMat('rgba(255,220,100,1)')), skyMoon=new THREE.Sprite(skyMat('rgba(210,225,255,1)'));
+skySun.scale.set(420,420,1); skyMoon.scale.set(220,220,1); scene.add(skySun,skyMoon);
+
+/* falling snow */
+const TEMPFN=`float tempC(float lat,float h){ float la=radians(lat), dc=uDecLag, c=max(cos(la),1e-4);
+  float Hh=acos(clamp(-(sin(la)/c)*tan(dc),-1.,1.)); float Qn=max(Hh*sin(la)*sin(dc)+cos(la)*cos(dc)*sin(Hh),0.);
+  return -40.+72.*pow(Qn,.6)-6.5*max(h,0.)/1000.; }`;
+const NF=120000, sp0=new Float32Array(NF*3), sr0=new Float32Array(NF*3);
+for(let i=0;i<NF;i++){ const r=RAD*Math.sqrt(Math.random()), t=Math.random()*Math.PI*2; sp0[i*3]=r*Math.cos(t); sp0[i*3+2]=r*Math.sin(t); sr0[i*3]=Math.random(); sr0[i*3+1]=Math.random(); sr0[i*3+2]=.6+Math.random()*.8; }
+const sg0=new THREE.BufferGeometry(); sg0.setAttribute('position',new THREE.BufferAttribute(sp0,3)); sg0.setAttribute('aR',new THREE.BufferAttribute(sr0,3));
+const snowPts=new THREE.Points(sg0,new THREE.ShaderMaterial({transparent:true,depthWrite:false,
+  uniforms:{uTex:U.uTex,uN:U.uN,uHS:U.uHS,uDecLag:U.uDecLag,uTime:fU.uTime,uK:U.uK,uYoff:U.uYoff},
+  vertexShader:`precision highp float; uniform sampler2D uTex; uniform float uN,uHS,uTime,uDecLag,uK,uYoff; attribute vec3 aR;
+   vec2 tuv(vec2 uv){return (uv*(uN-1.0)+0.5)/uN;} ${TEMPFN}
+   void main(){ vec2 uv=vec2(position.x/2000.+.5,.5-position.z/2000.); float h=texture2D(uTex,tuv(uv)).r, lat=90.-180.*length(position.xz)/1000.;
+    float on=(h>1.&&tempC(lat,h)<1.)?1.:0.; float s=length(position.xz); vec2 hd=s>1e-3?position.xz/s:vec2(0.); float th=uK*s, horiz=uK<1e-5?s:sin(th)/uK, vert=uK<1e-5?0.:(cos(th)-1.)/uK;
+    float hh=h*uHS+mod(aR.x*45.-uTime*(6.+aR.y*6.),45.);
+    vec3 p=vec3(horiz*hd.x+sin(th)*hd.x*hh, vert+uYoff+cos(th)*hh, horiz*hd.y+sin(th)*hd.y*hh); p.x+=sin(uTime*.7+aR.x*40.)*1.5;
+    vec4 mv=modelViewMatrix*vec4(p,1.); gl_Position=projectionMatrix*mv; gl_PointSize=on>.5?clamp(aR.z*420./(-mv.z),1.,5.):0.; }`,
+  fragmentShader:'void main(){ float d=length(gl_PointCoord-.5); if(d>.5) discard; gl_FragColor=vec4(1.,1.,1.,.8*(1.-d*1.6)); }'}));
+snowPts.frustumCulled=false; disk.add(snowPts);
+
+/* coffee-cup caustic: parallel sunlight reflecting off the inside wall of a cup → nephroid, bright cusp = the "second sun" */
+const cupC=$('cupc'), cc=cupC.getContext('2d');
+function drawCup(sa){
+  const R2=84, cx=100, cy=104; cc.clearRect(0,0,200,220); cc.fillStyle='#0b1220'; cc.fillRect(0,0,200,220);
+  cc.fillStyle='#dbeaff'; cc.font='11px system-ui'; cc.fillText('Coffee-cup caustic = the "second sun"',8,14);
+  cc.beginPath(); cc.arc(cx,cy,R2+5,0,7); cc.fillStyle='#e8e2d8'; cc.fill(); cc.beginPath(); cc.arc(cx,cy,R2,0,7); cc.fillStyle='#2a170c'; cc.fill();
+  if(sa.alt>0){ const A=sa.az*rad, d=[-Math.sin(A),Math.cos(A)], e=[-d[1],d[0]], k=Math.min(1,Math.cos(sa.alt*rad)*1.15+.1);
+    cc.save(); cc.beginPath(); cc.arc(cx,cy,R2,0,7); cc.clip(); cc.globalCompositeOperation='lighter'; cc.lineWidth=1.2;
+    for(let i=0;i<=300;i++){ const f=-Math.PI/2+.02+(i/300)*(Math.PI-.04), c=Math.cos(f), sn=Math.sin(f), ox=c*d[0]+sn*e[0], oy=c*d[1]+sn*e[1];
+      const px=R2*ox, py=R2*oy, dn=-(d[0]*ox+d[1]*oy), rx=d[0]-2*dn*(-ox), ry=d[1]-2*dn*(-oy), t=-2*(px*rx+py*ry);
+      cc.strokeStyle=`rgba(255,200,110,${.07*k})`; cc.beginPath(); cc.moveTo(cx+px,cy+py); cc.lineTo(cx+px+rx*t,cy+py+ry*t); cc.stroke(); }
+    cc.restore();
+    const gx=cx+d[0]*R2/2, gy=cy+d[1]*R2/2, gr=cc.createRadialGradient(gx,gy,0,gx,gy,16);
+    gr.addColorStop(0,`rgba(255,250,220,${.95*k})`); gr.addColorStop(1,'rgba(255,200,100,0)'); cc.fillStyle=gr; cc.beginPath(); cc.arc(gx,gy,16,0,7); cc.fill();
+    cc.fillStyle='#ffe9a8'; cc.fillText('cusp = 2nd "sun"',Math.max(6,Math.min(104,gx-34)),Math.max(30,Math.min(204,gy+30))); }
+  cc.fillStyle='#9ab'; cc.fillText(sa.alt>0?`light from az ${sa.az.toFixed(0)}°, sun alt ${sa.alt.toFixed(0)}°`:'sun below horizon – no caustic',8,214); }
+
+/* per-frame extras */
+function frameExtras(a){
+  U.uDecLag.value=astro(simT-30*864e5).sLat*rad; U.uSnow.value=$('snowc').checked?1:0; snowPts.visible=$('snowf').checked;
+  trackG.visible=$('track').checked&&gm<.001; if(trackG.visible) updateAnalemma();
+  const g=obsGeo(), S=azAlt(g.lat,g.lon,a.sLat,a.sLon), M=azAlt(g.lat,g.lon,a.mLat,a.mLon);
+  skySun.visible=eye&&S.alt>-2; skyMoon.visible=eye&&M.alt>-2;
+  if(eye){ skySun.position.copy(camera.position).addScaledVector(skyDir(S.az,S.alt),2500); skyMoon.position.copy(camera.position).addScaledVector(skyDir(M.az,M.alt),2500); }
+  const on=$('cup').checked; cupC.style.display=on?'block':'none'; if(on) drawCup(S);
+}
+function tick(a){
+  const t=new Date(simT), doy=Math.floor((simT-Date.UTC(t.getUTCFullYear(),0,1))/864e5)+1; $('doyv').textContent=doy; if(document.activeElement!==$('doy')) $('doy').value=doy;
+  const g=obsGeo(), S=azAlt(g.lat,g.lon,a.sLat,a.sLon), M=azAlt(g.lat,g.lon,a.mLat,a.mLon), d0=Math.floor(simT/864e5)*864e5; let mn=1e9,mx=-1e9;
+  for(let i=0;i<48;i++){ const q=astro(d0+i*18e5), z=azAlt(g.lat,g.lon,q.sLat,q.sLon).alt; mn=Math.min(mn,z); mx=Math.max(mx,z); }
+  const note=mn>0?' → <b>sun never sets today (24 h daylight)</b>':mx<0?' → <b>polar night</b>':'';
+  $('sunhud').innerHTML=`Observer ${g.lat.toFixed(1)}°, ${g.lon.toFixed(1)}°<br>☀ alt ${S.alt.toFixed(1)}° az ${S.az.toFixed(0)}° · today ${mn.toFixed(0)}…${mx.toFixed(0)}°${note}<br>☾ alt ${M.alt.toFixed(1)}° az ${M.az.toFixed(0)}°${ride?'<br>🚀 riding the sun ('+ride+')':''}`;
+}
+document.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>{ const [m,d]={mar:[2,20],jun:[5,21],sep:[8,22],dec:[11,21]}[b.dataset.d]; simT=Date.UTC(new Date(simT).getUTCFullYear(),m,d)+tod(); });
+$('doy').oninput=e=>{ simT=Date.UTC(new Date(simT).getUTCFullYear(),0,1)+(+e.target.value-1)*864e5+tod(); };
+function startRide(m){ if(gTarget) return; if(eye) $('eye').click(); flipTo=0; goal=null; ride=m; controls.enabled=false;
+  if(m==='ana'){ $('speed').value='ana'; anaMode=true; speed=0; } else { setSpeed(m==='real'?1:2880); } }
+function stopRide(){ if(!ride) return; ride=null; if(!eye) controls.enabled=true; }
+document.querySelectorAll('[data-r]').forEach(b=>b.onclick=()=>startRide(b.dataset.r)); $('rstop').onclick=stopRide;
+addEventListener('keydown',e=>{ if(e.code==='Escape') stopRide(); });
+
+/* ---------- globe mode: roll the disk into a ball ---------- */
+let gTarget=0, gp=0, gm=0, gK=0, gY=0, gDirty=true, exDisk=500, exGlobe=60;
+const SUN_D=7.474e6, SUN_R=34759, MOON_D=19205, MOON_R=86.8;      // 1 unit = 20.015 km  (Earth radius = 318.3 units)
+const sstep=(a,b,x)=>{const t=Math.max(0,Math.min(1,(x-a)/(b-a))); return t*t*(3-2*t);};
+const sphDir=(lat,lon)=>{const c=Math.cos(lat*rad); return new THREE.Vector3(c*Math.sin(lon*rad),Math.sin(lat*rad),c*Math.cos(lon*rad));};
+function morphPos(s,lon,hh){                                      // s = distance from the north pole along the surface (units), hh = height above it
+  const hx=Math.sin(lon*rad), hz=Math.cos(lon*rad), th=gK*s;
+  const horiz=gK<1e-5?s:Math.sin(th)/gK, vert=gK<1e-5?0:(Math.cos(th)-1)/gK;
+  return new THREE.Vector3(horiz*hx+Math.sin(th)*hx*hh, vert+gY+Math.cos(th)*hh, horiz*hz+Math.sin(th)*hz*hh); }
+const exBlend=()=>exDisk*(1-gm)+exGlobe*gm;
+function applyEx(v){ $('ex').value=v; $('exv').textContent=Math.round(v); U.uHS.value=v/mPerUnit; refreshLabels(); applyObserver(); }
+function setEx(v){ if(gTarget) exGlobe=v; else exDisk=v; applyEx(exBlend()); }
+function updateMorph(dt){
+  if(gp!==gTarget){ gp+=Math.sign(gTarget-gp)*dt/6; if(Math.abs(gp-gTarget)<dt/6) gp=gTarget; gDirty=true; }
+  if(gDirty){ gDirty=false; gm=gp*gp*(3-2*gp); gK=gm<1e-6?0:gm*Math.PI/RAD; gY=gm*RAD/Math.PI; U.uK.value=gK; U.uYoff.value=gY; applyEx(exBlend()); } }
+function toggleGlobe(on){
+  gTarget=on?1:0;
+  if(on){ if(eye) $('eye').click(); stopRide(); flipTo=0; goal={pos:new THREE.Vector3(0,330,1050),tgt:new THREE.Vector3(),n:0}; }
+  else goal={pos:new THREE.Vector3(0,1250,1450),tgt:new THREE.Vector3(),n:0};
+  $('globe').textContent=on?'🟫 Back to the flat disk':'🌐 I am a globetard'; $('grow').style.display=on?'flex':'none'; }
+$('globe').onclick=()=>toggleGlobe(!gTarget);
+$('vmoon').onclick=()=>{ const a=astro(simT), dm=sphDir(a.mLat,a.mLon), side=new THREE.Vector3().crossVectors(dm,new THREE.Vector3(0,1,0)).normalize();
+  if(side.lengthSq()<.1) side.set(1,0,0); goal={pos:side.multiplyScalar(26000).add(new THREE.Vector3(0,4000,0)),tgt:dm.clone().multiplyScalar(9600),n:-60}; };
+$('vsun').onclick=()=>{ const a=astro(simT), ds=sphDir(a.sLat,a.sLon), side=new THREE.Vector3().crossVectors(ds,new THREE.Vector3(0,1,0)).normalize();
+  goal={pos:ds.clone().multiplyScalar(-1500).addScaledVector(side,500),tgt:new THREE.Vector3(),n:0}; };
+
+/* the sun (true distance, drawn in a far scene) + stars, and the moon at its real distance and size */
+const farScene=new THREE.Scene(), farCam=new THREE.PerspectiveCamera(50,1,1e4,3e7), farG=new THREE.Group(); farScene.add(farG); farG.visible=false;
+const sunFar=new THREE.Mesh(new THREE.SphereGeometry(SUN_R,32,16),new THREE.MeshBasicMaterial({color:0xfff2b0,transparent:true}));
+const sunFarGlow=new THREE.Sprite(new THREE.SpriteMaterial({map:glow('rgba(255,215,100,1)'),blending:THREE.AdditiveBlending,depthWrite:false,transparent:true})); sunFarGlow.scale.set(600000,600000,1); sunFar.add(sunFarGlow);
+const stp=new Float32Array(3000*3); for(let i=0;i<3000;i++){ const u=Math.random()*2-1, t=Math.random()*Math.PI*2, r=Math.sqrt(1-u*u); stp.set([1.5e7*r*Math.cos(t),1.5e7*u,1.5e7*r*Math.sin(t)],i*3); }
+const stGeo=new THREE.BufferGeometry(); stGeo.setAttribute('position',new THREE.BufferAttribute(stp,3));
+const stars=new THREE.Points(stGeo,new THREE.PointsMaterial({color:0xffffff,size:1.6,sizeAttenuation:false,transparent:true})); farG.add(stars,sunFar);
+sun.material.transparent=true;
+function globeBodies(a,show){
+  moon.material.uniforms.uG.value=gm>.6?1:0;
+  if(gm<=1e-4){ farG.visible=false; moon.scale.setScalar(1); mg.visible=true; sun.material.opacity=1; sg.material.opacity=1; return; }
+  const ds=sphDir(a.sLat,a.sLon).applyQuaternion(disk.quaternion), dm=sphDir(a.mLat,a.mLon).applyQuaternion(disk.quaternion), fs=sstep(.75,1,gm), fm=sstep(.55,1,gm);
+  sun.position.copy(morphPos((90-a.sLat)/180*RAD,a.sLon,HSUN)); sun.material.opacity=1-fs; sg.material.opacity=1-fs; sun.visible=show&&fs<.98;
+  moon.position.copy(morphPos((90-a.mLat)/180*RAD,a.mLon,HMOON).lerp(dm.clone().multiplyScalar(MOON_D),fm)); moon.scale.setScalar(1+(MOON_R/11-1)*fm); mg.visible=gm<.5;
+  moon.material.uniforms.uL.value.copy(ds);
+  farG.visible=true; stars.material.opacity=gm; stars.visible=gm>.3; sunFar.visible=show&&fs>.01; sunFar.position.copy(ds).multiplyScalar(SUN_D); sunFar.material.opacity=fs; sunFarGlow.material.opacity=fs; }
+
+/* ---------- presets ---------- */
+
+function setBand(b){ $('band').value=b; U.uBand.value=b; $('bandv').textContent=b; }
+const find=(t,n)=>items.find(i=>i.type===t&&i.name===n);
+function preset(name){ stopRide(); if(gTarget) toggleGlobe(false);
+  if(eye) $('eye').click();
+  const V=THREE.Vector3, E=500, view45=()=>goal={pos:new V(0,1400,1400),tgt:new V(0,0,0),n:0};
+  if(name==='disk'){ setMode(0); flipTo=0; setEx(E); view45(); }
+  else if(name==='depths'){ setMode(0); flipTo=1; setEx(E); view45(); }
+  else if(name==='infra'){ setBand(1000); setMode(1); flipTo=0; setEx(E); setObs(16.37,48.21,3000); view45(); }
+  else if(name==='sight'){ setMode(2); flipTo=0; setEx(E); setObs(86.925,27.988,8849); const m=marker.position.clone(); goal={pos:m.clone().add(new V(0,520,900)),tgt:m,n:0}; }
+  else if(name==='himalaya'){ setMode(0); setEx(E); goItem(find('pk','Everest')); }
+  else if(name==='winter'||name==='summer'){ setMode(0); flipTo=0; setEx(250); $('snowc').checked=true; $('snowf').checked=true; setSim(name==='winter'?11:5,21,12); setSpeed(0); goal={pos:new V(0,950,1050),tgt:new V(0,0,-60),n:0}; }
+  else if(name==='union'||name==='unioneye'){ setMode(0); flipTo=0; setEx(300); setSim(11,21,0); setSpeed(3600); setObs(-83.27,-79.77,700);
+    if(name==='union'){ const m=marker.position.clone(), u=new V(m.x,0,m.z).normalize(); goal={pos:m.clone().addScaledVector(u,-420).add(new V(0,380,0)),tgt:m,n:0}; }
+    else { $('eye').click(); const g=obsGeo(), a0=astro(simT), sa=azAlt(g.lat,g.lon,a0.sLat,a0.sLon), dv=skyDir(sa.az,sa.alt); yaw=Math.atan2(-dv.x,-dv.z); pitch=Math.max(-1.4,Math.min(1.4,sa.alt*rad)); } }
+  else if(name==='cupp'){ setMode(0); flipTo=0; setEx(200); $('cup').checked=true; setSim(5,21,9); setSpeed(3600); setObs(16.37,48.21,null); view45(); }
+  else if(name==='mag'){ setMode(0); flipTo=0; setEx(150); goal={pos:new V(0,1100,2600),tgt:new V(0,0,0),n:0}; }
+  else if(name==='magdeep'){ setMode(0); flipTo=1; setEx(250); goal={pos:new V(0,1100,2600),tgt:new V(0,0,0),n:0}; }
+  else if(name==='mariana'){ setMode(0); setEx(E); goItem(find('tr','Challenger Deep · Mariana Trench')); }
+}
+document.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>preset(b.dataset.p));
+document.addEventListener('change',e=>{if(e.target.tagName==='SELECT') e.target.blur();});
+document.addEventListener('click',e=>{if(e.target.tagName==='BUTTON') e.target.blur();});
+addEventListener('blur',()=>{for(const k in keys) keys[k]=false;});
+
+/* ---------- loop ---------- */
+const v3=new THREE.Vector3(); let last=performance.now(), hudT=0;
+renderer.setAnimationLoop(()=>{
+  const now=performance.now(), dt=Math.min(.1,(now-last)/1000); last=now;
+  if(anaMode){ anaAcc+=dt; while(anaAcc>.12){simT+=864e5; anaAcc-=.12;} } else simT+=dt*1000*speed; fU.uTime.value=now/1000; updateMorph(dt); fieldLines.visible=$('magl').checked&&gm<.001; ringGroup.visible=$('magr').checked&&gm<.001; rim.visible=gm<.001; controls.maxPolarAngle=gm>.001?Math.PI:Math.PI/2.02; controls.maxDistance=90000;
+  if(flip!==flipTo){ flip+=Math.sign(flipTo-flip)*dt/1.4; if(Math.abs(flip-flipTo)<dt/1.4) flip=flipTo; }
+  const e=flip*flip*(3-2*flip); disk.rotation.z=Math.PI*e; water.visible=$('wat').checked&&e<.5;
+  if(goal){camera.position.lerp(goal.pos,.07); controls.target.lerp(goal.tgt,.07); if(++goal.n>110) goal=null;}
+  controls.update();
+
+  if(eye){
+    const sp=(keys.ShiftLeft?200:40)*dt, f=(keys.KeyW?1:0)-(keys.KeyS?1:0), sd=(keys.KeyD?1:0)-(keys.KeyA?1:0);
+    if(f||sd){ const dx=-Math.sin(yaw)*f+Math.cos(yaw)*sd, dz=-Math.cos(yaw)*f-Math.sin(yaw)*sd, nu=obs.u+dx*sp/W, nv=obs.v-dz*sp/W;
+      if(inDisc(nu,nv)){obs.u=nu; obs.v=nv; obs.bonus=0; applyObserver();} }
+    camera.position.set(marker.position.x,obs.alt*U.uHS.value+1.5,marker.position.z); camera.rotation.order='YXZ'; camera.rotation.set(pitch,yaw,0); marker.visible=false;
+  } else { marker.visible=true;
+    const f=(keys.KeyW?1:0)-(keys.KeyS?1:0), sd=(keys.KeyD?1:0)-(keys.KeyA?1:0), rot=(keys.KeyE?1:0)-(keys.KeyQ?1:0), zm=(keys.KeyF?1:0)-(keys.KeyR?1:0);
+    if(f||sd||rot||zm){ goal=null; if(ride) stopRide();
+      const dist=camera.position.distanceTo(controls.target), k=(keys.ShiftLeft||keys.ShiftRight)?3:1, Y=new THREE.Vector3(0,1,0);
+      camera.getWorldDirection(v3); v3.y=0; if(v3.lengthSq()<1e-6) v3.set(0,0,-1); v3.normalize();
+      const rt=new THREE.Vector3(-v3.z,0,v3.x), mv=v3.clone().multiplyScalar(f).addScaledVector(rt,sd).multiplyScalar(Math.max(dist,150)*.9*k*dt);
+      camera.position.add(mv); controls.target.add(mv);
+      const off=camera.position.clone().sub(controls.target);
+      if(rot) off.applyAxisAngle(Y,-rot*1.2*dt); if(zm) off.multiplyScalar(1+zm*1.2*dt);
+      camera.position.copy(controls.target).add(off); } }
+  const a=astro(simT); frameExtras(a);
+  U.uSun.value.set(a.sLat*rad,a.sLon*rad); U.uMoon.value.set(a.mLat*rad,a.mLon*rad); U.uMoonK.value=a.k;
+  const show=$('sm').checked; SM.forEach(o=>o.visible=show);
+  const sp=gpos(a.sLon,a.sLat,HSUN), mp=gpos(a.mLon,a.mLat,HMOON); sun.position.copy(sp); moon.position.copy(mp); globeBodies(a,show);
+  setRing(sunRing,(90-a.sLat)/180*RAD,HSUN); setRing(moonRing,(90-a.mLat)/180*RAD,HMOON); setPin(sunPin,sp); setPin(moonPin,mp);
+  moon.material.uniforms.uE.value=a.e; moon.material.uniforms.uS.value=a.waxing?1:-1; moon.lookAt(camera.position);
+  if(ride&&!eye){ disk.updateMatrixWorld(); const sw=sp.clone().applyMatrix4(disk.matrixWorld), gw=new THREE.Vector3(sp.x,0,sp.z).applyMatrix4(disk.matrixWorld), cw=new THREE.Vector3().applyMatrix4(disk.matrixWorld);
+    const out=gw.clone().sub(cw); out.y=0; if(out.lengthSq()<1) out.set(0,0,1); out.normalize();
+    camera.position.lerp(sw.clone().addScaledVector(out,430).add(new THREE.Vector3(0,230,0)),.07); controls.target.lerp(gw.clone().lerp(cw,.2),.1); camera.lookAt(controls.target); }
+
+  disk.updateMatrixWorld();
+  for(const it of items){
+    v3.copy(it.p).applyMatrix4(disk.matrixWorld); const o=v3.clone(); v3.project(camera);
+    let vis=v3.z<1&&Math.abs(v3.x)<1.05&&Math.abs(v3.y)<1.05;
+    if(it.type==='pk') vis=vis&&$('lpk').checked&&e<.5; else if(it.type==='cap') vis=vis&&$('lcap').checked&&e<.5; else if(it.type==='tr') vis=vis&&$('ltr').checked&&(e>.5||gm>.5); else if(it.type==='mag') vis=vis&&$('magr').checked; else vis=vis&&$('lgeo').checked;
+    if(gm>.5&&vis){ const nr=o.clone().normalize(); if(nr.dot(camera.position.clone().sub(o))<=0) vis=false; }
+    it.el.style.display=vis?'block':'none';
+    if(vis){ const dd=camera.position.distanceTo(o), sc=Math.max(.38,Math.min(1.25,(eye?2400:1150)/dd));
+      it.el.style.opacity=Math.max(.4,Math.min(1,sc*1.1)); it.el.style.zIndex=Math.round(1e5-dd);
+      it.el.style.transform=`translate(${(v3.x*.5+.5)*innerWidth}px,${(-v3.y*.5+.5)*innerHeight}px) translate(-50%,-100%) scale(${sc})`; }
+  }
+  { camera.getWorldDirection(v3); const camAz=Math.atan2(v3.x,-v3.z), tp=eye?marker.position.clone().applyMatrix4(disk.matrixWorld):controls.target.clone();
+    const pAz=Math.hypot(tp.x,tp.z)<15?camAz:Math.atan2(-tp.x,tp.z);
+    $('dial').style.transform=`rotate(${(pAz-camAz)/rad}deg)`; $('de').textContent=e>.5?'W':'E'; $('dw').textContent=e>.5?'E':'W';
+    const lc=disk.worldToLocal(tp), rr=Math.min(1,Math.hypot(lc.x,lc.z)/RAD);
+    $('hdg').textContent=`N = toward pole · ${(90-180*rr).toFixed(1)}° ${(Math.atan2(lc.x,lc.z)/rad).toFixed(1)}°`; }
+  renderer.clear();
+  if(farG.visible){ farCam.position.copy(camera.position); farCam.quaternion.copy(camera.quaternion); farCam.fov=camera.fov; farCam.aspect=camera.aspect; farCam.updateProjectionMatrix(); renderer.render(farScene,farCam); renderer.clearDepth(); }
+  renderer.render(scene,camera);
+  if((hudT+=dt)>.25){hudT=0; tick(a); $('hud').innerHTML=`${new Date(simT).toISOString().replace('T',' ').slice(0,19)} UTC<br>☀ lat ${a.sLat.toFixed(1)}° lon ${a.sLon.toFixed(1)}°<br>☾ lat ${a.mLat.toFixed(1)}° lon ${a.mLon.toFixed(1)}° · ${phaseName(a.k,a.waxing)} ${(a.k*100).toFixed(0)}%<br>Observer altitude: <b>${obs.alt.toFixed(0)} m</b><br>Data range (averaged): ${stats.min.toFixed(0)} … ${stats.max.toFixed(0)} m<br>Side: <b>${e>.5?'underside – trenches':'top – mountains'}</b>`;}
+});
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+build(1024); msg.remove(); setMode(0); setObs(6.865,45.833,4808); setEx(500);
+</script></body></html>

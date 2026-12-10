@@ -1,0 +1,8 @@
+{
+  "name": "Gameified Earth Disk – Elevation, Trenches, Sun \u0026 Moon",
+  "description": "Interactive 3D Earth Disk visualization with global elevation, ocean trenches, sun \u0026 moon, magnetic field, and snow.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
