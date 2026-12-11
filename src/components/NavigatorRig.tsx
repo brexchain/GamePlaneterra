@@ -213,7 +213,7 @@ export const NavigatorRig: React.FC<NavigatorRigProps> = ({
           (e.currentTarget as HTMLElement).blur();
         }}
         onPointerDown={(e) => e.stopPropagation()}
-        className="fixed top-[188px] sm:top-[132px] left-0 z-20 inline-flex items-center gap-2 sm:gap-1 min-h-[44px] sm:min-h-0 pl-3 pr-3.5 py-2.5 sm:pl-2 sm:pr-2 sm:py-1.5 bg-[#0a101d]/92 backdrop-blur-md border border-l-0 border-sky-400/45 rounded-r-xl text-xs sm:text-[11px] font-semibold text-sky-200 hover:border-sky-300 shadow-xl pointer-events-auto cursor-pointer"
+        className="fixed top-[188px] sm:top-[132px] left-0 z-20 inline-flex items-center gap-2 sm:gap-1 min-h-[44px] sm:min-h-0 pl-3 pr-3.5 py-2.5 sm:pl-2 sm:pr-2 sm:py-1.5 bg-[#0a101d]/94 border border-l-0 border-sky-400/45 rounded-r-xl text-xs sm:text-[11px] font-semibold text-sky-200 hover:border-sky-300 shadow-xl pointer-events-auto cursor-pointer"
       >
         <Compass className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-sky-300 shrink-0" />
         <span className="sm:hidden">Nav</span>
@@ -270,7 +270,7 @@ export const NavigatorRig: React.FC<NavigatorRigProps> = ({
       ref={setPanelRef}
       aria-label="Left Compass Navigator Controls"
       style={dragStyle}
-      className={`fixed top-[124px] sm:top-[128px] z-20 w-[min(242px,calc(100vw-20px))] max-h-[calc(100vh-138px)] sm:max-h-[calc(100vh-142px)] overflow-y-auto drawer-scroll bg-[#0a101d]/86 backdrop-blur-md border border-slate-400/20 rounded-xl shadow-2xl pointer-events-auto text-xs text-slate-200 transition-[left] duration-150 ${
+      className={`fixed top-[124px] sm:top-[128px] z-20 w-[min(242px,calc(100vw-20px))] max-h-[calc(100vh-138px)] sm:max-h-[calc(100vh-142px)] overflow-y-auto drawer-scroll bg-[#0a101d]/94 border border-slate-400/20 rounded-xl shadow-2xl pointer-events-auto text-xs text-slate-200 transition-[left] duration-150 ${
         drawerOpen ? 'left-2 md:left-[348px]' : 'left-2 sm:left-3'
       } ${isDragging ? 'ring-1 ring-sky-400/70' : ''}`}
       onPointerDown={(e) => e.stopPropagation()}

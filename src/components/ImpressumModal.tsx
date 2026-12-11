@@ -4,6 +4,8 @@ import {
   Database,
   KeyRound,
   Layers,
+  Maximize2,
+  Minus,
   Scale,
   X,
 } from 'lucide-react';
@@ -18,9 +20,13 @@ type ImpressumTab = 'impressum' | 'sources' | 'credentials';
 
 export const ImpressumModal: React.FC<ImpressumModalProps> = ({ open, onClose }) => {
   const [tab, setTab] = useState<ImpressumTab>('impressum');
+  const [minimized, setMinimized] = useState(false);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setMinimized(false);
+      return;
+    }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
@@ -63,16 +69,33 @@ export const ImpressumModal: React.FC<ImpressumModalProps> = ({ open, onClose })
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            aria-label="Close Impressum modal"
-            onClick={onClose}
-            className="p-1.5 rounded-lg bg-slate-800/80 border border-slate-600/50 text-slate-300 hover:text-white hover:border-slate-400 cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              title={minimized ? 'Expand Impressum' : 'Minimize Impressum'}
+              aria-label={minimized ? 'Expand Impressum modal' : 'Minimize Impressum modal'}
+              onClick={() => setMinimized((p) => !p)}
+              className="p-1.5 rounded-lg bg-slate-800/80 border border-slate-600/50 text-slate-200 hover:text-white hover:border-slate-400 cursor-pointer"
+            >
+              {minimized ? (
+                <Maximize2 className="w-4 h-4 text-sky-300" />
+              ) : (
+                <Minus className="w-4 h-4" />
+              )}
+            </button>
+            <button
+              type="button"
+              aria-label="Close Impressum modal"
+              onClick={onClose}
+              className="p-1.5 rounded-lg bg-rose-600/90 hover:bg-rose-500 border border-rose-400 text-white cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
+        {!minimized && (
+        <>
         {/* Section Tabs */}
         <div className="grid grid-cols-3 gap-1.5 px-5 py-2 border-b border-slate-400/15 bg-slate-900/40 shrink-0 text-xs">
           <button
@@ -335,6 +358,8 @@ export const ImpressumModal: React.FC<ImpressumModalProps> = ({ open, onClose })
             Close
           </button>
         </div>
+        </>
+        )}
       </div>
     </div>
   );

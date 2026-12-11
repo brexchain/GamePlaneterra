@@ -268,12 +268,12 @@ const INITIAL_SNAPSHOT: EngineSnapshot = {
   race: {
     active: false,
     phase: 'idle',
-    trackId: 'antarctica-circle',
-    trackName: 'Antarctic Circle Relief Run',
-    subRouteId: 'antarctica-665',
-    subRoutes: getRaceTrackMeta('antarctica-circle').subRoutes,
-    cameraMode: 'chase15m',
-    zoomDist: 38,
+    trackId: 'tropics-bus',
+    trackName: 'Equator (0°) Open-Deck Bus Tour',
+    subRouteId: 'equator-tour',
+    subRoutes: getRaceTrackMeta('tropics-bus').subRoutes,
+    cameraMode: 'high10km',
+    zoomDist: 54,
     isUnderside: false,
     difficulty: 'standard',
     steerAssist: true,
@@ -283,31 +283,31 @@ const INITIAL_SNAPSHOT: EngineSnapshot = {
     elapsedSec: 0,
     targetTimeSec: 60,
     bestTimeSec: null,
-    realRecordLabel: '1 Day (24h) = 1 Rev · 665 km/h avg',
-    dayRefLabel: '60s Day = 1 Rev (665 km/h)',
+    realRecordLabel: '24h Solar Belt · 1,670 km/h',
+    dayRefLabel: '40,075 km Tour · 1 Day = 1,670 km/h',
     progress: 0,
-    distanceTotalKm: 15962,
+    distanceTotalKm: 40075,
     distanceCoveredKm: 0,
     speedKmh: 0,
     avgSpeedKmh: 0,
-    refSpeedKmh: 665,
+    refSpeedKmh: 1670,
     boostPct: 100,
     boosting: false,
     rank: 1,
     totalRacers: 4,
     finishRank: null,
     isNewRecord: false,
-    curLat: -64.8,
-    curLon: -63.0,
-    curAltM: 0,
+    curLat: 0,
+    curLon: -78.5,
+    curAltM: 2850,
     headingDeg: 90,
-    currentRegionLabel: 'Antarctic Peninsula & Weddell Sector',
-    nearbyContinentHint: 'Ahead-Left: South America',
+    currentRegionLabel: 'South America & Surroundings',
+    nearbyContinentHint: 'Ahead: Galápagos Islands',
     visibleContinents: [],
-    nextCheckpointName: 'Drake Passage Gate',
-    nextCheckpointRegion: 'Antarctic Peninsula',
+    nextCheckpointName: 'Galápagos Marine Sanctuary',
+    nextCheckpointRegion: 'Equatorial Pacific Islands',
     nextCheckpointFact: '',
-    distanceToNextKm: 1200,
+    distanceToNextKm: 1335,
     checkpointsPassed: 0,
     totalCheckpoints: 9,
     lastPassedTitle: null,
@@ -396,6 +396,17 @@ export default function App() {
     setKugelOpen(false);
     setMainBarVisible(false);
     engineRef.current?.startRace(trackId, subRouteId);
+  }, []);
+
+  const handleFastSwapOrbit = useCallback((trackId: RaceTrackId, subRouteId?: string) => {
+    setDrawerOpen(false);
+    setActiveBottomTab(null);
+    setFlightHudOpen(false);
+    setYachtHudOpen(false);
+    setWeatherPanelOpen(false);
+    setIssHudOpen(false);
+    setMainBarVisible(false);
+    engineRef.current?.swapRaceOrbitFast(trackId, subRouteId);
   }, []);
 
   const handleStopRace = useCallback(() => {
@@ -588,37 +599,28 @@ export default function App() {
     engineRef.current?.setMode(nextMode);
   }, []);
 
-  const handleToggleEyeAltitudePreset = useCallback(
-    (p: EyeAltitudePreset) => {
-      const cur = snapRef.current;
-      const presetAgl =
-        p === 'localDetail'
-          ? 28
-          : p === 'ground'
-            ? 0
-            : p === 'lighthouse'
-              ? 1000
-              : p === 'airliner'
-                ? 10000
-                : 400000;
-      const isActive =
-        p === 'localDetail'
-          ? cur.localGround.active
-          : !cur.localGround.active &&
-            cur.eyeView &&
-            Math.abs(cur.agl - presetAgl) < (presetAgl >= 10000 ? 1500 : 120);
+  const handleToggleEyeAltitudePreset = useCallback((p: EyeAltitudePreset) => {
+    const cur = snapRef.current;
+    const presetAgl =
+      p === 'ground'
+        ? 0
+        : p === 'lighthouse'
+          ? 1000
+          : p === 'airliner'
+            ? 10000
+            : 400000;
+    const isActive =
+      !cur.localGround.active &&
+      cur.eyeView &&
+      Math.abs(cur.agl - presetAgl) < (presetAgl >= 10000 ? 1500 : 120);
 
-      if (isActive) {
-        if (p === 'localDetail') engineRef.current?.exitLocalGroundExplorer();
-        else engineRef.current?.toggleEyeView(false);
-        return;
-      }
+    if (isActive) {
+      engineRef.current?.toggleEyeView(false);
+      return;
+    }
 
-      if (p === 'localDetail') collapseSecondaryPanelsOnMobile();
-      engineRef.current?.setEyeAltitudePreset(p);
-    },
-    [collapseSecondaryPanelsOnMobile]
-  );
+    engineRef.current?.setEyeAltitudePreset(p);
+  }, []);
 
   const handleToggleFlightCockpitView = useCallback(() => {
     const next = !snapRef.current.flight.cockpitView;
@@ -1036,6 +1038,7 @@ export default function App() {
         isFullscreen={isFullscreen}
         onToggleFullscreen={handleToggleFullscreen}
         onStartRace={handleStartRace}
+        onFastSwapOrbit={handleFastSwapOrbit}
         onStopRace={handleStopRace}
         onSetRaceCameraMode={(m) => engineRef.current?.setRaceCameraMode(m)}
         onSetRaceDifficulty={(d) => engineRef.current?.setRaceDifficulty(d)}
@@ -1059,6 +1062,8 @@ export default function App() {
         onSetDiskRotationDeg={(deg) => engineRef.current?.setDiskRotationDeg(deg)}
         onSetWasdTarget={(t) => engineRef.current?.setWasdTarget(t)}
         onFocusIssOverview={handleFocusIssOverview}
+        onStartRace={handleStartRace}
+        onFastSwapOrbit={handleFastSwapOrbit}
         onResetTop={() => {
           engineRef.current?.setDiskRotationDeg(0);
           engineRef.current?.setCameraPresetView('top');
@@ -1240,6 +1245,7 @@ export default function App() {
         isFullscreen={isFullscreen}
         onToggleFullscreen={handleToggleFullscreen}
         onStartRace={handleStartRace}
+        onFastSwapOrbit={handleFastSwapOrbit}
         onStopRace={handleStopRace}
         onRestartRace={() => engineRef.current?.restartRace()}
         onSetSubRoute={(id) => engineRef.current?.setRaceSubRoute(id)}
@@ -1252,6 +1258,10 @@ export default function App() {
         onVirtualControls={(st, th, bs) =>
           engineRef.current?.setRaceVirtualControls(st, th, bs)
         }
+        magnetismEnabled={snap.magnetismEnabled}
+        seabedExploreActive={snap.flipped || snap.mode === 'bathymetry'}
+        onToggleSeabedExplore={() => engineRef.current?.toggleRaceSeabedExplore()}
+        onToggleMagnetismExplore={() => engineRef.current?.toggleRaceMagnetismExplore()}
       />
 
       {/* Right-Click Spatial & Side-Expanding Context Menu */}
@@ -1340,7 +1350,6 @@ export default function App() {
         onInspectBottomCables={() => engineRef.current?.inspectBottomSeabedCables()}
         onToggleRuler={() => engineRef.current?.setRulerActive(!snapRef.current.ruler.active)}
         onFocusIssOverview={handleFocusIssOverview}
-        onInspectPointHd={(lat, lon) => void engineRef.current?.enterLocalGroundExplorer(lat, lon)}
         isFullscreen={isFullscreen}
         onToggleFullscreen={handleToggleFullscreen}
         onZenMode={enterZenMode}

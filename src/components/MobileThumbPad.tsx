@@ -6,6 +6,8 @@ import {
   ArrowUp,
   Compass,
   MapPin,
+  Maximize2,
+  Minus,
   Move,
   X,
 } from 'lucide-react';
@@ -33,6 +35,7 @@ export const MobileThumbPad: React.FC<MobileThumbPadProps> = ({
 }) => {
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [fastShift, setFastShift] = useState(false);
+  const [minimized, setMinimized] = useState(false);
   const downTimeRef = useRef<number>(0);
   const { setPanelRef, dragStyle, isDragging, dragHandleProps } = useDraggablePanel({
     disabled: !open,
@@ -79,11 +82,11 @@ export const MobileThumbPad: React.FC<MobileThumbPadProps> = ({
       style={dragStyle}
       aria-label="Touch Lighthouse and Map Thumb Pad"
       onPointerDown={(e) => e.stopPropagation()}
-      className={`fixed bottom-4 right-3 z-30 w-[204px] bg-[#0a101d]/92 backdrop-blur-md border border-sky-400/35 rounded-2xl p-2.5 shadow-2xl pointer-events-auto text-xs text-slate-100 space-y-2 ${
+      className={`fixed bottom-4 right-3 z-30 w-[204px] bg-[#0a101d]/95 border border-sky-400/35 rounded-2xl p-2.5 shadow-2xl pointer-events-auto text-xs text-slate-100 space-y-2 ${
         isDragging ? 'ring-1 ring-amber-400/75' : ''
       }`}
     >
-      {/* Draggable Header + Close */}
+      {/* Draggable Header + Minimize + Close */}
       <div
         {...dragHandleProps}
         className="flex items-center justify-between gap-1 cursor-grab active:cursor-grabbing select-none"
@@ -115,6 +118,19 @@ export const MobileThumbPad: React.FC<MobileThumbPadProps> = ({
           </button>
           <button
             type="button"
+            title={minimized ? 'Expand Thumb Pad' : 'Minimize Thumb Pad'}
+            aria-label={minimized ? 'Expand Mobile Thumb Pad' : 'Minimize Mobile Thumb Pad'}
+            onClick={() => setMinimized((m) => !m)}
+            className="p-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600/60 text-slate-200 cursor-pointer"
+          >
+            {minimized ? (
+              <Maximize2 className="w-3 h-3 text-sky-300" />
+            ) : (
+              <Minus className="w-3 h-3" />
+            )}
+          </button>
+          <button
+            type="button"
             aria-label="Close Mobile Thumb Pad"
             onClick={onClose}
             className="p-0.5 rounded bg-rose-600/90 hover:bg-rose-500 border border-rose-400 text-white cursor-pointer"
@@ -124,6 +140,8 @@ export const MobileThumbPad: React.FC<MobileThumbPadProps> = ({
         </div>
       </div>
 
+      {!minimized && (
+      <>
       {/* 1-Tap Target Toggle: Lighthouse NPC vs Map Pan */}
       <div className="grid grid-cols-2 gap-1 bg-slate-900/80 p-0.5 rounded-lg border border-slate-700/60">
         <button
@@ -227,6 +245,8 @@ export const MobileThumbPad: React.FC<MobileThumbPadProps> = ({
         </button>
         <div />
       </div>
+      </>
+      )}
     </div>
   );
 };

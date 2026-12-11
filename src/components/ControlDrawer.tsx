@@ -234,7 +234,6 @@ const EYE_ALT_PRESETS: Array<{
   title: string;
   agl: number;
 }> = [
-  { id: 'localDetail', label: 'HD 28m', title: 'Most Detailed Ground View (~28 m Terrain & Rivers)', agl: 28 },
   { id: 'ground', label: 'Walk 0m', title: 'Ground Walk (0 m AGL)', agl: 0 },
   { id: 'lighthouse', label: '1 km', title: 'Lighthouse Height (1,000 m AGL)', agl: 1000 },
   { id: 'airliner', label: '10 km', title: 'Plane View (10 km AGL)', agl: 10000 },
@@ -1212,14 +1211,11 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
             <div className="text-[10.5px] font-semibold text-slate-200">
               Eye Z Altitude Presets &amp; Camera
             </div>
-            <div className="grid grid-cols-5 gap-1">
+            <div className="grid grid-cols-4 gap-1">
               {EYE_ALT_PRESETS.map((p) => {
                 const active =
-                  p.id === 'localDetail'
-                    ? snap.localGround.active
-                    : !snap.localGround.active &&
-                      snap.eyeView &&
-                      Math.abs(snap.agl - p.agl) < (p.agl >= 10000 ? 1500 : 120);
+                  snap.eyeView &&
+                  Math.abs(snap.agl - p.agl) < (p.agl >= 10000 ? 1500 : 120);
                 return (
                   <button
                     key={p.id}
@@ -1228,13 +1224,10 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                     onClick={() => onToggleEyeAltitudePreset(p.id)}
                     className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-0.5 rounded border text-[9.5px] font-semibold cursor-pointer ${
                       active
-                        ? p.id === 'localDetail'
-                          ? 'bg-emerald-500 text-slate-950 border-emerald-300'
-                          : 'bg-amber-500 text-slate-950 border-amber-300'
+                        ? 'bg-amber-500 text-slate-950 border-amber-300'
                         : 'bg-slate-900/80 border-slate-700/60 text-slate-200 hover:border-amber-400'
                     }`}
                   >
-                    {p.id === 'localDetail' && <Mountain className="w-3 h-3" />}
                     {p.id === 'ground' && <Footprints className="w-3 h-3" />}
                     {p.id === 'lighthouse' && <LighthouseIcon className="w-3 h-3" />}
                     {p.id === 'airliner' && <Plane className="w-3 h-3" />}
@@ -3334,14 +3327,11 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                   onPointerUp={blurOnDone}
                   className="w-full accent-amber-400 h-1.5 cursor-pointer"
                 />
-                <div className="grid grid-cols-5 gap-1 pt-1.5">
+                <div className="grid grid-cols-4 gap-1 pt-1.5">
                   {EYE_ALT_PRESETS.map((p) => {
                     const active =
-                      p.id === 'localDetail'
-                        ? snap.localGround.active
-                        : !snap.localGround.active &&
-                          snap.eyeView &&
-                          Math.abs(snap.agl - p.agl) < (p.agl >= 10000 ? 1500 : 120);
+                      snap.eyeView &&
+                      Math.abs(snap.agl - p.agl) < (p.agl >= 10000 ? 1500 : 120);
                     return (
                       <button
                         key={p.id}

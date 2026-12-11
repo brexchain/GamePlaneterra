@@ -249,7 +249,7 @@ export type WasdTarget = 'lighthouse' | 'map';
 
 export type SphereControlMode = 'auto' | 'move' | 'orbit' | 'look';
 
-export type EyeAltitudePreset = 'localDetail' | 'ground' | 'lighthouse' | 'airliner' | 'iss';
+export type EyeAltitudePreset = 'ground' | 'lighthouse' | 'airliner' | 'iss';
 
 export interface ObsWeatherInfo {
   status: 'idle' | 'loading' | 'live' | 'error';
@@ -446,15 +446,27 @@ export interface LayerToggles {
 }
 
 export type RaceTrackId =
+  | 'tropics-bus'
+  | 'analemma-africa'
+  | 'eclipse-chase'
   | 'antarctica-circle'
+  | 'continent-circle'
   | 'telecom-cables'
   | 'yacht-current'
   | 'iss-orbit'
   | 'subsea-trenches';
 
+export type EclipsePhaseCode = 'C1' | 'BEADS' | 'C2' | 'MAX' | 'C3' | 'C4';
+
 export type RacePhase = 'idle' | 'countdown' | 'racing' | 'finished';
 
-export type RaceCameraMode = 'chase15m' | 'spotter' | 'cockpit' | 'overhead';
+export type RaceCameraMode =
+  | 'high10km'
+  | 'chase15m'
+  | 'spotter'
+  | 'moon'
+  | 'cockpit'
+  | 'overhead';
 
 export type RaceDifficulty = 'chill' | 'standard' | 'turbo';
 
@@ -529,6 +541,19 @@ export interface RaceSnapshot {
   totalCheckpoints: number;
   lastPassedTitle: string | null;
   lastPassedFact: string | null;
+  isPlaneRace?: boolean;
+  isEclipseChase?: boolean;
+  eclipseTitle?: string;
+  eclipsePhaseCode?: EclipsePhaseCode;
+  eclipsePhaseTitle?: string;
+  eclipsePhaseDesc?: string;
+  eclipseOffsetMin?: number;
+  eclipseUtcLabel?: string;
+  eclipseDurationLabel?: string;
+  eclipseSunMoonSepDeg?: number;
+  eclipseMoonIllumPct?: number;
+  analemmaUtcLabel?: string;
+  analemmaDateLabel?: string;
   opponents: RaceOpponentSnap[];
   recordsByTrack: Record<string, number>;
 }

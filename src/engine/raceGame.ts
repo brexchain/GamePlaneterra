@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {
   buildRaceTrackSpec,
+  computeEclipsePhaseInfo,
   computeVisibleContinents,
   describeGeoRegion,
   getRaceTrackMeta,
@@ -18,12 +19,15 @@ import {
   RaceTrackId,
 } from '../types/earth';
 import {
+  astro,
   DISK_RAD,
+  formatSimUtc,
   haversineKm,
   morphNormal,
   morphPos,
   RAD_DEG,
   sphDir,
+  utcYearStartMs,
 } from './astronomy';
 import { ISS_HEIGHT_UNITS } from './issOrbit';
 
@@ -65,16 +69,23 @@ export interface RaceStepResult {
 }
 
 export const MIN_RACE_ZOOM = 16;
-export const DEFAULT_RACE_ZOOM = 38;
+export const DEFAULT_RACE_ZOOM = 54;
 export const MAX_RACE_ZOOM = 1100;
 
 export interface RaceSystem {
   group: THREE.Group;
   isActive: () => boolean;
+  isPaused: () => boolean;
+  isBoosting: () => boolean;
+  getTrackId: () => RaceTrackId;
+  getZoomDist: () => number;
+  getPlayerLatLon: () => { lat: number; lon: number };
+  getCelestialSyncTimeMs: () => { kind: 'analemma' | 'eclipse'; simTimeMs: number } | null;
   needsFlatOceans: () => boolean;
   needsUndersideFlip: () => boolean;
   getSnapshot: () => RaceSnapshot;
   startRace: (trackId?: RaceTrackId, subRouteId?: string) => void;
+  swapOrbitFast: (trackId: RaceTrackId, subRouteId?: string) => void;
   stopRace: () => void;
   restartRace: () => void;
   setSubRoute: (subRouteId: string) => void;
@@ -88,6 +99,11 @@ export interface RaceSystem {
   setControlsInput: (steer: number, throttle: number, boost: boolean) => void;
   addLookOffset: (dYaw: number, dPitch: number) => void;
   resetLookOffset: () => void;
+  snapCameraFromWorld: (
+    camPosWorld: THREE.Vector3,
+    lookPosWorld: THREE.Vector3,
+    diskMatrixWorld: THREE.Matrix4
+  ) => void;
   invalidateGeometry: () => void;
   step: (
     dt: number,
@@ -106,7 +122,9 @@ export interface RaceSystem {
     flatOceans: boolean,
     outPos: THREE.Vector3,
     outLookAt: THREE.Vector3,
-    outUp: THREE.Vector3
+    outUp: THREE.Vector3,
+    dt?: number,
+    moonLocalPos?: THREE.Vector3
   ) => boolean;
   dispose: () => void;
 }
@@ -122,6 +140,7 @@ const _basisX = new THREE.Vector3();
 const _lookFwd = new THREE.Vector3();
 const _up = new THREE.Vector3();
 const _basis = new THREE.Matrix4();
+const _invDiskMat = new THREE.Matrix4();
 const _sV1 = new THREE.Vector3();
 const _sV2 = new THREE.Vector3();
 const _sRes = new THREE.Vector3();
@@ -175,7 +194,7 @@ function slerpGeo(
 }
 
 function createProceduralRoadTexture(
-  kind: 'water' | 'cable' | 'antarctica' | 'iss' | 'subsea',
+  kind: 'water' | 'cable' | 'antarctica' | 'iss' | 'subsea' | 'bus' | 'sky',
   primaryHex: string,
   accentHex: string
 ): THREE.CanvasTexture {
@@ -269,6 +288,49 @@ function createProceduralRoadTexture(
         ctx.moveTo(64, y + 24);
         ctx.lineTo(128, y);
         ctx.lineTo(192, y + 24);
+        ctx.stroke();
+      }
+    } else if (kind === 'bus') {
+      // Sunny coastal & solar-belt sightseeing avenue (coral shoulders, tropical teal lane, golden dashes)
+      ctx.fillStyle = 'rgba(22, 24, 38, 0.86)';
+      ctx.fillRect(0, 0, 256, 512);
+      ctx.fillStyle = primaryHex;
+      ctx.fillRect(8, 0, 16, 512);
+      ctx.fillRect(232, 0, 16, 512);
+      ctx.fillStyle = 'rgba(45, 212, 191, 0.45)';
+      ctx.fillRect(26, 0, 10, 512);
+      ctx.fillRect(220, 0, 10, 512);
+      ctx.fillStyle = accentHex;
+      for (let y = 10; y < 512; y += 64) {
+        ctx.fillRect(121, y, 14, 34);
+      }
+      ctx.strokeStyle = 'rgba(253, 224, 71, 0.48)';
+      ctx.lineWidth = 3;
+      for (let y = 32; y < 512; y += 128) {
+        ctx.beginPath();
+        ctx.moveTo(64, y + 20);
+        ctx.lineTo(128, y);
+        ctx.lineTo(192, y + 20);
+        ctx.stroke();
+      }
+    } else if (kind === 'sky') {
+      // Celestial Flight Skyway (Analemma amber & Eclipse corona violet-gold)
+      ctx.fillStyle = 'rgba(15, 16, 36, 0.45)';
+      ctx.fillRect(0, 0, 256, 512);
+      ctx.fillStyle = primaryHex;
+      ctx.fillRect(8, 0, 14, 512);
+      ctx.fillRect(234, 0, 14, 512);
+      ctx.fillStyle = accentHex;
+      for (let y = 12; y < 512; y += 64) {
+        ctx.fillRect(122, y, 12, 32);
+      }
+      ctx.strokeStyle = 'rgba(254, 240, 138, 0.65)';
+      ctx.lineWidth = 4;
+      for (let y = 32; y < 512; y += 96) {
+        ctx.beginPath();
+        ctx.moveTo(52, y + 24);
+        ctx.lineTo(128, y);
+        ctx.lineTo(204, y + 24);
         ctx.stroke();
       }
     } else {
@@ -473,6 +535,151 @@ function buildVehicleMesh(
     const lampBar = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.22, 0.2), glowMat);
     lampBar.position.set(0, 0.62, 2.15);
     g.add(lampBar);
+  } else if (trackId === 'tropics-bus') {
+    // Open-Deck Double-Decker Sightseeing Tourist Bus
+    const lowerBodyMat = new THREE.MeshStandardMaterial({
+      color: isPlayer ? 0xf43f5e : colorHex,
+      emissive: isPlayer ? 0xe11d48 : colorHex,
+      emissiveIntensity: 0.28,
+      roughness: 0.35,
+      metalness: 0.25,
+    });
+    const lowerHull = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.96, 4.45), lowerBodyMat);
+    lowerHull.position.set(0, 0.72, 0);
+    g.add(lowerHull);
+
+    // Panoramic lower window band & upper deck floor
+    const winBand = new THREE.Mesh(new THREE.BoxGeometry(1.86, 0.34, 3.85), canopyMat);
+    winBand.position.set(0, 0.94, 0.12);
+    g.add(winBand);
+
+    const deckFloor = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.14, 4.42), trimMat);
+    deckFloor.position.set(0, 1.24, 0);
+    g.add(deckFloor);
+
+    // Upper open-deck safety railing & rear colorful sun awning
+    const railSideGeo = new THREE.BoxGeometry(0.08, 0.46, 4.25);
+    const railL = new THREE.Mesh(railSideGeo, bodyMat);
+    railL.position.set(-0.88, 1.52, -0.02);
+    const railR = new THREE.Mesh(railSideGeo, bodyMat);
+    railR.position.set(0.88, 1.52, -0.02);
+    const frontVisor = new THREE.Mesh(new THREE.BoxGeometry(1.84, 0.42, 0.12), canopyMat);
+    frontVisor.position.set(0, 1.5, 2.12);
+    const backRail = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.46, 0.12), bodyMat);
+    backRail.position.set(0, 1.52, -2.14);
+    g.add(railL, railR, frontVisor, backRail);
+
+    // Funny striped sun-canopy over rear deck
+    const canopyTop = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.08, 1.75), glowMat);
+    canopyTop.position.set(0, 2.08, -1.25);
+    const postGeo = new THREE.CylinderGeometry(0.04, 0.04, 0.85, 6);
+    const postL = new THREE.Mesh(postGeo, trimMat);
+    postL.position.set(-0.84, 1.65, -2.02);
+    const postR = new THREE.Mesh(postGeo, trimMat);
+    postR.position.set(0.84, 1.65, -2.02);
+    g.add(canopyTop, postL, postR);
+
+    // Cheerful upper-deck tourist passengers (colorful shirts & hats)
+    const passengerColors = [0xfde047, 0x38bdf8, 0x34d399, 0xfb923c];
+    const headGeo = new THREE.SphereGeometry(0.16, 7, 7);
+    for (let pi = 0; pi < 4; pi++) {
+      const zOff = 1.45 - pi * 0.82;
+      for (const sideX of [-0.46, 0.46]) {
+        const pMat = new THREE.MeshBasicMaterial({
+          color: passengerColors[(pi + (sideX > 0 ? 1 : 0)) % passengerColors.length],
+        });
+        const pax = new THREE.Mesh(headGeo, pMat);
+        pax.position.set(sideX, 1.56, zOff);
+        g.add(pax);
+      }
+    }
+
+    // 6 Wheels (front, mid, rear axles)
+    const wheelGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.24, 10);
+    wheelGeo.rotateZ(Math.PI / 2);
+    for (const wz of [1.45, -0.35, -1.55]) {
+      const wL = new THREE.Mesh(wheelGeo, trimMat);
+      wL.position.set(-0.92, 0.32, wz);
+      const wR = new THREE.Mesh(wheelGeo, trimMat);
+      wR.position.set(0.92, 0.32, wz);
+      g.add(wL, wR);
+    }
+
+    // Headlight & destination board
+    const lamps = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.22, 0.14), glowMat);
+    lamps.position.set(0, 0.56, 2.26);
+    g.add(lamps);
+  } else if (trackId === 'analemma-africa') {
+    // Explorer Twin-Propeller Airplane (Fuselage, Swept Wings, Twin Prop Nacelles, T-Tail & Nav Beacons)
+    const fuseGeo = new THREE.CapsuleGeometry(0.48, 3.6, 6, 12);
+    fuseGeo.rotateX(Math.PI / 2);
+    const fuse = new THREE.Mesh(fuseGeo, bodyMat);
+    fuse.position.set(0, 0.72, 0.1);
+    g.add(fuse);
+
+    const canopy = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.42, 1.35), canopyMat);
+    canopy.position.set(0, 1.06, 0.85);
+    g.add(canopy);
+
+    const wings = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.12, 1.05), bodyMat);
+    wings.position.set(0, 0.76, 0.25);
+    g.add(wings);
+
+    // Twin engine pods & spinning discs
+    const podGeo = new THREE.CylinderGeometry(0.2, 0.22, 0.95, 8);
+    podGeo.rotateX(Math.PI / 2);
+    const propGeo = new THREE.CylinderGeometry(0.46, 0.46, 0.05, 10);
+    propGeo.rotateX(Math.PI / 2);
+    for (const sx of [-1.25, 1.25]) {
+      const pod = new THREE.Mesh(podGeo, trimMat);
+      pod.position.set(sx, 0.72, 0.75);
+      const prop = new THREE.Mesh(propGeo, glowMat);
+      prop.position.set(sx, 0.72, 1.26);
+      g.add(pod, prop);
+    }
+
+    const tailV = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.15, 0.72), bodyMat);
+    tailV.position.set(0, 1.35, -1.75);
+    const tailH = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.1, 0.58), trimMat);
+    tailH.position.set(0, 1.85, -1.8);
+    g.add(tailV, tailH);
+
+    const noseBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 8), glowMat);
+    noseBeacon.position.set(0, 0.72, 2.38);
+    g.add(noseBeacon);
+  } else if (trackId === 'eclipse-chase') {
+    // Supersonic Delta-Wing Eclipse Chaser Jet (Concorde-inspired needle nose, swept delta wing, twin afterburners)
+    const fuseGeo = new THREE.ConeGeometry(0.46, 5.4, 8);
+    fuseGeo.rotateX(Math.PI / 2);
+    const fuse = new THREE.Mesh(fuseGeo, bodyMat);
+    fuse.position.set(0, 0.72, 0.4);
+    g.add(fuse);
+
+    const deltaShape = new THREE.Shape();
+    deltaShape.moveTo(0, 1.4);
+    deltaShape.lineTo(2.45, -1.85);
+    deltaShape.lineTo(0, -1.75);
+    deltaShape.lineTo(-2.45, -1.85);
+    deltaShape.closePath();
+    const deltaGeo = new THREE.ShapeGeometry(deltaShape);
+    deltaGeo.rotateX(-Math.PI / 2);
+    const deltaWing = new THREE.Mesh(deltaGeo, trimMat);
+    deltaWing.position.set(0, 0.64, 0.0);
+    g.add(deltaWing);
+
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.28, 1.25), canopyMat);
+    visor.position.set(0, 0.96, 1.1);
+    g.add(visor);
+
+    const tailFin = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.15, 0.95), glowMat);
+    tailFin.position.set(0, 1.25, -1.7);
+    g.add(tailFin);
+
+    for (const ex of [-0.36, 0.36]) {
+      const burner = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 8), glowMat);
+      burner.position.set(ex, 0.66, -2.32);
+      g.add(burner);
+    }
   } else {
     // Antarctic Snowcat / Hover-Rover
     const body = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.72, 3.6), bodyMat);
@@ -581,9 +788,9 @@ export function createRaceSystem(): RaceSystem {
 
   let active = false;
   let phase: RacePhase = 'idle';
-  let trackId: RaceTrackId = 'antarctica-circle';
-  let spec: RaceTrackSpec = buildRaceTrackSpec('antarctica-circle');
-  let cameraMode: RaceCameraMode = 'chase15m';
+  let trackId: RaceTrackId = 'tropics-bus';
+  let spec: RaceTrackSpec = buildRaceTrackSpec('tropics-bus');
+  let cameraMode: RaceCameraMode = 'high10km';
   let zoomDist = DEFAULT_RACE_ZOOM;
   let difficulty: RaceDifficulty = 'standard';
   let steerAssist = true;
@@ -765,6 +972,14 @@ export function createRaceSystem(): RaceSystem {
       const shelfM = Math.max(0, Math.min(280, rawM));
       return shelfM * uHS + 1.15;
     }
+    if (spec.isBusTour) {
+      const effBusM = Math.max(0, rawM);
+      return effBusM * uHS + 1.85;
+    }
+    if (spec.isPlaneRace) {
+      const effPlaneM = Math.max(0, rawM);
+      return effPlaneM * uHS + (spec.isEclipseChase ? 18.0 : 14.5);
+    }
     const effM = flatOceans ? Math.max(0, rawM) : Math.max(-200, rawM);
     return effM * uHS + 1.35;
   }
@@ -876,7 +1091,11 @@ export function createRaceSystem(): RaceSystem {
           ? 'cable'
           : spec.isOrbital
             ? 'iss'
-            : 'antarctica';
+            : spec.isBusTour
+              ? 'bus'
+              : spec.isPlaneRace
+                ? 'sky'
+                : 'antarctica';
     roadTex = createProceduralRoadTexture(texKind, spec.roadColor, spec.accentColor);
     roadMat = new THREE.MeshStandardMaterial({
       map: roadTex,
@@ -931,11 +1150,30 @@ export function createRaceSystem(): RaceSystem {
     }
 
     // Build 4 racers (Player + 3 NPC rivals)
-    const npcConfigs = [
-      { id: 'npc-1', name: 'Polar Arrow', color: '#38bdf8', pace: 1.015, lane: -0.58, freq: 0.55 },
-      { id: 'npc-2', name: 'Magellan AI', color: '#fb7185', pace: 0.985, lane: 0.55, freq: 0.72 },
-      { id: 'npc-3', name: 'Southern Wind', color: '#a78bfa', pace: 0.955, lane: 0.05, freq: 0.45 },
-    ];
+    const npcConfigs =
+      nextTrackId === 'tropics-bus'
+        ? [
+            { id: 'npc-1', name: 'Double-Decker Duck', color: '#38bdf8', pace: 1.012, lane: -0.58, freq: 0.55 },
+            { id: 'npc-2', name: 'No-Brakes Hop-On', color: '#34d399', pace: 0.985, lane: 0.56, freq: 0.68 },
+            { id: 'npc-3', name: 'Selfie Express', color: '#a78bfa', pace: 0.958, lane: 0.04, freq: 0.44 },
+          ]
+        : nextTrackId === 'analemma-africa'
+          ? [
+              { id: 'npc-1', name: 'Solstice Baron', color: '#38bdf8', pace: 1.012, lane: -0.55, freq: 0.52 },
+              { id: 'npc-2', name: 'Equinox Clipper', color: '#34d399', pace: 0.986, lane: 0.54, freq: 0.66 },
+              { id: 'npc-3', name: 'Sahara Swallow', color: '#fb7185', pace: 0.958, lane: 0.05, freq: 0.48 },
+            ]
+          : nextTrackId === 'eclipse-chase'
+            ? [
+                { id: 'npc-1', name: 'Concorde 001', color: '#38bdf8', pace: 1.012, lane: -0.58, freq: 0.5 },
+                { id: 'npc-2', name: 'Umbra Chaser', color: '#fde047', pace: 0.986, lane: 0.56, freq: 0.62 },
+                { id: 'npc-3', name: 'Corona Express', color: '#f472b6', pace: 0.958, lane: 0.05, freq: 0.44 },
+              ]
+            : [
+                { id: 'npc-1', name: 'Polar Arrow', color: '#38bdf8', pace: 1.015, lane: -0.58, freq: 0.55 },
+                { id: 'npc-2', name: 'Magellan AI', color: '#fb7185', pace: 0.985, lane: 0.55, freq: 0.72 },
+                { id: 'npc-3', name: 'Southern Wind', color: '#a78bfa', pace: 0.955, lane: 0.05, freq: 0.45 },
+              ];
 
     const playerMesh = buildVehicleMesh(trackId, '#fbbf24', true);
     group.add(playerMesh);
@@ -1183,8 +1421,72 @@ export function createRaceSystem(): RaceSystem {
       const tId = nextTrackId ?? trackId;
       active = true;
       group.visible = true;
+      cameraMode = 'high10km';
+      zoomDist = DEFAULT_RACE_ZOOM;
       buildTrackAndRacers(tId, subRouteId);
       resetRaceTimersAndPositions();
+    },
+
+    swapOrbitFast(nextTrackId, subRouteId) {
+      if (!active || phase === 'idle' || phase === 'finished') {
+        active = true;
+        group.visible = true;
+        cameraMode = 'high10km';
+        zoomDist = DEFAULT_RACE_ZOOM;
+        buildTrackAndRacers(nextTrackId, subRouteId);
+        resetRaceTimersAndPositions();
+        return;
+      }
+      const prevProg = THREE.MathUtils.clamp(racers[0]?.progress ?? 0.002, 0.002, 0.96);
+      const prevElapsed = elapsedSec;
+      const prevBoost = boostPct;
+      const prevPhase = phase;
+      const prevCountdownNum = countdownNum;
+      const prevCountdownTimer = countdownTimer;
+      const prevPaused = paused;
+      const prevCamMode = cameraMode;
+      const prevZoom = zoomDist;
+      const prevYaw = lookYaw;
+      const prevPitch = lookPitch;
+      const prevSpeedProg = racers[0]?.speedProgPerSec ?? 0;
+
+      buildTrackAndRacers(nextTrackId, subRouteId);
+
+      phase = prevPhase;
+      countdownNum = prevCountdownNum;
+      countdownTimer = prevCountdownTimer;
+      elapsedSec = prevElapsed;
+      boostPct = prevBoost;
+      paused = prevPaused;
+      cameraMode = prevCamMode;
+      zoomDist = prevZoom;
+      lookYaw = prevYaw;
+      lookPitch = prevPitch;
+      finishRank = null;
+      isNewRecord = false;
+
+      racers.forEach((r, idx) => {
+        const offset = r.isPlayer ? 0 : (idx - 2) * 0.014;
+        r.progress = THREE.MathUtils.clamp(prevProg + offset, 0.002, 0.985);
+        r.speedProgPerSec = prevSpeedProg;
+        r.finishTimeSec = null;
+      });
+      checkpointsPassed = 0;
+      for (const g of gates) {
+        if (g.progress <= prevProg) {
+          g.passed = true;
+          g.ringMat.color.setHex(0x34d399);
+          g.ringMat.emissive.setHex(0x10b981);
+          checkpointsPassed++;
+        } else {
+          g.passed = false;
+          g.ringMat.color.setHex(0xfbbf24);
+          g.ringMat.emissive.setHex(0xf59e0b);
+        }
+      }
+      lastPassedTitle = spec.trackName;
+      lastPassedFact = spec.dayRefLabel;
+      smoothCamInitialized = false;
     },
 
     stopRace() {
@@ -1215,9 +1517,11 @@ export function createRaceSystem(): RaceSystem {
 
     setCameraMode(mode) {
       cameraMode = mode;
-      if (mode === 'chase15m') zoomDist = DEFAULT_RACE_ZOOM;
-      else if (mode === 'spotter') zoomDist = 96;
-      else if (mode === 'overhead') zoomDist = 260;
+      if (mode === 'high10km') zoomDist = DEFAULT_RACE_ZOOM;
+      else if (mode === 'chase15m') zoomDist = 26;
+      else if (mode === 'spotter') zoomDist = 115;
+      else if (mode === 'moon') zoomDist = 200;
+      else if (mode === 'overhead') zoomDist = 300;
       else if (mode === 'cockpit') zoomDist = MIN_RACE_ZOOM;
       smoothCamInitialized = false;
     },
@@ -1515,6 +1819,58 @@ export function createRaceSystem(): RaceSystem {
       return res;
     },
 
+    isPaused() {
+      return paused;
+    },
+
+    isBoosting() {
+      return boosting;
+    },
+
+    getTrackId() {
+      return trackId;
+    },
+
+    getZoomDist() {
+      return zoomDist;
+    },
+
+    getPlayerLatLon() {
+      return { lat: playerLat, lon: playerLon };
+    },
+
+    getCelestialSyncTimeMs() {
+      if (!active) return null;
+      const prog = THREE.MathUtils.clamp(racers[0]?.progress ?? 0, 0, 1);
+      if (spec.trackId === 'analemma-africa' && spec.analemmaUtcHour !== undefined) {
+        const todMs = Math.round(spec.analemmaUtcHour * 3600000);
+        const yearStart = utcYearStartMs(2026);
+        const dayIdx = 79 + prog * 365;
+        return {
+          kind: 'analemma',
+          simTimeMs: yearStart + todMs + dayIdx * 864e5,
+        };
+      }
+      if (spec.trackId === 'eclipse-chase' && spec.eclipseUtcMs !== undefined) {
+        const beforeMin = spec.eclipseSpanBeforeMin ?? 135;
+        const afterMin = spec.eclipseSpanAfterMin ?? 105;
+        const offsetMin = -beforeMin + prog * (beforeMin + afterMin);
+        return {
+          kind: 'eclipse',
+          simTimeMs: spec.eclipseUtcMs + offsetMin * 60000,
+        };
+      }
+      return null;
+    },
+
+    snapCameraFromWorld(camPosWorld, lookPosWorld, diskMatrixWorld) {
+      _invDiskMat.copy(diskMatrixWorld).invert();
+      smoothCamPos.copy(camPosWorld).applyMatrix4(_invDiskMat);
+      smoothCamLook.copy(lookPosWorld).applyMatrix4(_invDiskMat);
+      smoothCamUp.set(0, 1, 0);
+      smoothCamInitialized = true;
+    },
+
     getCameraTransform(
       sampleGroundM,
       uHS,
@@ -1523,7 +1879,9 @@ export function createRaceSystem(): RaceSystem {
       flatOceans,
       outPos,
       outLookAt,
-      outUp
+      outUp,
+      dt = 0.016,
+      moonLocalPos
     ) {
       if (!active || racers.length === 0) return false;
       const player = racers[0];
@@ -1559,20 +1917,60 @@ export function createRaceSystem(): RaceSystem {
         .addScaledVector(_up, sinP)
         .normalize();
 
+      const skyBias = spec.isEclipseChase
+        ? cameraMode === 'cockpit'
+          ? 24
+          : cameraMode === 'chase15m'
+            ? 20
+            : cameraMode === 'high10km'
+              ? 16
+              : 10
+        : 0;
+
       if (cameraMode === 'cockpit') {
-        // Front hood / bowsprit / submarine periscope view
+        // Open-deck front bus roof / bowsprit / plane nose / submarine periscope view
+        const roofHeight = spec.isBusTour ? 2.65 : 2.1;
         _pC
           .copy(_pA)
-          .addScaledVector(_horizFwd, 2.2)
-          .addScaledVector(_up, 2.1);
+          .addScaledVector(_horizFwd, spec.isBusTour ? 1.4 : 2.2)
+          .addScaledVector(_up, roofHeight);
         _pB
           .copy(_pC)
           .addScaledVector(_lookFwd, 65)
-          .addScaledVector(_up, 0.5);
+          .addScaledVector(_up, 0.5 + skyBias);
+      } else if (cameraMode === 'moon' && moonLocalPos && moonLocalPos.lengthSq() > 1) {
+        // Moon orbital camera looking from near the Moon across the Earth disk toward our racing vehicle
+        _sRes.copy(_pA).sub(moonLocalPos);
+        if (_sRes.lengthSq() < 1) _sRes.set(0, -1, 0);
+        _sRes.normalize();
+        const zoomStep = THREE.MathUtils.clamp((zoomDist - 120) * 0.35, -18, 80);
+        _pC
+          .copy(moonLocalPos)
+          .addScaledVector(_sRes, 24 + zoomStep)
+          .addScaledVector(_right, sinY * 32)
+          .addScaledVector(_up, 12 + sinP * 24);
+        _pB
+          .copy(_pA)
+          .addScaledVector(_horizFwd, 24);
+      } else if (cameraMode === 'high10km') {
+        // Start height ~10 km equivalent: panoramic sightseeing view over continents & plane below
+        const zoomScale = zoomDist / DEFAULT_RACE_ZOOM;
+        const backDist = 48 * zoomScale * (boosting ? 1.06 : 1.0);
+        const heightUp = (spec.isEclipseChase ? 24 : 31) * zoomScale;
+        const lookAheadDist = 74;
+
+        _pC
+          .copy(_pA)
+          .addScaledVector(_lookFwd, -backDist)
+          .addScaledVector(_up, heightUp);
+        _pB
+          .copy(_pA)
+          .addScaledVector(_lookFwd, lookAheadDist)
+          .addScaledVector(_up, 1.5 + skyBias + sinP * 16);
       } else {
         // Smooth zoom-driven chase -> wide plane overview so player always knows where on the Earth Disk they are
         const overviewBlend = THREE.MathUtils.clamp(
-          (zoomDist - DEFAULT_RACE_ZOOM) / 380,
+          (zoomDist - 32) / 360,
           0,
           1
         );
@@ -1585,7 +1983,7 @@ export function createRaceSystem(): RaceSystem {
           overviewBlend
         );
         const lookAheadDist = THREE.MathUtils.lerp(56, 20, overviewBlend);
-        const targetLift = THREE.MathUtils.lerp(1.4, 0, overviewBlend);
+        const targetLift = THREE.MathUtils.lerp(1.4 + skyBias * (1 - overviewBlend), 0, overviewBlend);
 
         _pC
           .copy(_pA)
@@ -1603,9 +2001,12 @@ export function createRaceSystem(): RaceSystem {
         smoothCamUp.copy(_up);
         smoothCamInitialized = true;
       } else {
-        smoothCamPos.lerp(_pC, 0.22);
-        smoothCamLook.lerp(_pB, 0.26);
-        smoothCamUp.lerp(_up, 0.22).normalize();
+        const clampedDt = THREE.MathUtils.clamp(dt, 0.001, 0.08);
+        const posAlpha = 1 - Math.exp(-11 * clampedDt);
+        const lookAlpha = 1 - Math.exp(-13 * clampedDt);
+        smoothCamPos.lerp(_pC, posAlpha);
+        smoothCamLook.lerp(_pB, lookAlpha);
+        smoothCamUp.lerp(_up, posAlpha).normalize();
       }
 
       outPos.copy(smoothCamPos);
@@ -1662,9 +2063,46 @@ export function createRaceSystem(): RaceSystem {
 
       const currentRegionLabel = describeGeoRegion(playerLat, playerLon);
       const firstCont = visibleContinents[0];
-      const nearbyContinentHint = firstCont
+      const nearContList = firstCont
         ? `${firstCont.relativeDir}: ${firstCont.name} (${firstCont.distanceKm.toLocaleString('en-US')} km)`
         : currentRegionLabel;
+
+      // Compute celestial Analemma / Solar Eclipse telemetry when racing sky corridors
+      let eclipsePhaseFields: Partial<RaceSnapshot> = {};
+      if (spec.trackId === 'eclipse-chase' && spec.eclipseUtcMs !== undefined) {
+        const beforeMin = spec.eclipseSpanBeforeMin ?? 135;
+        const afterMin = spec.eclipseSpanAfterMin ?? 105;
+        const offsetMin = -beforeMin + playerProg * (beforeMin + afterMin);
+        const syncMs = spec.eclipseUtcMs + offsetMin * 60000;
+        const phaseInfo = computeEclipsePhaseInfo(offsetMin);
+        const q = astro(syncMs);
+        const fmt = formatSimUtc(syncMs);
+        eclipsePhaseFields = {
+          isPlaneRace: true,
+          isEclipseChase: true,
+          eclipseTitle: spec.eclipseTitle,
+          eclipseDurationLabel: spec.eclipseDurationLabel,
+          eclipsePhaseCode: phaseInfo.code,
+          eclipsePhaseTitle: phaseInfo.title,
+          eclipsePhaseDesc: phaseInfo.desc,
+          eclipseOffsetMin: Math.round(offsetMin),
+          eclipseUtcLabel: fmt.fullUtc,
+          eclipseSunMoonSepDeg: Number((q.e / RAD_DEG).toFixed(2)),
+          eclipseMoonIllumPct: Number((q.k * 100).toFixed(1)),
+        };
+      } else if (spec.trackId === 'analemma-africa' && spec.analemmaUtcHour !== undefined) {
+        const todMs = Math.round(spec.analemmaUtcHour * 3600000);
+        const yearStart = utcYearStartMs(2026);
+        const dayIdx = 79 + playerProg * 365;
+        const syncMs = yearStart + todMs + dayIdx * 864e5;
+        const fmt = formatSimUtc(syncMs);
+        eclipsePhaseFields = {
+          isPlaneRace: true,
+          isEclipseChase: false,
+          analemmaUtcLabel: fmt.timeDisplay,
+          analemmaDateLabel: fmt.dateDisplay,
+        };
+      }
 
       return {
         active,
@@ -1703,7 +2141,7 @@ export function createRaceSystem(): RaceSystem {
         curAltM: playerAltM,
         headingDeg: Math.round(playerHeadingDeg),
         currentRegionLabel,
-        nearbyContinentHint,
+        nearbyContinentHint: nearContList,
         visibleContinents,
         nextCheckpointName: nextCp?.name ?? 'Finish Gate',
         nextCheckpointRegion: nextCp?.region ?? currentRegionLabel,
@@ -1713,6 +2151,7 @@ export function createRaceSystem(): RaceSystem {
         totalCheckpoints: spec.checkpoints.length,
         lastPassedTitle,
         lastPassedFact,
+        ...eclipsePhaseFields,
         opponents,
         recordsByTrack: { ...recordsByTrack },
       };

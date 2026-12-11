@@ -1,7 +1,16 @@
-import { EARTH_RADIUS_KM, haversineKm, lonLatToPlaneXY, RAD_DEG } from '../engine/astronomy';
+import {
+  astro,
+  EARTH_RADIUS_KM,
+  haversineKm,
+  lonLatToPlaneXY,
+  RAD_DEG,
+  utcYearStartMs,
+} from '../engine/astronomy';
+import { ECLIPSES } from './eclipses';
 import { SUBSEA_CABLES } from './subseaCables';
 import { WORLD_RECORD_YACHTS, computeYachtTotalKm } from './yachts';
 import {
+  EclipsePhaseCode,
   RaceContinentBearing,
   RaceDifficulty,
   RaceSubRouteOption,
@@ -38,6 +47,15 @@ export interface RaceTrackSpec {
   isWaterCurrent?: boolean;
   isCableHighway?: boolean;
   isUnderside?: boolean;
+  isBusTour?: boolean;
+  isPlaneRace?: boolean;
+  analemmaUtcHour?: number;
+  isEclipseChase?: boolean;
+  eclipseUtcMs?: number;
+  eclipseTitle?: string;
+  eclipseDurationLabel?: string;
+  eclipseSpanBeforeMin?: number;
+  eclipseSpanAfterMin?: number;
 }
 
 export interface RaceTrackMeta {
@@ -291,6 +309,622 @@ function findCable(id: string) {
   return SUBSEA_CABLES.find((c) => c.id === id) ?? SUBSEA_CABLES[0];
 }
 
+interface ContinentStationDef {
+  lon: number;
+  lat: number;
+  name: string;
+  region: string;
+  fact: string;
+}
+
+const CONTINENT_CIRCLE_DEFS: Array<{
+  id: string;
+  label: string;
+  subtitle: string;
+  roadColor: string;
+  accentColor: string;
+  targetSec: number;
+  stations: ContinentStationDef[];
+}> = [
+  {
+    id: 'australia-circle',
+    label: 'Australia · Full Island Continent Loop',
+    subtitle: 'Great Barrier Reef · Darwin · Perth · Bight · Tasmania',
+    roadColor: '#f59e0b',
+    accentColor: '#38bdf8',
+    targetSec: 60,
+    stations: [
+      {
+        lon: 151.35,
+        lat: -33.85,
+        name: 'Sydney & Tasman Gate',
+        region: 'New South Wales',
+        fact: 'Starting off Sydney Harbour — to the east across the Tasman Sea lies New Zealand!',
+      },
+      {
+        lon: 153.6,
+        lat: -26.5,
+        name: 'Coral Sea & Fraser Coast',
+        region: 'Queensland',
+        fact: 'K’gari (Fraser Island) is the world’s largest sand island along Australia’s subtropical east coast.',
+      },
+      {
+        lon: 146.9,
+        lat: -16.8,
+        name: 'Great Barrier Reef',
+        region: 'Tropical Coral Sea',
+        fact: 'Earth’s largest living coral reef system stretches over 2,300 km along Queensland!',
+      },
+      {
+        lon: 142.5,
+        lat: -10.4,
+        name: 'Cape York & Torres Strait',
+        region: 'Northern Tip of Australia',
+        fact: 'Only ~150 km across the shallow Torres Strait sits Papua New Guinea to the north.',
+      },
+      {
+        lon: 138.0,
+        lat: -13.6,
+        name: 'Gulf of Carpentaria',
+        region: 'Northern Tropics',
+        fact: 'Famous for sweeping Morning Glory roll clouds formed over this vast shallow tropical gulf.',
+      },
+      {
+        lon: 130.7,
+        lat: -12.3,
+        name: 'Darwin & Timor Sea',
+        region: 'Northern Territory',
+        fact: 'Australia’s tropical northern capital faces the Indonesian archipelago across the Timor Sea.',
+      },
+      {
+        lon: 122.0,
+        lat: -17.9,
+        name: 'Broome & Kimberley Shelf',
+        region: 'NW Australia',
+        fact: 'Macro-tidal turquoise coast bordering the ancient red ironstones of the Kimberley plateau.',
+      },
+      {
+        lon: 113.9,
+        lat: -21.9,
+        name: 'Ningaloo Reef & NW Cape',
+        region: 'Indian Ocean Coast',
+        fact: 'Western Australia’s Ningaloo fringing reef meets deep Indian Ocean currents just offshore.',
+      },
+      {
+        lon: 115.5,
+        lat: -32.0,
+        name: 'Perth & Rottnest Channel',
+        region: 'Western Australia',
+        fact: 'Australia’s sunlit Indian Ocean metropolis, linked by subsea fiber cables to Singapore & Europe.',
+      },
+      {
+        lon: 115.05,
+        lat: -34.45,
+        name: 'Cape Leeuwin',
+        region: 'SW Corner of Australia',
+        fact: 'Where the Indian Ocean and Southern Ocean meet in the Roaring Forties swells.',
+      },
+      {
+        lon: 129.0,
+        lat: -32.0,
+        name: 'Great Australian Bight',
+        region: 'Nullarbor Limestone Cliffs',
+        fact: 'Continuous 100 m limestone sea cliffs border the treeless Nullarbor Plain to the north.',
+      },
+      {
+        lon: 138.3,
+        lat: -35.2,
+        name: 'Adelaide & Kangaroo Island',
+        region: 'South Australia',
+        fact: 'Gulf St Vincent & Spencer Gulf frame South Australia’s coastal plains and Flinders Ranges.',
+      },
+      {
+        lon: 144.8,
+        lat: -38.7,
+        name: 'Bass Strait & Melbourne Reach',
+        region: 'Victoria',
+        fact: 'Shallow shelf sea separating mainland Australia from mountainous Tasmania.',
+      },
+      {
+        lon: 147.4,
+        lat: -43.4,
+        name: 'South East Cape (Tasmania)',
+        region: 'Tasmania · Roaring 40s',
+        fact: 'Looking south across the Southern Ocean sits East Antarctica’s Adélie Coast (~2,600 km)!',
+      },
+      {
+        lon: 151.35,
+        lat: -33.85,
+        name: 'Sydney Harbour Finish',
+        region: 'Australia Circumnavigated',
+        fact: 'Full continental loop complete around all of mainland Australia & Tasmania!',
+      },
+    ],
+  },
+  {
+    id: 'new-zealand-circle',
+    label: 'New Zealand · Te Ika-a-Māui & Te Waipounamu',
+    subtitle: 'Auckland · Cape Reinga · Milford Sound · Stewart Is · Cook Strait',
+    roadColor: '#34d399',
+    accentColor: '#bae6fd',
+    targetSec: 52,
+    stations: [
+      {
+        lon: 174.9,
+        lat: -36.8,
+        name: 'Auckland & Hauraki Gulf',
+        region: 'North Island (East)',
+        fact: 'City of Sails nestled between Pacific & Tasman harbors on a 53-volcano volcanic field.',
+      },
+      {
+        lon: 172.6,
+        lat: -34.35,
+        name: 'Cape Reinga (Te Rerenga Wairua)',
+        region: 'Northernmost Tip',
+        fact: 'Watch the Tasman Sea and South Pacific Ocean collide in swirling white currents off the cape!',
+      },
+      {
+        lon: 173.6,
+        lat: -39.1,
+        name: 'Taranaki Tasman Coast',
+        region: 'North Island (West)',
+        fact: 'Snow-capped volcanic cone of Mount Taranaki rises 2,518 m straight beside the Tasman Sea.',
+      },
+      {
+        lon: 172.7,
+        lat: -40.5,
+        name: 'Farewell Spit & Abel Tasman',
+        region: 'Top of South Island',
+        fact: 'Sweeping 26 km sandspit sheltering Golden Bay at the northwest corner of the South Island.',
+      },
+      {
+        lon: 167.7,
+        lat: -44.6,
+        name: 'Milford Sound & Southern Alps',
+        region: 'Fiordland',
+        fact: 'Glacial fjords drop sheer beneath Aoraki / Mount Cook & the snow-crowned Southern Alps.',
+      },
+      {
+        lon: 167.8,
+        lat: -47.25,
+        name: 'Stewart Island (Rakiura)',
+        region: 'Foveaux Strait · 47°S',
+        fact: 'One of Earth’s southernmost forested islands — look south toward Antarctica’s Ross Sea!',
+      },
+      {
+        lon: 170.7,
+        lat: -45.9,
+        name: 'Otago Peninsula & Dunedin',
+        region: 'South Island (East)',
+        fact: 'Royal Albatross breeding headland facing the cool Southland Current.',
+      },
+      {
+        lon: 173.1,
+        lat: -43.8,
+        name: 'Banks Peninsula & Kaikōura Rim',
+        region: 'Canterbury Coast',
+        fact: 'Deep Hikurangi–Kermadec trench waters brush right up to the steep Kaikōura coast.',
+      },
+      {
+        lon: 174.8,
+        lat: -41.4,
+        name: 'Cook Strait & Wellington',
+        region: 'Strait Between Islands',
+        fact: 'Funneling roaring Pacific winds through the 22 km strait dividing North & South Islands.',
+      },
+      {
+        lon: 178.65,
+        lat: -37.7,
+        name: 'East Cape (First Sunrise)',
+        region: 'Easternmost Mainland',
+        fact: 'Just west of the International Date Line — among the first places on Earth to greet dawn!',
+      },
+      {
+        lon: 174.9,
+        lat: -36.8,
+        name: 'Auckland Hauraki Finish',
+        region: 'New Zealand Loop Complete',
+        fact: 'You circled both North Island & South Island across Tasman & Pacific waters!',
+      },
+    ],
+  },
+  {
+    id: 'greenland-circle',
+    label: 'Greenland · High Arctic Ice-Cap Perimeter',
+    subtitle: 'Nuuk · Disko Bay · Thule · Cape Morris Jesup · Scoresby Sund · Cape Farewell',
+    roadColor: '#38bdf8',
+    accentColor: '#f8fafc',
+    targetSec: 56,
+    stations: [
+      {
+        lon: -52.0,
+        lat: 64.1,
+        name: 'Nuuk & Davis Strait',
+        region: 'SW Greenland',
+        fact: 'World’s northernmost capital — across Davis Strait to the west sits Baffin Island, Canada.',
+      },
+      {
+        lon: -51.4,
+        lat: 69.2,
+        name: 'Ilulissat Icefjord (Disko Bay)',
+        region: 'West Greenland',
+        fact: 'Sermeq Kujalleq glacier calves towering Arctic icebergs directly into Disko Bay.',
+      },
+      {
+        lon: -56.5,
+        lat: 72.9,
+        name: 'Upernavik & Baffin Bay',
+        region: 'NW Archipelago',
+        fact: 'Thousands of rocky skerries guarding the edge of Earth’s second-largest ice sheet.',
+      },
+      {
+        lon: -69.2,
+        lat: 76.5,
+        name: 'Thule / Pituffik Shelf',
+        region: 'High Arctic Northwest',
+        fact: 'Facing Ellesmere Island across Smith Sound under 24-hour summer Arctic twilight.',
+      },
+      {
+        lon: -65.0,
+        lat: 81.4,
+        name: 'Nares Strait & Lincoln Sea',
+        region: '81°N High Polar',
+        fact: 'Narrow Arctic channel separating Canada’s Nunavut islands from northern Greenland.',
+      },
+      {
+        lon: -33.4,
+        lat: 83.65,
+        name: 'Cape Morris Jesup (83.6°N)',
+        region: 'Northernmost Land on Earth',
+        fact: 'Only ~710 km from the Geographic North Pole at the center of our Earth Disk!',
+      },
+      {
+        lon: -17.5,
+        lat: 79.0,
+        name: 'Northeast Greenland Fjordlands',
+        region: 'World’s Largest National Park',
+        fact: 'Frozen sea ice & jagged alpine fjords bordering the Greenland Sea & Svalbard to the east.',
+      },
+      {
+        lon: -21.5,
+        lat: 70.4,
+        name: 'Scoresby Sund (Kangertittivaq)',
+        region: 'East Greenland',
+        fact: 'Earth’s longest and deepest fjord system — stretching over 350 km inland!',
+      },
+      {
+        lon: -37.2,
+        lat: 65.5,
+        name: 'Tasiilaq & Denmark Strait',
+        region: 'SE Greenland Coast',
+        fact: 'Across the iceberg-studded Denmark Strait to the southeast lies volcanic Iceland.',
+      },
+      {
+        lon: -43.9,
+        lat: 59.75,
+        name: 'Cape Farewell (Uummannarsuaq)',
+        region: 'Southern Tip of Greenland',
+        fact: 'Granite spire where icy East Greenland currents meet the warm North Atlantic!',
+      },
+      {
+        lon: -52.0,
+        lat: 64.1,
+        name: 'Nuuk Polar Loop Finish',
+        region: 'Greenland Circumnavigated',
+        fact: 'Complete Arctic circumnavigation around all 2.16 million km² of Greenland!',
+      },
+    ],
+  },
+  {
+    id: 'africa-circle',
+    label: 'Africa · Full Continental Coast Circuit',
+    subtitle: 'Gibraltar · Dakar · Cape of Good Hope · Mombasa · Suez · Alexandria',
+    roadColor: '#fb923c',
+    accentColor: '#fde047',
+    targetSec: 62,
+    stations: [
+      {
+        lon: -5.6,
+        lat: 35.8,
+        name: 'Tangier & Strait of Gibraltar',
+        region: 'NW Africa Gateway',
+        fact: 'Only 14 km across the strait stands Europe (Spain), linking Atlantic & Mediterranean!',
+      },
+      {
+        lon: -17.55,
+        lat: 14.7,
+        name: 'Dakar & Cap-Vert',
+        region: 'Westernmost Africa',
+        fact: 'Mainland Africa’s westernmost point reaching toward Cabo Verde & South America.',
+      },
+      {
+        lon: 3.4,
+        lat: 6.3,
+        name: 'Gulf of Guinea & Lagos',
+        region: 'Equatorial West Coast',
+        fact: 'Dense Atlantic fiber cables & Equatorial currents trace the inner curve of West Africa.',
+      },
+      {
+        lon: 18.4,
+        lat: -34.35,
+        name: 'Cape of Good Hope & Agulhas',
+        region: 'South Africa',
+        fact: 'Where the cold Benguela Atlantic current meets the warm Agulhas Indian Ocean flow.',
+      },
+      {
+        lon: 31.1,
+        lat: -29.85,
+        name: 'Durban & Mozambique Channel',
+        region: 'SE Africa · Madagascar Gap',
+        fact: 'Separates mainland Africa from Madagascar — world’s 4th-largest island to the east.',
+      },
+      {
+        lon: 39.8,
+        lat: -4.0,
+        name: 'Mombasa & Swahili Coast',
+        region: 'East Africa',
+        fact: 'Equatorial Indian Ocean trade-wind coast facing Mount Kilimanjaro inland.',
+      },
+      {
+        lon: 51.4,
+        lat: 11.9,
+        name: 'Cape Guardafui (Horn of Africa)',
+        region: 'Somali Peninsula',
+        fact: 'Easternmost headland of Africa guarding the Gulf of Aden toward Arabia & India.',
+      },
+      {
+        lon: 32.5,
+        lat: 30.2,
+        name: 'Red Sea & Suez Canal Corridor',
+        region: 'Egypt · Africa–Asia Hinge',
+        fact: 'The 193 km maritime & telecom bottleneck connecting the Indian Ocean to the Mediterranean.',
+      },
+      {
+        lon: 10.4,
+        lat: 36.9,
+        name: 'Carthage / Tunis & Sicily Narrows',
+        region: 'Central Mediterranean',
+        fact: 'Ancient Mediterranean crossroads linking North Africa to Sicily & Europe.',
+      },
+      {
+        lon: -5.6,
+        lat: 35.8,
+        name: 'Gibraltar Loop Finish',
+        region: 'Africa Circumnavigated',
+        fact: 'You rounded all ~26,000 km of Africa’s Atlantic, Southern, Indian & Mediterranean coasts!',
+      },
+    ],
+  },
+  {
+    id: 'south-america-circle',
+    label: 'South America · Panama to Cape Horn Circuit',
+    subtitle: 'Caribbean · Amazon Delta · Rio · Cape Horn · Andes Pacific Trench',
+    roadColor: '#a855f7',
+    accentColor: '#38bdf8',
+    targetSec: 62,
+    stations: [
+      {
+        lon: -75.6,
+        lat: 10.5,
+        name: 'Cartagena & Caribbean Shelf',
+        region: 'Northern Colombia',
+        fact: 'Tropical Caribbean gateway where the Andes mountains plunge toward the sea.',
+      },
+      {
+        lon: -49.5,
+        lat: 0.2,
+        name: 'Amazon River Delta',
+        region: 'Equatorial Brazil',
+        fact: 'Earth’s largest river discharges 20% of all global river freshwater into the Atlantic!',
+      },
+      {
+        lon: -34.8,
+        lat: -8.0,
+        name: 'Recife & Cape São Roque',
+        region: 'Easternmost South America',
+        fact: 'Closest mainland point of the Americas to Africa (~2,850 km across the South Atlantic).',
+      },
+      {
+        lon: -43.1,
+        lat: -23.0,
+        name: 'Rio de Janeiro & Guanabara',
+        region: 'SE Brazil',
+        fact: 'Granite peaks like Sugarloaf frame South America’s most iconic Atlantic harbor.',
+      },
+      {
+        lon: -56.5,
+        lat: -35.2,
+        name: 'Río de la Plata Estuary',
+        region: 'Uruguay / Argentina',
+        fact: 'Wide freshwater funnel draining the Paraná & Uruguay basins into the South Atlantic.',
+      },
+      {
+        lon: -67.3,
+        lat: -56.0,
+        name: 'Cape Horn & Drake Passage',
+        region: 'Southernmost Headland',
+        fact: 'Look South across the tempestuous Drake Passage — Antarctica lies just ~850 km away!',
+      },
+      {
+        lon: -71.8,
+        lat: -33.0,
+        name: 'Valparaíso & Atacama Trench Rim',
+        region: 'Central Chile',
+        fact: 'High Andean snowpeaks tower directly beside the 8,065 m Peru–Chile ocean trench!',
+      },
+      {
+        lon: -77.2,
+        lat: -12.0,
+        name: 'Callao / Lima & Humboldt Current',
+        region: 'Peru Pacific Coast',
+        fact: 'Upwelling cold waters fuel one of the richest marine ecosystems on Earth.',
+      },
+      {
+        lon: -79.7,
+        lat: 8.8,
+        name: 'Panama Canal Pacific Approach',
+        region: 'Central American Isthmus',
+        fact: 'Crossing north past Panama brings you back to the Caribbean finish gate!',
+      },
+      {
+        lon: -75.6,
+        lat: 10.5,
+        name: 'Cartagena Finish',
+        region: 'South America Complete',
+        fact: 'Circumnavigated the entire South American continent & Cape Horn!',
+      },
+    ],
+  },
+  {
+    id: 'europe-circle',
+    label: 'Europe · Iberia, North Cape & Mediterranean Rim',
+    subtitle: 'Lisbon · Channel · Norway Fjords · North Cape · Baltic · Venice · Gibraltar',
+    roadColor: '#ec4899',
+    accentColor: '#fde68a',
+    targetSec: 58,
+    stations: [
+      {
+        lon: -9.5,
+        lat: 38.7,
+        name: 'Cabo da Roca / Lisbon',
+        region: 'Westernmost Continental Europe',
+        fact: 'Atlantic gateway of Iberia launching subsea fiber links to the Americas & Africa.',
+      },
+      {
+        lon: -4.8,
+        lat: 48.4,
+        name: 'Ushant & English Channel',
+        region: 'Western Approaches',
+        fact: 'Busiest maritime & transatlantic telegraph corridor in world history!',
+      },
+      {
+        lon: 5.0,
+        lat: 60.4,
+        name: 'Bergen & Norwegian Fjords',
+        region: 'North Sea / Norway',
+        fact: 'Deep glacial fjords carved along the Scandinavian peninsula.',
+      },
+      {
+        lon: 25.8,
+        lat: 71.2,
+        name: 'Nordkapp (North Cape 71.2°N)',
+        region: 'Arctic Europe',
+        fact: 'Soaring 307 m cliff above the Barents Sea — Midnight Sun gateway toward Svalbard.',
+      },
+      {
+        lon: 24.9,
+        lat: 60.1,
+        name: 'Baltic Loop & Gulf of Finland',
+        region: 'Northern Europe',
+        fact: 'Brackish inland sea fringed by Denmark, Sweden, Finland, Baltics, Poland & Germany.',
+      },
+      {
+        lon: 12.5,
+        lat: 45.4,
+        name: 'Adriatic & Venice Lagoon',
+        region: 'Southern Europe',
+        fact: 'Nestled below the Dolomites & Alps at the northern tip of the Adriatic Sea.',
+      },
+      {
+        lon: 28.9,
+        lat: 41.0,
+        name: 'Bosporus & Aegean Gateway',
+        region: 'SE Europe / Mediterranean',
+        fact: 'Historic sea strait dividing Europe & Asia between the Black Sea & Aegean.',
+      },
+      {
+        lon: -5.4,
+        lat: 36.1,
+        name: 'Strait of Gibraltar',
+        region: 'Atlantic Return Gate',
+        fact: 'Passing between Spain and Morocco to round Iberia back toward Lisbon!',
+      },
+      {
+        lon: -9.5,
+        lat: 38.7,
+        name: 'Lisbon Finish',
+        region: 'European Perimeter Complete',
+        fact: 'From Arctic North Cape fjords to the sunlit Mediterranean & Atlantic!',
+      },
+    ],
+  },
+];
+
+function buildContinentCircleSpec(subRouteId: string): RaceTrackSpec {
+  const def =
+    CONTINENT_CIRCLE_DEFS.find((d) => d.id === subRouteId) ??
+    CONTINENT_CIRCLE_DEFS[0];
+
+  const waypoints: Array<[number, number]> = [];
+  for (let i = 0; i < def.stations.length - 1; i++) {
+    const a = def.stations[i];
+    const b = def.stations[i + 1];
+    const distSeg = haversineKm(a.lat, a.lon, b.lat, b.lon);
+    const sub = Math.max(6, Math.min(18, Math.round(distSeg / 180)));
+    for (let s = 0; s < sub; s++) {
+      waypoints.push(interpolateLonLat(a.lon, a.lat, b.lon, b.lat, s / sub));
+    }
+  }
+  const last = def.stations[def.stations.length - 1];
+  waypoints.push([last.lon, last.lat]);
+
+  const totalKm = computePolylineKm(waypoints);
+  const cumAtStation: number[] = [0];
+  let accKm = 0;
+  for (let i = 0; i < def.stations.length - 1; i++) {
+    accKm += Math.max(
+      1,
+      haversineKm(
+        def.stations[i].lat,
+        def.stations[i].lon,
+        def.stations[i + 1].lat,
+        def.stations[i + 1].lon
+      )
+    );
+    cumAtStation.push(accKm);
+  }
+
+  const checkpoints: RaceCheckpointDef[] = def.stations
+    .slice(1)
+    .map((st, idx) => {
+      const stIdx = idx + 1;
+      const frac = cumAtStation[stIdx] / Math.max(1, accKm);
+      return {
+        id: `${def.id}-cp-${idx}`,
+        name: st.name,
+        region: st.region,
+        fact: st.fact,
+        progress:
+          stIdx === def.stations.length - 1
+            ? 0.985
+            : Math.max(0.05, Math.min(0.95, frac)),
+        lon: st.lon,
+        lat: st.lat,
+      };
+    });
+
+  const dayRefSpeedKmh = Math.round(totalKm / 24);
+  const continentShort = def.label.split(' · ')[0];
+  return {
+    trackId: 'continent-circle',
+    trackName: `Circle ${continentShort}`,
+    subRouteId: def.id,
+    subRouteLabel: def.label,
+    realRecordLabel: `Perimeter ${totalKm.toLocaleString('en-US')} km · ${dayRefSpeedKmh.toLocaleString('en-US')} km/h (24h)`,
+    dayRefLabel: `${totalKm.toLocaleString('en-US')} km Loop · 1 Day = ${dayRefSpeedKmh.toLocaleString('en-US')} km/h`,
+    targetTimeSec: def.targetSec,
+    refSpeedKmh: dayRefSpeedKmh,
+    roadColor: def.roadColor,
+    accentColor: def.accentColor,
+    roadWidthUnits: 5.4,
+    waypoints,
+    checkpoints,
+    totalKm,
+    isClosedLoop: true,
+    isCableHighway: true,
+  };
+}
+
 const CABLE_SUB_DEFS: Array<{
   id: string;
   label: string;
@@ -358,6 +992,34 @@ const CABLE_SUB_DEFS: Array<{
       'Jakarta connects Indonesia’s 17,000-island archipelago to global fiber.',
       'Lands in Perth on Australia’s Indian Ocean coast before rounding the Great Australian Bight.',
       'Crosses southern Australia to Sydney on the Tasman Sea!',
+    ],
+  },
+  {
+    id: 'aus-nz-cable-ring',
+    label: 'Oceania Coastal Cable · Perth → Sydney → Auckland',
+    subtitle: 'Australia Bight · Tasmania · Tasman Sea · New Zealand Fiber Arc',
+    cableIds: ['indigo', 'hawaiki'],
+    recordLabel: '54s Oceania Fiber Loop · 103 Tbps',
+    targetSec: 54,
+    facts: [
+      'Links Singapore & SE Asia across the Sunda shelf toward Western Australia.',
+      'Follows Australia’s Great Australian Bight & Bass Strait subsea fiber trench.',
+      'Crosses the Tasman Sea from Sydney to New Zealand’s North Island!',
+      'Links Auckland & Mangawhai northward across Polynesia toward Hawaii & Oregon.',
+    ],
+  },
+  {
+    id: 'greenland-north-atlantic-cables',
+    label: 'Arctic & North Atlantic Cables · Svalbard → Iceland → UK → NY',
+    subtitle: 'High-Latitude Polar Fiber Corridors & North Atlantic Trunk',
+    cableIds: ['svalbard', 'farice-danice', 'aec-1'],
+    recordLabel: '54s Polar Fiber Corridor · 104 Tbps',
+    targetSec: 54,
+    facts: [
+      'Leaves Svalbard’s 78°N Arctic satellite downlink station south to Norway.',
+      'Links Reykjavik (Iceland) & Tórshavn across volcanic North Atlantic ridges toward Greenland.',
+      'Crosses Scotland & Ireland into the North Atlantic abyssal plain.',
+      'Lands in Halifax (Nova Scotia) & New York across the Grand Banks!',
     ],
   },
 ];
@@ -858,7 +1520,511 @@ function buildTrenchesSpec(subRouteId: string): RaceTrackSpec {
   };
 }
 
+const TROPICS_BUS_STATIONS: Record<
+  string,
+  Array<{ lon: number; lat: number; name: string; region: string; fact: string }>
+> = {
+  'equator-tour': [
+    {
+      lon: -78.5,
+      lat: 0.0,
+      name: 'Quito · Mitad del Mundo',
+      region: 'Andes Equator Monument (0.0°)',
+      fact: 'Hop on board! Even on the Equator at 2,850 m altitude, Andean snowpeaks Cayambe & Chimborazo gleam nearby!',
+    },
+    {
+      lon: -90.5,
+      lat: 0.0,
+      name: 'Galápagos Marine Sanctuary',
+      region: 'Equatorial Pacific Islands',
+      fact: 'Only place on Earth where wild penguins swim across the 0° Equator thanks to the chilly Humboldt Current!',
+    },
+    {
+      lon: -172.0,
+      lat: 0.2,
+      name: 'Gilbert & Phoenix Reefs (Kiribati)',
+      region: 'Central Pacific Date Line',
+      fact: 'Look sharp on the upper deck: Kiribati spans all 4 Earth hemispheres right across the Equator!',
+    },
+    {
+      lon: 118.0,
+      lat: 0.0,
+      name: 'Pontianak & Borneo Rainforests',
+      region: 'Kalimantan · Indonesian Archipelago',
+      fact: 'Tour guide trivia: Pontianak’s Equator Monument stands where shadows vanish at equinox high noon!',
+    },
+    {
+      lon: 103.8,
+      lat: 0.9,
+      name: 'Singapore & Sumatra Strait',
+      region: 'Maritime SE Asia Hub',
+      fact: 'Bus snacks ahead! Hundreds of ships & subsea cables squeeze through the Malacca & Karimata straits.',
+    },
+    {
+      lon: 73.5,
+      lat: 0.5,
+      name: 'Maldives Atoll Express',
+      region: 'Equatorial Indian Ocean',
+      fact: 'Waves lap just below our bumper — average elevation here is ~1.5 meters above flat sea level!',
+    },
+    {
+      lon: 37.3,
+      lat: 0.0,
+      name: 'Mount Kenya Snowline',
+      region: 'East African Rift Valley',
+      fact: 'Glaciers sitting right ON the Equator! Peak altitude hits 5,199 m above the East African savannah.',
+    },
+    {
+      lon: 9.4,
+      lat: 0.2,
+      name: 'Libreville & Congo Basin Rim',
+      region: 'Gulf of Guinea Coast',
+      fact: 'Next to the world’s second-largest rainforest; São Tomé volcanic domes glimmer offshore!',
+    },
+    {
+      lon: -49.2,
+      lat: 0.0,
+      name: 'Macapá · Amazon River Mouth',
+      region: 'Marco Zero (Brazil)',
+      fact: 'Brazil’s Zerão stadium sits split right on 0.00° — one goal in the North Hemisphere, one in the South!',
+    },
+    {
+      lon: -78.5,
+      lat: 0.0,
+      name: 'Quito Equator Finish',
+      region: 'Full 40,075 km Zero-Latitude Loop!',
+      fact: 'Hold your sunhats! You toured the entire 40,075 km Equator in 1 minute on an open-deck bus!',
+    },
+  ],
+  'cancer-tour': [
+    {
+      lon: -109.9,
+      lat: 23.44,
+      name: 'Cabo San Lucas · Baja Tip',
+      region: 'Tropic of Cancer (23.44°N)',
+      fact: 'All aboard the Tropic of Cancer Express! Where the Sea of Cortez meets the open Pacific.',
+    },
+    {
+      lon: -82.4,
+      lat: 23.1,
+      name: 'Havana & Florida Straits',
+      region: 'Caribbean Sea (23.4°N)',
+      fact: 'Warm Gulf Stream water sweeps past Cuba and the Bahamas toward the North Atlantic.',
+    },
+    {
+      lon: -14.0,
+      lat: 23.44,
+      name: 'Western Sahara Erg Dunes',
+      region: 'Atlantic Sahara Coast',
+      fact: 'Passengers on the left: the vast Sahara Desert meets golden Atlantic coastal cliffs!',
+    },
+    {
+      lon: 35.5,
+      lat: 23.44,
+      name: 'Red Sea & Aswan Sun Line',
+      region: 'Nile Valley Crossing',
+      fact: '2,250 years ago, Eratosthenes saw the June solstice Sun shine straight down a Syene well right near 23.4°N!',
+    },
+    {
+      lon: 58.6,
+      lat: 23.5,
+      name: 'Muscat & Hajar Peaks',
+      region: 'Oman · Arabian Sea',
+      fact: 'Where desert ophiolite mountains plunge straight into emerald Gulf of Oman waters.',
+    },
+    {
+      lon: 72.6,
+      lat: 23.44,
+      name: 'Modhera Sun Line (Gujarat)',
+      region: 'Western India · 23.44°N',
+      fact: 'Tropic milestones across India mark the exact northernmost latitude where the overhead Sun shines on June 21.',
+    },
+    {
+      lon: 90.4,
+      lat: 23.7,
+      name: 'Dhaka & Sundarbans Delta',
+      region: 'Ganges–Brahmaputra Delta',
+      fact: 'Look down from the open deck: the largest river delta & mangrove forest on Earth!',
+    },
+    {
+      lon: 121.4,
+      lat: 23.48,
+      name: 'Chiayi · Taiwan Tropic Tower',
+      region: 'East Asian Pacific Rim',
+      fact: 'Taiwan built its iconic Tropic of Cancer Sundial Monument right along this coastal climb!',
+    },
+    {
+      lon: -158.0,
+      lat: 22.8,
+      name: 'Hawaiian Volcanic Chain',
+      region: 'Central Pacific Crossing',
+      fact: 'Honolulu & Kauai glow across the central Pacific — keep cameras ready on the top deck!',
+    },
+    {
+      lon: -109.9,
+      lat: 23.44,
+      name: 'Baja Tropic Loop Finish',
+      region: 'Tropic of Cancer Complete',
+      fact: 'June Solstice Sun highway conquered! 36,788 km around 23.44°N on an open-deck bus!',
+    },
+  ],
+  'capricorn-tour': [
+    {
+      lon: -70.4,
+      lat: -23.44,
+      name: 'Antofagasta · La Portada Arch',
+      region: 'Tropic of Capricorn (23.44°S)',
+      fact: 'Welcome to the Atacama coast! Towering Andes peaks sit directly beside the deep Atacama trench.',
+    },
+    {
+      lon: -46.6,
+      lat: -23.55,
+      name: 'São Paulo & Atlantic Escarpment',
+      region: 'Southern Brazil (23.4°S)',
+      fact: 'South America’s largest megacity sits almost squarely on the Tropic of Capricorn!',
+    },
+    {
+      lon: 14.5,
+      lat: -23.44,
+      name: 'Namib Sand Sea & Walvis Bay',
+      region: 'Namibia Atlantic Coast',
+      fact: 'Towering apricot sand dunes spill straight into icy Benguela waves along the Skeleton Coast.',
+    },
+    {
+      lon: 35.4,
+      lat: -23.8,
+      name: 'Limpopo & Inhambane Coast',
+      region: 'Mozambique Channel',
+      fact: 'Warm Indian Ocean currents flow south between Mozambique and Madagascar.',
+    },
+    {
+      lon: 43.7,
+      lat: -23.35,
+      name: 'Toliara Coral Reefs',
+      region: 'SW Madagascar',
+      fact: 'Home to spiny baobab forests and one of the Indian Ocean’s longest barrier reefs.',
+    },
+    {
+      lon: 133.8,
+      lat: -23.7,
+      name: 'Alice Springs & Uluru Desert',
+      region: 'Red Centre of Australia',
+      fact: 'No seatbelts needed for views of the rusty MacDonnell Ranges & Outback monoliths!',
+    },
+    {
+      lon: 150.5,
+      lat: -23.38,
+      name: 'Rockhampton · Beef & Reef Spire',
+      region: 'Queensland · Southern Barrier Reef',
+      fact: 'Known as Australia’s Tropic of Capricorn capital overlooking Keppel Bay & the Coral Sea!',
+    },
+    {
+      lon: -175.2,
+      lat: -21.2,
+      name: 'Tonga & Kermadec Horizon',
+      region: 'Polynesian South Pacific',
+      fact: 'Passing right over the 10 km-deep Tonga abyss before steaming east back toward Chile!',
+    },
+    {
+      lon: -70.4,
+      lat: -23.44,
+      name: 'Atacama Capricorn Finish',
+      region: 'Tropic of Capricorn Complete',
+      fact: 'December Solstice Belt toured! You rode 36,788 km around 23.44°S across Chile, Namibia, Madagascar & Australia!',
+    },
+  ],
+  'triple-belt-grand': [
+    {
+      lon: -78.5,
+      lat: 0.0,
+      name: 'Quito · Equator Launchpad',
+      region: '0° Equator Departure',
+      fact: 'All-in-one Tour! We weave from Equator (0°) → Tropic of Cancer (23.4°N) → Equator → Capricorn (23.4°S)!',
+    },
+    {
+      lon: -82.4,
+      lat: 23.2,
+      name: 'Havana · Tropic of Cancer Gate',
+      region: '23.44°N North Turn',
+      fact: 'Swinging up to 23.4°N over Cuba before gliding across the warm Atlantic.',
+    },
+    {
+      lon: 32.9,
+      lat: 23.5,
+      name: 'Aswan · Sahara Sun Line',
+      region: '23.44°N Egypt / Red Sea',
+      fact: 'Cruising past the Nile, Sahara dunes, and Red Sea coral reefs at sightseeing altitude!',
+    },
+    {
+      lon: 103.8,
+      lat: 0.8,
+      name: 'Singapore · Equator Re-Crossing',
+      region: '0° SE Asia Crossroads',
+      fact: 'Diving south through India & Sri Lanka back down onto the 0° Equator over Singapore & Borneo!',
+    },
+    {
+      lon: 133.9,
+      lat: -23.5,
+      name: 'Australia Red Centre (Capricorn)',
+      region: '23.44°S Outback Turn',
+      fact: 'Heading across Indonesia’s islands straight onto the sunlit Tropic of Capricorn in central Australia!',
+    },
+    {
+      lon: 43.7,
+      lat: -23.35,
+      name: 'Madagascar & Mozambique Loop',
+      region: '23.44°S Indian Ocean',
+      fact: 'Cruising west across the Indian Ocean past Madagascar and southern Africa’s Namib dunes!',
+    },
+    {
+      lon: -46.6,
+      lat: -23.4,
+      name: 'São Paulo · Atlantic Return',
+      region: '23.44°S South America',
+      fact: 'Landing in Brazil on Capricorn before climbing past the Amazon back to Quito!',
+    },
+    {
+      lon: -78.5,
+      lat: 0.0,
+      name: 'Quito · Triple-Belt Grand Finish',
+      region: 'Equator + Both Tropics Complete',
+      fact: 'Tour Bus Legend! You visited 0° Equator AND both Tropics (23.44°N & 23.44°S) in one joyful lap!',
+    },
+  ],
+};
+
+function buildTropicsBusSpec(subRouteId: string): RaceTrackSpec {
+  const isGrand = subRouteId === 'triple-belt-grand';
+  const isCancer = subRouteId === 'cancer-tour';
+  const isCapricorn = subRouteId === 'capricorn-tour';
+  const resolvedId = isGrand
+    ? 'triple-belt-grand'
+    : isCancer
+      ? 'cancer-tour'
+      : isCapricorn
+        ? 'capricorn-tour'
+        : 'equator-tour';
+
+  const stations = TROPICS_BUS_STATIONS[resolvedId];
+  const waypoints: Array<[number, number]> = [];
+  const stepCount = 120;
+
+  if (isGrand) {
+    // Smooth figure-8 / tropical wave connecting Quito (0) -> Havana (23.4N) -> Aswan (23.4N) -> Singapore (0) -> Australia (-23.4S) -> Namibia (-23.4S) -> Brazil (-23.4S) -> Quito (0)
+    for (let i = 0; i < stations.length - 1; i++) {
+      const a = stations[i];
+      const b = stations[i + 1];
+      const dist = haversineKm(a.lat, a.lon, b.lat, b.lon);
+      const sub = Math.max(8, Math.min(20, Math.round(dist / 350)));
+      for (let s = 0; s < sub; s++) {
+        waypoints.push(interpolateLonLat(a.lon, a.lat, b.lon, b.lat, s / sub));
+      }
+    }
+    const last = stations[stations.length - 1];
+    waypoints.push([last.lon, last.lat]);
+  } else {
+    const baseLat = isCancer ? 23.44 : isCapricorn ? -23.44 : 0.0;
+    const startLon = isCancer ? -109.9 : isCapricorn ? -70.4 : -78.5;
+    // Direction: Cancer & Capricorn go Eastward across continents smoothly; Equator goes West->East (or circular) hitting waypoints cleanly
+    for (let i = 0; i <= stepCount; i++) {
+      const t = i / stepCount;
+      const lon = wrapLon(startLon + t * 360);
+      // Slight gentle scenic meander (+/- 0.35 deg) so tourist buses trace coastlines without jumping
+      const wave = Math.sin(t * Math.PI * 6) * 0.25;
+      waypoints.push([lon, baseLat + wave]);
+    }
+  }
+
+  const totalKm = computePolylineKm(waypoints);
+  const cumKm: number[] = [0];
+  let accKm = 0;
+  for (let i = 0; i < waypoints.length - 1; i++) {
+    accKm += Math.max(
+      1,
+      haversineKm(waypoints[i][1], waypoints[i][0], waypoints[i + 1][1], waypoints[i + 1][0])
+    );
+    cumKm.push(accKm);
+  }
+
+  const checkpoints: RaceCheckpointDef[] = stations
+    .slice(1)
+    .map((st, idx) => {
+      let prog = (idx + 1) / (stations.length - 1);
+      if (isGrand) {
+        let bestIdx = 0;
+        let bestDist = Infinity;
+        const limit =
+          idx === stations.length - 2
+            ? waypoints.length - 1
+            : Math.floor(waypoints.length * 0.92);
+        const startScan = idx === 0 ? 1 : Math.floor((idx / stations.length) * waypoints.length * 0.7);
+        for (let j = startScan; j <= limit; j++) {
+          const d = haversineKm(st.lat, st.lon, waypoints[j][1], waypoints[j][0]);
+          if (d < bestDist) {
+            bestDist = d;
+            bestIdx = j;
+          }
+        }
+        prog =
+          idx === stations.length - 2
+            ? 0.985
+            : Math.max(0.06, Math.min(0.93, (cumKm[bestIdx] || 0) / Math.max(1, accKm)));
+      } else {
+        prog =
+          idx === stations.length - 2
+            ? 0.985
+            : Math.max(0.07, Math.min(0.93, (idx + 1) / (stations.length - 1)));
+      }
+      return {
+        id: `${resolvedId}-cp-${idx}`,
+        name: st.name,
+        region: st.region,
+        fact: st.fact,
+        progress: prog,
+        lon: st.lon,
+        lat: st.lat,
+      };
+    })
+    .sort((a, b) => a.progress - b.progress);
+
+  const dayRefSpeedKmh = Math.round(totalKm / 24);
+  const titleMap: Record<string, string> = {
+    'equator-tour': 'Equator (0°) Open-Deck Bus Tour',
+    'cancer-tour': 'Tropic of Cancer (23.4°N) Bus Tour',
+    'capricorn-tour': 'Tropic of Capricorn (23.4°S) Bus Tour',
+    'triple-belt-grand': 'Equator + Both Tropics Bus Tour',
+  };
+  const labelMap: Record<string, string> = {
+    'equator-tour': 'Equator 0° Sightseer',
+    'cancer-tour': 'Tropic of Cancer +23.4°',
+    'capricorn-tour': 'Tropic of Capricorn −23.4°',
+    'triple-belt-grand': '0° + 23.4°N + 23.4°S Grand Loop',
+  };
+
+  return {
+    trackId: 'tropics-bus',
+    trackName: titleMap[resolvedId],
+    subRouteId: resolvedId,
+    subRouteLabel: labelMap[resolvedId],
+    realRecordLabel: `24h Solar Belt · ${dayRefSpeedKmh.toLocaleString('en-US')} km/h`,
+    dayRefLabel: `${totalKm.toLocaleString('en-US')} km Tour · 1 Day = ${dayRefSpeedKmh.toLocaleString('en-US')} km/h`,
+    targetTimeSec: 60,
+    refSpeedKmh: dayRefSpeedKmh,
+    roadColor: '#fb7185',
+    accentColor: '#fde047',
+    roadWidthUnits: 6.0,
+    waypoints,
+    checkpoints,
+    totalKm,
+    isClosedLoop: true,
+    isBusTour: true,
+  };
+}
+
 export const RACE_TRACK_METAS: RaceTrackMeta[] = [
+  {
+    id: 'tropics-bus',
+    title: 'Equator & Two Tropics Bus Tour',
+    shortLabel: 'Tropics Bus Tour',
+    subtitle:
+      'Ride an open-deck sightseeing bus on a joyful 1-min race across the Equator (0°), Tropic of Cancer (23.4°N) & Capricorn (23.4°S)!',
+    surfaceNote: 'Open-deck tourist buses · starts 10 km up with panoramic views',
+    defaultSubRouteId: 'equator-tour',
+    subRoutes: [
+      {
+        id: 'equator-tour',
+        label: 'Equator (0°) Sightseeing Loop',
+        subtitle: 'Quito · Galápagos · Borneo · Singapore · Maldives · Kenya · Amazon',
+        lengthKm: 40075,
+        recordLabel: '60s · 1,670 km/h (24h)',
+      },
+      {
+        id: 'cancer-tour',
+        label: 'Tropic of Cancer (23.4°N) Tour',
+        subtitle: 'Baja · Havana · Sahara · Aswan · Muscat · India · Taiwan · Hawaii',
+        lengthKm: 36788,
+        recordLabel: '60s · 1,533 km/h (24h)',
+      },
+      {
+        id: 'capricorn-tour',
+        label: 'Tropic of Capricorn (23.4°S) Tour',
+        subtitle: 'Atacama · São Paulo · Namib · Madagascar · Uluru · Barrier Reef',
+        lengthKm: 36788,
+        recordLabel: '60s · 1,533 km/h (24h)',
+      },
+      {
+        id: 'triple-belt-grand',
+        label: 'Equator + Both Tropics Grand Tour',
+        subtitle: 'Weaves across 0° Equator, Cancer 23.4°N & Capricorn 23.4°S!',
+        lengthKm: 49800,
+        recordLabel: '60s · 3-Belt Grand Tour',
+      },
+    ],
+  },
+  {
+    id: 'analemma-africa',
+    title: 'Solar Analemma Africa Flight',
+    shortLabel: 'Africa Analemma',
+    subtitle:
+      'Pilot an explorer aircraft across Africa following the Sun’s live Figure-8 Analemma as the calendar advances overhead!',
+    surfaceNote: '3D Airplane race · 10:40 UTC Sahara-to-Cape Figure-8 corridor',
+    defaultSubRouteId: 'africa-analemma-plane',
+    subRoutes: [
+      {
+        id: 'africa-analemma-plane',
+        label: 'Central Africa Analemma (10:40 UTC)',
+        subtitle: 'Libya Sahara · Chad · Congo Equator · Kalahari · Cape Loop',
+        lengthKm: 13200,
+        recordLabel: '60s · 365-Day Figure-8',
+      },
+      {
+        id: 'nile-redsea-analemma',
+        label: 'Nile & East Africa Analemma (09:45 UTC)',
+        subtitle: 'Egypt Nile · Sudan · Ethiopia · Lake Victoria · Mozambique',
+        lengthKm: 12950,
+        recordLabel: '60s · East Africa Rift',
+      },
+    ],
+  },
+  {
+    id: 'eclipse-chase',
+    title: 'Solar Eclipse Sun Chase',
+    shortLabel: 'Eclipse Chase',
+    subtitle:
+      'Fly Westward at the Sun’s exact speed a few degrees trailing totality—chasing the eclipse like a rabbit right ahead!',
+    surfaceNote: 'Supersonic eclipse jet · Live C1 → Baily’s Beads → Totality → C4 phases',
+    defaultSubRouteId: 'eclipse-2027-luxor',
+    subRoutes: [
+      {
+        id: 'eclipse-2027-luxor',
+        label: '2027-08-02 Luxor & Sahara Totality',
+        subtitle: 'Red Sea → Luxor Egypt → Sahara → Gibraltar · 6m 23s Peak',
+        lengthKm: 6200,
+        recordLabel: '6m 23s · 1,550 km/h Sun-Sync',
+      },
+      {
+        id: 'eclipse-2026-greenland',
+        label: '2026-08-12 Greenland & Iceland Totality',
+        subtitle: 'Northern Spain → Atlantic → Iceland → Greenland · 2m 18s Peak',
+        lengthKm: 4100,
+        recordLabel: '2m 18s · Arctic Corona',
+      },
+      {
+        id: 'eclipse-2024-america',
+        label: '2024-04-08 Great North America Totality',
+        subtitle: 'Atlantic → Mexico / Durango → Pacific · 4m 28s Peak',
+        lengthKm: 6150,
+        recordLabel: '4m 28s · 1,540 km/h Sun-Sync',
+      },
+      {
+        id: 'eclipse-1973-concorde',
+        label: '1973-06-30 Sahara Concorde Chase',
+        subtitle: 'Chad → Niger Sahara → Mauritania · Historic 74m Chase',
+        lengthKm: 6100,
+        recordLabel: '7m 04s · Mach-2 Heritage',
+      },
+    ],
+  },
   {
     id: 'antarctica-circle',
     title: 'Antarctic Circle Ring',
@@ -883,6 +2049,25 @@ export const RACE_TRACK_METAS: RaceTrackMeta[] = [
         recordLabel: '60s · 700 km/h (24h)',
       },
     ],
+  },
+  {
+    id: 'continent-circle',
+    title: 'Circle the Continent',
+    shortLabel: 'Continents Loop',
+    subtitle:
+      'Circle Australia, New Zealand, Greenland, Africa, South America & Europe along coastal & telecom corridors!',
+    surfaceNote: 'Australia · New Zealand · Greenland · Africa · S. America · Europe',
+    defaultSubRouteId: 'australia-circle',
+    subRoutes: CONTINENT_CIRCLE_DEFS.map((d) => {
+      const km = computePolylineKm(d.stations.map((s) => [s.lon, s.lat]));
+      return {
+        id: d.id,
+        label: d.label,
+        subtitle: d.subtitle,
+        lengthKm: km,
+        recordLabel: `${d.targetSec}s · ${Math.round(km / 24).toLocaleString('en-US')} km/h (24h)`,
+      };
+    }),
   },
   {
     id: 'subsea-trenches',
@@ -963,6 +2148,337 @@ export function getRaceTrackMeta(trackId: RaceTrackId): RaceTrackMeta {
   return RACE_TRACK_METAS.find((m) => m.id === trackId) ?? RACE_TRACK_METAS[0];
 }
 
+export function computeEclipsePhaseInfo(offsetMin: number): {
+  code: EclipsePhaseCode;
+  title: string;
+  desc: string;
+} {
+  if (offsetMin < -55) {
+    return {
+      code: 'C1',
+      title: 'C1 · First Contact Approach',
+      desc: "Moon's eastern limb closes in on the solar disk ahead; deep partial bite opens.",
+    };
+  }
+  if (offsetMin < -14) {
+    return {
+      code: 'BEADS',
+      title: "Baily's Beads & Pre-Totality",
+      desc: 'Sunlight fractures through lunar crater valleys along the thinning crescent.',
+    };
+  }
+  if (offsetMin < -3) {
+    return {
+      code: 'C2',
+      title: 'C2 · Second Contact (Umbra)',
+      desc: 'Final diamond ring vanishes; pink solar chromosphere & shadow race beneath your jet.',
+    };
+  }
+  if (offsetMin <= 6) {
+    return {
+      code: 'MAX',
+      title: 'MAX · 100% Totality & Corona',
+      desc: 'Maximum eclipse ahead! Pearl-white solar corona streams out in 360° horizon twilight.',
+    };
+  }
+  if (offsetMin <= 24) {
+    return {
+      code: 'C3',
+      title: 'C3 · Third Contact (Diamond Ring)',
+      desc: 'First blinding bead of sunlight bursts past the lunar edge—emerald flash of C3!',
+    };
+  }
+  return {
+    code: 'C4',
+    title: 'C4 · Fourth Contact Exit',
+    desc: 'Moon glides off the solar limb as full sunlight floods back across the continents.',
+  };
+}
+
+function buildAnalemmaAfricaSpec(subRouteId: string): RaceTrackSpec {
+  const isNile = subRouteId === 'nile-redsea-analemma';
+  const resolvedId = isNile ? 'nile-redsea-analemma' : 'africa-analemma-plane';
+  const utcHour = isNile ? 9.75 : 10.67; // 09:45 UTC (~34°E Nile/Rift) vs 10:40 UTC (~20°E Central Africa)
+  const todMs = Math.round(utcHour * 3600000);
+  const yearStart = utcYearStartMs(2026);
+  const startDay = 79; // Vernal equinox crossing -> Solstice N (Sahara) -> Autumn Eq -> Solstice S (Cape) -> back
+
+  const waypoints: Array<[number, number]> = [];
+  for (let i = 0; i <= 73; i++) {
+    const dayIdx = startDay + (i / 73) * 365;
+    const q = astro(yearStart + todMs + dayIdx * 864e5);
+    waypoints.push([q.sLon, q.sLat]);
+  }
+  const totalKm = computePolylineKm(waypoints);
+
+  const milestoneMeta: Array<{
+    id: string;
+    dayOffset: number;
+    name: string;
+    region: string;
+    fact: string;
+  }> = isNile
+    ? [
+        {
+          id: 'ana-nile-1',
+          dayOffset: 25,
+          name: 'Ethiopian Highlands',
+          region: 'East Africa Rift',
+          fact: 'Sub-solar zenith marches north at 09:45 UTC above the Blue Nile source.',
+        },
+        {
+          id: 'ana-nile-2',
+          dayOffset: 93,
+          name: 'Luxor & Red Sea Zenith',
+          region: 'Upper Egypt (+23.4°N)',
+          fact: 'June Solstice loop peaks near Luxor & Aswan at the Tropic of Cancer!',
+        },
+        {
+          id: 'ana-nile-3',
+          dayOffset: 162,
+          name: 'Lake Victoria Crossing',
+          region: 'Uganda / Kenya Equator',
+          fact: 'Autumn Equinox neck crosses Africa’s Great Lakes at high noon shadowless speed.',
+        },
+        {
+          id: 'ana-nile-4',
+          dayOffset: 235,
+          name: 'Zambezi & Mozambique Coast',
+          region: 'Southeast Africa',
+          fact: 'Equation of Time curves eastward as Earth nears perihelion in December.',
+        },
+        {
+          id: 'ana-nile-5',
+          dayOffset: 276,
+          name: 'Tropic of Capricorn Turn',
+          region: 'Mozambique Channel (−23.4°S)',
+          fact: 'Southern solstice hairpin loop reverses northward back toward Kenya.',
+        },
+        {
+          id: 'ana-nile-6',
+          dayOffset: 332,
+          name: 'Kilimanjaro Return Glide',
+          region: 'Tanzania / Great Rift',
+          fact: 'Closing Earth’s yearly Figure-8 sky analemma along the East African Rift!',
+        },
+      ]
+    : [
+        {
+          id: 'ana-af-1',
+          dayOffset: 28,
+          name: 'Central African Plateau',
+          region: 'CAR & North Congo',
+          fact: 'At 10:40 UTC every day of the year, the midday Sun draws a giant Figure-8 down Africa!',
+        },
+        {
+          id: 'ana-af-2',
+          dayOffset: 93,
+          name: 'Sahara Solstice Peak',
+          region: 'Southern Libya (+23.4°N)',
+          fact: 'Northern Analemma apex sits over the Libyan Desert on the June 21 Solstice.',
+        },
+        {
+          id: 'ana-af-3',
+          dayOffset: 155,
+          name: 'Tibesti & Lake Chad',
+          region: 'Chad / Sahel Belt',
+          fact: 'Earth’s orbital tilt shifts the sky ribbon west of meridian during late summer.',
+        },
+        {
+          id: 'ana-af-4',
+          dayOffset: 196,
+          name: 'Congo Basin Equator Node',
+          region: 'DR Congo (0° Equator)',
+          fact: 'Autumn Figure-8 waist crosses the Congo rainforest on the September Equinox.',
+        },
+        {
+          id: 'ana-af-5',
+          dayOffset: 276,
+          name: 'Kalahari Southern Solstice',
+          region: 'Botswana / Namibia (−23.4°S)',
+          fact: 'Wider December Solstice belly forms over the Kalahari near Earth’s perihelion!',
+        },
+        {
+          id: 'ana-af-6',
+          dayOffset: 335,
+          name: 'Angola & Gabon Climb',
+          region: 'Atlantic Africa Spine',
+          fact: 'Full 365-day Solar Analemma completed down the entire spine of Africa!',
+        },
+      ];
+
+  const checkpoints: RaceCheckpointDef[] = milestoneMeta.map((m) => {
+    const frac = m.dayOffset / 365;
+    const q = astro(yearStart + todMs + (startDay + m.dayOffset) * 864e5);
+    return {
+      id: m.id,
+      name: m.name,
+      region: m.region,
+      fact: m.fact,
+      progress: frac,
+      lat: q.sLat,
+      lon: q.sLon,
+    };
+  });
+
+  const dayRefSpeedKmh = Math.round(totalKm / 24);
+  return {
+    trackId: 'analemma-africa',
+    trackName: isNile ? 'Nile Analemma Plane Race' : 'Africa Analemma Plane Race',
+    subRouteId: resolvedId,
+    subRouteLabel: isNile ? 'Nile & East Africa (09:45 UTC)' : 'Africa Spine (10:40 UTC)',
+    realRecordLabel: `365-Day Sky Ribbon · ${isNile ? '09:45' : '10:40'} UTC`,
+    dayRefLabel: `${totalKm.toLocaleString('en-US')} km Figure-8 · Solar Year Flight`,
+    targetTimeSec: 60,
+    refSpeedKmh: Math.max(920, dayRefSpeedKmh * 2),
+    roadColor: '#f59e0b',
+    accentColor: '#fef08a',
+    roadWidthUnits: 6.4,
+    waypoints,
+    checkpoints,
+    totalKm,
+    isClosedLoop: true,
+    isPlaneRace: true,
+    analemmaUtcHour: utcHour,
+  };
+}
+
+function buildEclipseChaseSpec(subRouteId: string): RaceTrackSpec {
+  const eclipseMap: Record<
+    string,
+    {
+      eclipseId: string;
+      shortName: string;
+      lagDeg: number;
+      spanBeforeMin: number;
+      spanAfterMin: number;
+      stations: string[];
+    }
+  > = {
+    'eclipse-2027-luxor': {
+      eclipseId: 'solar-2027-08-02',
+      shortName: '2027 Luxor Eclipse Chase',
+      lagDeg: 26,
+      spanBeforeMin: 135,
+      spanAfterMin: 105,
+      stations: [
+        'Arabian Sea Approach (C1)',
+        "Red Sea Crescent (Baily's Beads)",
+        'Luxor Nile Corridor (C2)',
+        'Sahara Totality Peak (6m 23s)',
+        'Libya–Tunisia Diamond Ring (C3)',
+        'Gibraltar Atlantic Exit (C4)',
+      ],
+    },
+    'eclipse-2026-greenland': {
+      eclipseId: 'solar-2026-08-12',
+      shortName: '2026 Arctic Eclipse Chase',
+      lagDeg: 26,
+      spanBeforeMin: 130,
+      spanAfterMin: 100,
+      stations: [
+        'North Atlantic Ignition (C1)',
+        "Ireland–Faroes Crescent (Beads)",
+        'Iceland West Fjords (C2)',
+        'East Greenland Corona Peak (2m 18s)',
+        'Baffin Bay Diamond Ring (C3)',
+        'Cantabria Horizon Exit (C4)',
+      ],
+    },
+    'eclipse-2024-america': {
+      eclipseId: 'solar-2024-04-08',
+      shortName: '2024 America Eclipse Chase',
+      lagDeg: 26,
+      spanBeforeMin: 135,
+      spanAfterMin: 105,
+      stations: [
+        'Bahamas & Gulf Approach (C1)',
+        "Texas Rim Crescent (Beads)",
+        'Rio Grande Umbra Entry (C2)',
+        'Durango / Nazas Corona (4m 28s)',
+        'Baja California Diamond Ring (C3)',
+        'Eastern Pacific Sunset Exit (C4)',
+      ],
+    },
+    'eclipse-1973-concorde': {
+      eclipseId: 'solar-1973-06-30',
+      shortName: '1973 Sahara Concorde Chase',
+      lagDeg: 25,
+      spanBeforeMin: 135,
+      spanAfterMin: 105,
+      stations: [
+        'Ethiopian Sky Rendezvous (C1)',
+        "Lake Chad Crescent (Beads)",
+        'Niger Aïr Mountains (C2)',
+        'Concorde 001 Corona Match (7m 04s)',
+        'Mauritania Diamond Ring (C3)',
+        'Cape Verde Atlantic Exit (C4)',
+      ],
+    },
+  };
+
+  const resolvedId = eclipseMap[subRouteId] ? subRouteId : 'eclipse-2027-luxor';
+  const cfg = eclipseMap[resolvedId];
+  const entry = ECLIPSES.find((e) => e.id === cfg.eclipseId) ?? ECLIPSES[0];
+  const tPeak = Date.parse(entry.utcIso);
+  const totalSpanMin = cfg.spanBeforeMin + cfg.spanAfterMin;
+
+  const waypoints: Array<[number, number]> = [];
+  const numPts = 48;
+  for (let i = 0; i <= numPts; i++) {
+    const frac = i / numPts;
+    const t = tPeak + (-cfg.spanBeforeMin + frac * totalSpanMin) * 60000;
+    const q = astro(t);
+    const chaseLon = wrapLon(q.sLon + cfg.lagDeg);
+    const chaseLat = Math.max(-72, Math.min(72, q.sLat * 0.72 + entry.lat * 0.28));
+    waypoints.push([chaseLon, chaseLat]);
+  }
+  const totalKm = computePolylineKm(waypoints);
+  const syncSpeedKmh = Math.round(totalKm / (totalSpanMin / 60));
+
+  const cpFracs = [0.1, 0.28, 0.48, 0.57, 0.74, 0.92];
+  const checkpoints: RaceCheckpointDef[] = cpFracs.map((frac, idx) => {
+    const offsetMin = -cfg.spanBeforeMin + frac * totalSpanMin;
+    const t = tPeak + offsetMin * 60000;
+    const q = astro(t);
+    const phaseInfo = computeEclipsePhaseInfo(offsetMin);
+    return {
+      id: `ecl-cp-${idx + 1}`,
+      name: cfg.stations[idx] || phaseInfo.title,
+      region: entry.region,
+      fact: phaseInfo.desc,
+      progress: frac,
+      lat: Math.max(-72, Math.min(72, q.sLat * 0.72 + entry.lat * 0.28)),
+      lon: wrapLon(q.sLon + cfg.lagDeg),
+    };
+  });
+
+  return {
+    trackId: 'eclipse-chase',
+    trackName: cfg.shortName,
+    subRouteId: resolvedId,
+    subRouteLabel: entry.dateLabel,
+    realRecordLabel: `${entry.duration} · ${syncSpeedKmh.toLocaleString('en-US')} km/h Sun-Sync`,
+    dayRefLabel: `Chasing Sun ${cfg.lagDeg}° Behind · Matched Solar Speed (${syncSpeedKmh.toLocaleString('en-US')} km/h)`,
+    targetTimeSec: 60,
+    refSpeedKmh: syncSpeedKmh,
+    roadColor: '#a855f7',
+    accentColor: '#fde047',
+    roadWidthUnits: 6.2,
+    waypoints,
+    checkpoints,
+    totalKm,
+    isClosedLoop: false,
+    isPlaneRace: true,
+    isEclipseChase: true,
+    eclipseUtcMs: tPeak,
+    eclipseTitle: entry.title,
+    eclipseDurationLabel: entry.duration,
+    eclipseSpanBeforeMin: cfg.spanBeforeMin,
+    eclipseSpanAfterMin: cfg.spanAfterMin,
+  };
+}
+
 export function buildRaceTrackSpec(
   trackId: RaceTrackId,
   subRouteId?: string
@@ -972,7 +2488,11 @@ export function buildRaceTrackSpec(
     subRouteId && meta.subRoutes.some((s) => s.id === subRouteId)
       ? subRouteId
       : meta.defaultSubRouteId;
+  if (trackId === 'tropics-bus') return buildTropicsBusSpec(subId);
+  if (trackId === 'analemma-africa') return buildAnalemmaAfricaSpec(subId);
+  if (trackId === 'eclipse-chase') return buildEclipseChaseSpec(subId);
   if (trackId === 'antarctica-circle') return buildAntarcticaSpec(subId);
+  if (trackId === 'continent-circle') return buildContinentCircleSpec(subId);
   if (trackId === 'subsea-trenches') return buildTrenchesSpec(subId);
   if (trackId === 'telecom-cables') return buildCableSpec(subId);
   if (trackId === 'yacht-current') return buildYachtSpec(subId);
@@ -986,6 +2506,7 @@ const CONTINENT_ANCHORS: Array<{
 }> = [
   { name: 'South America', lat: -22, lon: -60 },
   { name: 'North America', lat: 42, lon: -98 },
+  { name: 'Greenland', lat: 72, lon: -42 },
   { name: 'Africa', lat: 4, lon: 21 },
   { name: 'Europe', lat: 49, lon: 14 },
   { name: 'Asia', lat: 36, lon: 92 },
@@ -1004,11 +2525,13 @@ export function describeGeoRegion(lat: number, lon: number): string {
     if (lon >= 60 && lon < 145) return 'East Antarctica (South of Indian Ocean & Australia)';
     return 'Ross & Amundsen Sector (South of Pacific & NZ)';
   }
+  if (lat >= 59 && lat <= 84 && lon >= -74 && lon <= -11) return 'Greenland & High Arctic Seas';
+  if (lat >= -48 && lat <= -33 && lon >= 165 && lon <= 180) return 'New Zealand & Tasman Sea';
+  if (lat >= -45 && lat <= -10 && lon >= 110 && lon < 165) return 'Australia & Surrounding Seas';
   if (lat >= -56 && lat <= 13 && lon >= -82 && lon <= -34) return 'South America & Surroundings';
   if (lat > 13 && lat <= 75 && lon >= -168 && lon <= -52) return 'North & Central America';
   if (lat >= -36 && lat <= 37 && lon >= -18 && lon <= 52) return 'Africa & Coastal Seas';
-  if (lat > 35 && lat <= 72 && lon >= -12 && lon <= 45) return 'Europe & Mediterranean';
-  if (lat >= -45 && lat <= -10 && lon >= 110 && lon <= 180) return 'Australia & New Zealand';
+  if (lat > 35 && lat <= 73 && lon >= -12 && lon <= 45) return 'Europe & Mediterranean';
   if (lat > 5 && lat <= 78 && lon > 45 && lon <= 170) return 'Asia & Indo-Pacific Rim';
   if (lon > -70 && lon < 20) return 'Atlantic Ocean';
   if (lon >= 20 && lon <= 120 && lat < 25) return 'Indian Ocean';

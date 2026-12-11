@@ -4,18 +4,23 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  Bus,
   Cable,
   Camera,
   Compass,
   Flag,
+  Globe,
+  Magnet,
   Maximize2,
   Minimize2,
   Minus,
   Mountain,
   Orbit,
   Pause,
+  Plane,
   Play,
   RotateCcw,
+  Sun,
   Trophy,
   Volume2,
   VolumeX,
@@ -36,6 +41,7 @@ interface RaceHudOverlayProps {
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
   onStartRace: (trackId?: RaceTrackId, subRouteId?: string) => void;
+  onFastSwapOrbit?: (trackId: RaceTrackId, subRouteId?: string) => void;
   onStopRace: () => void;
   onRestartRace: () => void;
   onSetSubRoute: (subRouteId: string) => void;
@@ -46,6 +52,10 @@ interface RaceHudOverlayProps {
   onSetPaused: (paused: boolean) => void;
   onResetLook: () => void;
   onVirtualControls: (steer: number, throttle: number, boost: boolean) => void;
+  magnetismEnabled: boolean;
+  seabedExploreActive: boolean;
+  onToggleSeabedExplore: () => void;
+  onToggleMagnetismExplore: () => void;
 }
 
 function formatRaceTime(sec: number): string {
@@ -63,18 +73,215 @@ function formatOrdinal(n: number): string {
   return `${n}th`;
 }
 
-const CAMERA_LABELS: Array<{ id: RaceCameraMode; label: string }> = [
-  { id: 'chase15m', label: 'Chase' },
-  { id: 'spotter', label: 'Wide' },
-  { id: 'cockpit', label: 'Cockpit' },
-  { id: 'overhead', label: 'Plane' },
+const CAMERA_LABELS: Array<{ id: RaceCameraMode; label: string; title: string }> = [
+  { id: 'high10km', label: '10 km', title: '10 km Scenic Start View across Continents' },
+  { id: 'chase15m', label: 'Chase', title: 'Close Vehicle Chase View' },
+  { id: 'spotter', label: 'Wide', title: 'Wide Horizon Sightseeing View' },
+  { id: 'moon', label: 'Moon', title: 'Moon Orbit Camera looking down at Earth & Bus' },
+  { id: 'cockpit', label: 'Cockpit', title: 'Open-Deck Roof / Cockpit View' },
+  { id: 'overhead', label: 'Plane', title: 'High Plane Map View' },
 ];
+
+function computeGaugeMax(refKmh: number): number {
+  if (refKmh >= 20000) return 36000;
+  if (refKmh >= 2000) return Math.ceil((refKmh * 1.45) / 500) * 500;
+  if (refKmh >= 400) return Math.ceil((refKmh * 1.45) / 100) * 100;
+  return Math.max(80, Math.ceil((refKmh * 1.6) / 20) * 20);
+}
+
+const AnalogSpeedometer: React.FC<{
+  speedKmh: number;
+  avgSpeedKmh: number;
+  refSpeedKmh: number;
+  boosting: boolean;
+}> = ({ speedKmh, avgSpeedKmh, refSpeedKmh, boosting }) => {
+  const maxKmh = computeGaugeMax(refSpeedKmh);
+  const frac = Math.min(1, Math.max(0, speedKmh / maxKmh));
+  const refFrac = Math.min(1, Math.max(0, refSpeedKmh / maxKmh));
+  // Sweep from -135 deg to +135 deg (0 deg = straight up)
+  const startDeg = -135;
+  const sweepDeg = 270;
+  const needleDeg = startDeg + frac * sweepDeg;
+  const refDeg = startDeg + refFrac * sweepDeg;
+
+  const cx = 70;
+  const cy = 68;
+  const rArc = 52;
+  const arcLen = (2 * Math.PI * rArc * sweepDeg) / 360;
+  const activeLen = arcLen * frac;
+
+  const ticks = [0, 0.2, 0.4, 0.6, 0.8, 1];
+  const minorTicks = Array.from({ length: 21 }, (_, idx) => idx / 20);
+
+  const polar = (degFromUp: number, rad: number) => {
+    const radAng = ((degFromUp - 90) * Math.PI) / 180;
+    return {
+      x: cx + Math.cos(radAng) * rad,
+      y: cy + Math.sin(radAng) * rad,
+    };
+  };
+
+  const arcStart = polar(startDeg, rArc);
+  const arcEnd = polar(startDeg + sweepDeg, rArc);
+  const refP1 = polar(refDeg, rArc - 5);
+  const refP2 = polar(refDeg, rArc + 5);
+
+  const formatTickLabel = (val: number) => {
+    if (maxKmh >= 10000) return `${Math.round(val / 1000)}k`;
+    return String(Math.round(val));
+  };
+
+  return (
+    <div className="relative flex flex-col items-center select-none">
+      <svg viewBox="0 0 140 124" className="w-[132px] h-[114px] overflow-visible">
+        <defs>
+          <linearGradient id="speedArcGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+            <stop offset="0%" stopColor="#22d3ee" />
+            <stop offset="65%" stopColor="#38bdf8" />
+            <stop offset="100%" stopColor="#f59e0b" />
+          </linearGradient>
+        </defs>
+
+        {/* Dial face subtle rim */}
+        <circle
+          cx={cx}
+          cy={cy}
+          r={58}
+          fill="#070d1c"
+          stroke="rgba(71, 85, 105, 0.5)"
+          strokeWidth="1.25"
+        />
+
+        {/* Background track arc */}
+        <path
+          d={`M ${arcStart.x.toFixed(2)} ${arcStart.y.toFixed(2)} A ${rArc} ${rArc} 0 1 1 ${arcEnd.x.toFixed(2)} ${arcEnd.y.toFixed(2)}`}
+          fill="none"
+          stroke="rgba(30, 41, 59, 0.95)"
+          strokeWidth="7"
+          strokeLinecap="round"
+        />
+
+        {/* Active speed arc */}
+        <path
+          d={`M ${arcStart.x.toFixed(2)} ${arcStart.y.toFixed(2)} A ${rArc} ${rArc} 0 1 1 ${arcEnd.x.toFixed(2)} ${arcEnd.y.toFixed(2)}`}
+          fill="none"
+          stroke={boosting ? '#fbbf24' : 'url(#speedArcGrad)'}
+          strokeWidth="7"
+          strokeLinecap="round"
+          strokeDasharray={`${activeLen.toFixed(2)} ${arcLen.toFixed(2)}`}
+        />
+
+        {/* Minor ticks */}
+        {minorTicks.map((t, i) => {
+          const deg = startDeg + t * sweepDeg;
+          const p1 = polar(deg, 45);
+          const p2 = polar(deg, 48.5);
+          return (
+            <line
+              key={i}
+              x1={p1.x}
+              y1={p1.y}
+              x2={p2.x}
+              y2={p2.y}
+              stroke="rgba(148, 163, 184, 0.45)"
+              strokeWidth="1"
+            />
+          );
+        })}
+
+        {/* Major ticks & numbers */}
+        {ticks.map((t, i) => {
+          const deg = startDeg + t * sweepDeg;
+          const p1 = polar(deg, 42.5);
+          const p2 = polar(deg, 49);
+          const pt = polar(deg, 34.5);
+          return (
+            <g key={i}>
+              <line
+                x1={p1.x}
+                y1={p1.y}
+                x2={p2.x}
+                y2={p2.y}
+                stroke="#cbd5e1"
+                strokeWidth="1.6"
+              />
+              <text
+                x={pt.x}
+                y={pt.y + 3}
+                textAnchor="middle"
+                fill="#94a3b8"
+                fontSize="8"
+                fontWeight="600"
+                className="font-mono-tabular"
+              >
+                {formatTickLabel(t * maxKmh)}
+              </text>
+            </g>
+          );
+        })}
+
+        {/* 1-Day Reference speed tick marker */}
+        <line
+          x1={refP1.x}
+          y1={refP1.y}
+          x2={refP2.x}
+          y2={refP2.y}
+          stroke="#34d399"
+          strokeWidth="2.4"
+          strokeLinecap="round"
+        />
+
+        {/* Animated Needle */}
+        <g
+          style={{
+            transform: `rotate(${needleDeg.toFixed(1)}deg)`,
+            transformOrigin: `${cx}px ${cy}px`,
+            transition: 'transform 140ms ease-out',
+          }}
+        >
+          <polygon
+            points={`${cx - 2.3},${cy + 8} ${cx + 2.3},${cy + 8} ${cx + 0.6},${cy - 44} ${cx - 0.6},${cy - 44}`}
+            fill={boosting ? '#fbbf24' : '#f43f5e'}
+          />
+        </g>
+
+        {/* Center cap */}
+        <circle cx={cx} cy={cy} r="5.5" fill="#e2e8f0" stroke="#0f172a" strokeWidth="1.5" />
+
+        {/* Digital Readout in lower dial cutout */}
+        <text
+          x={cx}
+          y={cy + 27}
+          textAnchor="middle"
+          fill="#f8fafc"
+          fontSize="14.5"
+          fontWeight="800"
+          className="font-mono-tabular"
+        >
+          {speedKmh.toLocaleString('en-US')}
+        </text>
+        <text
+          x={cx}
+          y={cy + 37}
+          textAnchor="middle"
+          fill="#38bdf8"
+          fontSize="7.8"
+          fontWeight="700"
+          letterSpacing="0.06em"
+        >
+          KM/H · AVG {avgSpeedKmh.toLocaleString('en-US')}
+        </text>
+      </svg>
+    </div>
+  );
+};
 
 export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
   race,
   isFullscreen,
   onToggleFullscreen,
   onStartRace,
+  onFastSwapOrbit,
   onStopRace,
   onRestartRace,
   onSetSubRoute,
@@ -85,12 +292,20 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
   onSetPaused,
   onResetLook,
   onVirtualControls,
+  magnetismEnabled,
+  seabedExploreActive,
+  onToggleSeabedExplore,
+  onToggleMagnetismExplore,
 }) => {
   const [factToast, setFactToast] = useState<{
     title: string;
     fact: string;
   } | null>(null);
   const [hudMinimized, setHudMinimized] = useState(false);
+  const [speedPanelMinimized, setSpeedPanelMinimized] = useState(false);
+  const [speedPanelClosed, setSpeedPanelClosed] = useState(false);
+  const [eclipseMinimized, setEclipseMinimized] = useState(false);
+  const [finishMinimized, setFinishMinimized] = useState(false);
   const [bottomMinimized, setBottomMinimized] = useState(false);
   const lastFactTitleRef = useRef<string | null>(null);
 
@@ -107,11 +322,17 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
     if (!race.active) {
       setFactToast(null);
       setHudMinimized(false);
+      setSpeedPanelMinimized(false);
+      setSpeedPanelClosed(false);
+      setFinishMinimized(false);
       setBottomMinimized(false);
       lastFactTitleRef.current = null;
       touchStateRef.current = { left: false, right: false, gas: false, boost: false };
       onVirtualControls(0, 0, false);
       return;
+    }
+    if (race.phase === 'countdown') {
+      setFinishMinimized(false);
     }
     if (race.lastPassedTitle && race.lastPassedTitle !== lastFactTitleRef.current) {
       lastFactTitleRef.current = race.lastPassedTitle;
@@ -124,12 +345,16 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
       }, 4800);
       return () => window.clearTimeout(timer);
     }
-  }, [race.active, race.lastPassedTitle, race.lastPassedFact, onVirtualControls]);
+  }, [race.active, race.phase, race.lastPassedTitle, race.lastPassedFact, onVirtualControls]);
 
   if (!race.active) return null;
 
   const trackIcon = (id: RaceTrackId) => {
+    if (id === 'tropics-bus') return <Bus className="w-4 h-4 text-rose-300" />;
+    if (id === 'analemma-africa') return <Plane className="w-4 h-4 text-amber-300" />;
+    if (id === 'eclipse-chase') return <Sun className="w-4 h-4 text-purple-300" />;
     if (id === 'antarctica-circle') return <Mountain className="w-4 h-4 text-amber-300" />;
+    if (id === 'continent-circle') return <Globe className="w-4 h-4 text-emerald-300" />;
     if (id === 'subsea-trenches') return <Waves className="w-4 h-4 text-purple-300" />;
     if (id === 'telecom-cables') return <Cable className="w-4 h-4 text-cyan-300" />;
     if (id === 'yacht-current') return <Anchor className="w-4 h-4 text-teal-300" />;
@@ -149,7 +374,7 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
       <div className="flex flex-col gap-2 max-w-6xl w-full mx-auto">
         {hudMinimized ? (
           <div
-            className="pointer-events-auto self-start inline-flex items-center gap-2 bg-[#060b16]/88 backdrop-blur-md border border-slate-600/50 rounded-xl px-2.5 py-1.5 shadow-2xl text-slate-100"
+            className="pointer-events-auto self-start inline-flex items-center gap-2 bg-[#060b16]/94 border border-slate-600/50 rounded-xl px-2.5 py-1.5 shadow-2xl text-slate-100"
             onPointerDown={(e) => e.stopPropagation()}
           >
             <div className="w-6 h-6 rounded-lg bg-slate-800/90 border border-slate-600/60 flex items-center justify-center shrink-0">
@@ -210,24 +435,24 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
           </div>
         ) : (
         <div
-          className="pointer-events-auto bg-[#060b16]/92 border border-slate-600/45 rounded-xl px-3 py-2 shadow-2xl flex flex-wrap items-center justify-between gap-2 text-slate-100"
+          className="pointer-events-auto bg-[#060b16]/94 border border-slate-600/45 rounded-xl px-2.5 py-1.5 shadow-2xl flex flex-wrap items-center justify-between gap-2 text-slate-100"
           onPointerDown={(e) => e.stopPropagation()}
         >
           {/* Left: Track Title, Sub-route Selector & Standings */}
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-slate-800/90 border border-slate-600/60 flex items-center justify-center shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-7 h-7 rounded-lg bg-slate-800/90 border border-slate-600/60 flex items-center justify-center shrink-0">
               {trackIcon(race.trackId)}
             </div>
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="text-xs sm:text-sm font-bold truncate">
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs sm:text-sm font-bold truncate max-w-[180px] sm:max-w-[230px]">
                   {race.trackName}
                 </span>
                 <span className="font-mono-tabular text-xs font-bold text-amber-300 shrink-0">
                   {formatOrdinal(race.rank)}/{race.totalRacers}
                 </span>
               </div>
-              <div className="flex items-center gap-2 mt-0.5 flex-wrap">
+              <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
                 {race.subRoutes.length > 1 ? (
                   <select
                     aria-label="Select race route"
@@ -236,7 +461,7 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
                       onSetSubRoute(e.target.value);
                       e.currentTarget.blur();
                     }}
-                    className="bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-[10.5px] text-slate-200 max-w-[190px] sm:max-w-[240px] truncate cursor-pointer"
+                    className="bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-[10.5px] text-slate-200 max-w-[175px] sm:max-w-[220px] truncate cursor-pointer"
                   >
                     {race.subRoutes.map((sr) => (
                       <option key={sr.id} value={sr.id}>
@@ -249,55 +474,40 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
                     {race.realRecordLabel}
                   </span>
                 )}
-                <span className="text-[10.5px] text-cyan-300/90 font-medium truncate">
+                <span className="hidden xl:inline text-[10.5px] text-cyan-300/90 font-medium truncate">
                   {race.dayRefLabel}
                 </span>
               </div>
             </div>
           </div>
 
-          {/* Center: Next Station + Covered Distance + Timer / Record + Speedometer */}
-          <div className="flex items-center gap-3 sm:gap-4 flex-wrap">
-            <div className="bg-slate-900/90 border border-slate-700/70 rounded-lg px-2.5 py-1">
-              <div className="text-[9.5px] uppercase tracking-wider text-slate-400">
-                Next Station ({race.checkpointsPassed}/{race.totalCheckpoints})
+          {/* Center: Compact Next Station + Timer + Record (Speed & Distance saved inside unified left gauge card) */}
+          <div className="flex items-center gap-2.5 sm:gap-3 flex-wrap">
+            <div className="bg-slate-900/90 border border-slate-700/70 rounded-lg px-2 py-1">
+              <div className="text-[9px] uppercase tracking-wider text-slate-400">
+                Next ({race.checkpointsPassed}/{race.totalCheckpoints})
               </div>
-              <div className="flex items-baseline gap-2">
-                <span className="text-xs font-semibold text-cyan-200 max-w-[140px] sm:max-w-[200px] truncate">
+              <div className="flex items-baseline gap-1.5">
+                <span className="text-[11px] font-semibold text-cyan-200 max-w-[120px] sm:max-w-[165px] truncate">
                   {race.nextCheckpointName}
                 </span>
-                <span className="font-mono-tabular text-xs font-bold text-amber-300">
+                <span className="font-mono-tabular text-[11px] font-bold text-amber-300">
                   {race.distanceToNextKm.toLocaleString('en-US')} km
                 </span>
               </div>
             </div>
 
-            <div className="bg-slate-900/80 border border-slate-700/60 rounded-lg px-2.5 py-1">
-              <div className="text-[9.5px] uppercase tracking-wider text-slate-400">
-                Distance Covered
-              </div>
-              <div className="font-mono-tabular text-xs font-semibold text-teal-200 leading-tight">
-                {race.distanceCoveredKm.toLocaleString('en-US')} /{' '}
-                {race.distanceTotalKm.toLocaleString('en-US')} km
-                {race.trackId === 'yacht-current' && (
-                  <span className="text-[10px] text-slate-400 ml-1.5">
-                    ({coveredNm.toLocaleString('en-US')}/{totalNm.toLocaleString('en-US')} nm)
-                  </span>
-                )}
-              </div>
-            </div>
-
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2.5">
               <div>
-                <div className="text-[9.5px] uppercase tracking-wider text-slate-400">
+                <div className="text-[9px] uppercase tracking-wider text-slate-400">
                   Time
                 </div>
-                <div className="font-mono-tabular text-sm sm:text-base font-bold text-white leading-tight">
+                <div className="font-mono-tabular text-sm font-bold text-white leading-tight">
                   {formatRaceTime(race.elapsedSec)}
                 </div>
               </div>
               <div>
-                <div className="text-[9.5px] uppercase tracking-wider text-slate-400">
+                <div className="text-[9px] uppercase tracking-wider text-slate-400">
                   {race.bestTimeSec !== null ? 'Record' : '1-Day Goal'}
                 </div>
                 <div className="font-mono-tabular text-xs sm:text-sm font-semibold text-emerald-300 leading-tight">
@@ -306,37 +516,34 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
                     : formatRaceTime(race.targetTimeSec)}
                 </div>
               </div>
-              <div className="bg-slate-900/85 border border-sky-500/35 rounded-lg px-2.5 py-1">
-                <div className="text-[9.5px] uppercase tracking-wider text-slate-400">
-                  Speedometer
-                </div>
-                <div className="flex items-baseline gap-2">
-                  <span className="font-mono-tabular text-xs sm:text-sm font-bold text-sky-300 leading-tight">
-                    {race.speedKmh.toLocaleString('en-US')} km/h
-                  </span>
-                  <span className="font-mono-tabular text-[10px] text-amber-200">
-                    Avg {race.avgSpeedKmh.toLocaleString('en-US')}
-                  </span>
-                </div>
-              </div>
             </div>
           </div>
 
-          {/* Right: Camera Mode, Fullscreen & Utility Buttons */}
+          {/* Right: Always-Clear View Buttons (10 km, Chase, Wide, Moon, Cockpit, Plane) + Controls */}
           <div className="flex items-center gap-1 flex-wrap">
-            <div className="hidden lg:flex items-center bg-slate-900 border border-slate-700 rounded-lg p-0.5">
+            <div
+              role="group"
+              aria-label="Race camera views"
+              className="flex items-center flex-wrap gap-0.5 bg-slate-900 border border-slate-700/80 rounded-lg p-0.5"
+            >
+              <span className="hidden sm:inline-flex items-center gap-1 px-1.5 text-[10px] font-semibold text-slate-400">
+                <Camera className="w-3 h-3 text-amber-300" />
+                View
+              </span>
               {CAMERA_LABELS.map((c) => (
                 <button
                   key={c.id}
                   type="button"
+                  title={c.title}
+                  aria-pressed={race.cameraMode === c.id}
                   onClick={(e) => {
                     onSetCameraMode(c.id);
                     blurAfterClick(e);
                   }}
-                  className={`px-2 py-1 rounded-md text-[10.5px] font-semibold cursor-pointer transition-colors ${
+                  className={`px-2 py-1 rounded-md text-[10.5px] font-semibold cursor-pointer transition-colors whitespace-nowrap ${
                     race.cameraMode === c.id
-                      ? 'bg-amber-500/85 text-slate-950'
-                      : 'text-slate-300 hover:text-white'
+                      ? 'bg-amber-500 text-slate-950 font-bold shadow'
+                      : 'text-slate-200 hover:bg-slate-800 hover:text-white'
                   }`}
                 >
                   {c.label}
@@ -344,22 +551,20 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
               ))}
             </div>
 
-            <button
-              type="button"
-              title="Cycle Camera Height (C)"
-              onClick={(e) => {
-                const idx = CAMERA_LABELS.findIndex((c) => c.id === race.cameraMode);
-                const next = CAMERA_LABELS[(idx + 1) % CAMERA_LABELS.length];
-                onSetCameraMode(next.id);
-                blurAfterClick(e);
-              }}
-              className="lg:hidden inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-slate-800 border border-slate-600/70 text-[10.5px] font-semibold text-slate-200 cursor-pointer"
-            >
-              <Camera className="w-3.5 h-3.5 text-amber-300" />
-              <span>
-                {CAMERA_LABELS.find((c) => c.id === race.cameraMode)?.label}
-              </span>
-            </button>
+            {speedPanelClosed && (
+              <button
+                type="button"
+                title="Reopen Speed & Distance Meter"
+                onClick={(e) => {
+                  setSpeedPanelClosed(false);
+                  setSpeedPanelMinimized(false);
+                  blurAfterClick(e);
+                }}
+                className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-sky-400/50 text-[10.5px] font-semibold text-sky-200 cursor-pointer"
+              >
+                Meters
+              </button>
+            )}
 
             <button
               type="button"
@@ -423,7 +628,7 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
                 onToggleFullscreen();
                 blurAfterClick(e);
               }}
-              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors ${
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10.5px] font-semibold cursor-pointer transition-colors ${
                 isFullscreen
                   ? 'bg-amber-500/90 border-amber-300 text-slate-950'
                   : 'bg-slate-800 hover:bg-slate-700 border-slate-600/70 text-slate-100'
@@ -432,12 +637,12 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
               {isFullscreen ? (
                 <>
                   <Minimize2 className="w-3.5 h-3.5" />
-                  <span>Exit Fullscreen</span>
+                  <span className="hidden sm:inline">Exit FS</span>
                 </>
               ) : (
                 <>
                   <Maximize2 className="w-3.5 h-3.5 text-sky-300" />
-                  <span>Fullscreen</span>
+                  <span className="hidden sm:inline">Fullscreen</span>
                 </>
               )}
             </button>
@@ -449,7 +654,7 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
                 onSetSteerAssist(e.target.value === 'on');
                 e.currentTarget.blur();
               }}
-              className={`bg-slate-900 border rounded-lg px-2 py-1.5 text-[11px] font-semibold cursor-pointer ${
+              className={`bg-slate-900 border rounded-lg px-1.5 py-1 text-[10.5px] font-semibold cursor-pointer ${
                 race.steerAssist
                   ? 'border-emerald-400/60 text-emerald-200'
                   : 'border-slate-600/80 text-slate-300'
@@ -466,10 +671,10 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
                 onSetDifficulty(e.target.value as RaceDifficulty);
                 e.currentTarget.blur();
               }}
-              className="bg-slate-900 border border-slate-600/80 rounded-lg px-2 py-1.5 text-[11px] font-semibold text-slate-200 cursor-pointer"
+              className="bg-slate-900 border border-slate-600/80 rounded-lg px-1.5 py-1 text-[10.5px] font-semibold text-slate-200 cursor-pointer"
             >
-              <option value="chill">Chill Cruise</option>
-              <option value="standard">Standard ~60s</option>
+              <option value="chill">Chill</option>
+              <option value="standard">Standard 60s</option>
               <option value="turbo">Turbo Pro</option>
             </select>
 
@@ -494,16 +699,15 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
                 onStopRace();
                 blurAfterClick(e);
               }}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-600/90 hover:bg-rose-500 border border-rose-400 text-[11px] font-semibold text-white cursor-pointer"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-600/90 hover:bg-rose-500 border border-rose-400 text-[10.5px] font-semibold text-white cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Exit</span>
             </button>
           </div>
         </div>
         )}
 
-        {/* Playful Geography Awareness & Continent Spotter Strip */}
+        {/* Playful Geography Awareness, Fast Orbit Switcher & Eclipse/Analemma Readout */}
         {!hudMinimized && (
         <div className="flex flex-wrap items-center justify-between gap-2 px-1">
           <div
@@ -513,6 +717,11 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
             <span className="font-semibold text-amber-300">
               {race.currentRegionLabel}
             </span>
+            {race.analemmaDateLabel && (
+              <span className="font-mono-tabular text-amber-200 font-semibold">
+                Sun Year: {race.analemmaDateLabel} · {race.analemmaUtcLabel}
+              </span>
+            )}
             {race.isUnderside && (
               <span className="font-mono-tabular text-purple-300 font-semibold">
                 Seabed {race.curAltM.toLocaleString('en-US')} m
@@ -530,12 +739,139 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
               </span>
             ))}
           </div>
+
+          {onFastSwapOrbit && race.phase !== 'finished' && (
+            <div
+              className="pointer-events-auto bg-[#060b16]/90 border border-slate-700/70 rounded-lg p-1 flex flex-wrap items-center gap-1 text-[10px] shadow-lg"
+              onPointerDown={(e) => e.stopPropagation()}
+            >
+              <span className="px-1 text-slate-400 font-semibold uppercase tracking-wider">
+                Orbit Swap:
+              </span>
+              {(
+                [
+                  ['tropics-bus', 'equator-tour', 'Eq 0°'],
+                  ['tropics-bus', 'cancer-tour', '23.4°N'],
+                  ['tropics-bus', 'capricorn-tour', '23.4°S'],
+                  ['tropics-bus', 'triple-belt-grand', '3-Belt'],
+                  ['analemma-africa', 'africa-analemma-plane', 'Analemma'],
+                  ['eclipse-chase', 'eclipse-2027-luxor', 'Eclipse'],
+                ] as Array<[RaceTrackId, string, string]>
+              ).map(([tId, sId, label]) => {
+                const isCur = race.trackId === tId && race.subRouteId === sId;
+                return (
+                  <button
+                    key={sId}
+                    type="button"
+                    onClick={(e) => {
+                      onFastSwapOrbit(tId, sId);
+                      blurAfterClick(e);
+                    }}
+                    className={`px-1.5 py-0.5 rounded font-semibold cursor-pointer transition-colors ${
+                      isCur
+                        ? 'bg-amber-500 text-slate-950'
+                        : 'bg-slate-800/90 text-slate-200 hover:bg-slate-700 hover:text-white'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
         )}
 
-        {/* Station Geography Fact Toast */}
+        {/* Solar Eclipse Live Phases Telemetry Panel */}
+        {!hudMinimized && race.isEclipseChase && (
+          <div
+            className={`pointer-events-auto self-end bg-[#070a18]/94 border border-purple-400/55 rounded-xl shadow-2xl text-slate-100 ${
+              eclipseMinimized ? 'px-2.5 py-1.5 w-auto' : 'px-3 py-2 max-w-sm w-full'
+            }`}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <Sun className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                <span className="text-[11px] font-bold text-purple-200 truncate">
+                  {eclipseMinimized
+                    ? `${race.eclipsePhaseCode ?? 'ECLIPSE'} · T${(race.eclipseOffsetMin ?? 0) >= 0 ? '+' : ''}${race.eclipseOffsetMin ?? 0}m`
+                    : race.eclipseTitle || 'Solar Eclipse Chase'}
+                </span>
+              </div>
+              <button
+                type="button"
+                title={eclipseMinimized ? 'Expand Eclipse Phases' : 'Minimize Eclipse Phases'}
+                onClick={(e) => {
+                  setEclipseMinimized((p) => !p);
+                  blurAfterClick(e);
+                }}
+                className="p-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600/60 text-slate-200 cursor-pointer shrink-0"
+              >
+                {eclipseMinimized ? <Maximize2 className="w-3 h-3" /> : <Minus className="w-3 h-3" />}
+              </button>
+            </div>
+
+            {!eclipseMinimized && (
+              <div className="mt-1.5 space-y-1.5">
+                <div className="grid grid-cols-6 gap-1 text-center text-[9.5px] font-bold font-mono-tabular">
+                  {(['C1', 'BEADS', 'C2', 'MAX', 'C3', 'C4'] as const).map((code) => {
+                    const activePhase = race.eclipsePhaseCode === code;
+                    return (
+                      <div
+                        key={code}
+                        className={`py-0.5 rounded border ${
+                          activePhase
+                            ? code === 'MAX'
+                              ? 'bg-amber-400 text-slate-950 border-amber-200'
+                              : 'bg-purple-500 text-white border-purple-300'
+                            : 'bg-slate-900/80 text-slate-400 border-slate-700/60'
+                        }`}
+                      >
+                        {code === 'BEADS' ? 'Beads' : code}
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="flex items-center justify-between text-[10.5px] font-semibold">
+                  <span className="text-amber-300">{race.eclipsePhaseTitle}</span>
+                  <span className="font-mono-tabular text-cyan-300 shrink-0">
+                    T{(race.eclipseOffsetMin ?? 0) >= 0 ? '+' : ''}
+                    {race.eclipseOffsetMin ?? 0} min
+                  </span>
+                </div>
+                <p className="text-[10.5px] text-slate-200 leading-snug">
+                  {race.eclipsePhaseDesc}
+                </p>
+                <div className="flex items-center justify-between text-[9.5px] font-mono-tabular text-slate-400 pt-1 border-t border-slate-700/60">
+                  <span>{race.eclipseUtcLabel}</span>
+                  <span>
+                    Sep {race.eclipseSunMoonSepDeg ?? 0}° · Moon {race.eclipseMoonIllumPct ?? 0}%
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Station Geography Fact Toast with X Dismiss */}
         {!hudMinimized && factToast && race.phase === 'racing' && (
-          <div className="mx-auto max-w-xl bg-[#071020]/94 border border-cyan-400/55 rounded-xl px-3.5 py-2 shadow-2xl text-center">
+          <div
+            className="pointer-events-auto relative mx-auto max-w-xl bg-[#071020]/94 border border-cyan-400/55 rounded-xl pl-3.5 pr-8 py-2 shadow-2xl text-center"
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              aria-label="Dismiss station popup"
+              title="Close popup"
+              onClick={(e) => {
+                setFactToast(null);
+                blurAfterClick(e);
+              }}
+              className="absolute top-1.5 right-1.5 p-1 rounded-md bg-rose-600/85 hover:bg-rose-500 border border-rose-400/70 text-white cursor-pointer"
+            >
+              <X className="w-3 h-3" />
+            </button>
             <div className="text-[11px] font-bold uppercase tracking-wider text-cyan-300">
               Station Reached · {factToast.title}
             </div>
@@ -544,9 +880,191 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
         )}
       </div>
 
-      {/* Center Countdown / Pause / Finish Overlay */}
+      {/* Left-Half Race Cockpit Panel: Speedometer + Distance unified in ONE compact div + _ Minimize & X Close */}
+      {!speedPanelClosed && (
+      <div
+        className={`pointer-events-auto fixed left-2.5 sm:left-4 top-[132px] sm:top-1/2 sm:-translate-y-1/2 z-30 bg-[#060b16]/94 border border-slate-600/55 rounded-2xl shadow-2xl text-slate-100 flex flex-col gap-1.5 ${
+          speedPanelMinimized ? 'w-auto p-1.5' : 'w-[170px] sm:w-[186px] p-2'
+        }`}
+        onPointerDown={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between gap-1.5 border-b border-slate-700/70 pb-1">
+          <div className="flex items-center gap-1 min-w-0">
+            {trackIcon(race.trackId)}
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-200 truncate">
+              {speedPanelMinimized
+                ? `${race.speedKmh.toLocaleString('en-US')} km/h`
+                : race.paused
+                  ? 'Explore'
+                  : 'Speed · Dist'}
+            </span>
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              title={speedPanelMinimized ? 'Expand speedometer & distance' : 'Minimize speedometer'}
+              aria-label={speedPanelMinimized ? 'Expand speedometer' : 'Minimize speedometer'}
+              onClick={(e) => {
+                setSpeedPanelMinimized((p) => !p);
+                blurAfterClick(e);
+              }}
+              className="p-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600/60 text-slate-200 cursor-pointer"
+            >
+              {speedPanelMinimized ? (
+                <Maximize2 className="w-3 h-3 text-sky-300" />
+              ) : (
+                <Minus className="w-3 h-3" />
+              )}
+            </button>
+            <button
+              type="button"
+              title="Close Speed & Distance popup"
+              aria-label="Close Speed & Distance popup"
+              onClick={(e) => {
+                setSpeedPanelClosed(true);
+                blurAfterClick(e);
+              }}
+              className="p-1 rounded bg-rose-600/90 hover:bg-rose-500 border border-rose-400 text-white cursor-pointer"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </div>
+        </div>
+
+        {!speedPanelMinimized && (
+          <>
+            {/* Unified Single Div: Analog Speedometer Dial + Distance Meter */}
+            <div className="bg-slate-900/90 border border-slate-700/70 rounded-xl px-2 py-1.5 flex flex-col items-center gap-1">
+              <AnalogSpeedometer
+                speedKmh={race.speedKmh}
+                avgSpeedKmh={race.avgSpeedKmh}
+                refSpeedKmh={race.refSpeedKmh}
+                boosting={race.boosting}
+              />
+
+              <div className="w-full pt-1 border-t border-slate-700/60 space-y-1">
+                <div className="flex items-center justify-between text-[9.5px] text-slate-400 uppercase tracking-wider">
+                  <span>Distance</span>
+                  <span className="font-mono-tabular text-teal-300 font-bold">
+                    {Math.round(race.progress * 100)}%
+                  </span>
+                </div>
+                <div className="font-mono-tabular text-[11px] font-bold text-slate-100 leading-tight">
+                  {race.distanceCoveredKm.toLocaleString('en-US')} /{' '}
+                  {race.distanceTotalKm.toLocaleString('en-US')} km
+                </div>
+                {race.trackId === 'yacht-current' && (
+                  <div className="font-mono-tabular text-[9.5px] text-slate-400">
+                    {coveredNm.toLocaleString('en-US')} / {totalNm.toLocaleString('en-US')} nm
+                  </div>
+                )}
+                <div className="h-1.5 bg-slate-800 rounded-md overflow-hidden">
+                  <div
+                    className="h-full bg-gradient-to-r from-cyan-400 to-amber-400"
+                    style={{ width: `${Math.min(100, Math.round(race.progress * 100))}%` }}
+                  />
+                </div>
+                <div className="flex items-baseline justify-between gap-1 text-[9.5px]">
+                  <span className="text-slate-400 truncate max-w-[92px]">
+                    {race.nextCheckpointName}
+                  </span>
+                  <span className="font-mono-tabular text-amber-300 font-semibold shrink-0">
+                    {race.distanceToNextKm.toLocaleString('en-US')} km
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Pause / Explore <-> Resume Race */}
+            {race.phase !== 'finished' && (
+              <div className="flex flex-col gap-1">
+                {race.paused ? (
+                  <>
+                    <div className="rounded-lg bg-emerald-500/12 border border-emerald-400/45 px-2 py-1 text-[9.5px] text-emerald-200 leading-snug">
+                      Lighthouse NPC here · Drag look · Scroll zoom · WASD move
+                    </div>
+                    <div className="grid grid-cols-2 gap-1">
+                      <button
+                        type="button"
+                        aria-pressed={seabedExploreActive}
+                        title="Toggle Seabed / Bathymetry exploration beneath this area"
+                        onClick={(e) => {
+                          onToggleSeabedExplore();
+                          blurAfterClick(e);
+                        }}
+                        className={`inline-flex items-center justify-center gap-1 px-1.5 py-1 rounded-lg border text-[10px] font-semibold cursor-pointer transition-colors ${
+                          seabedExploreActive
+                            ? 'bg-purple-500 text-white border-purple-300 shadow'
+                            : 'bg-slate-800/90 hover:bg-slate-700 border-slate-600/80 text-purple-200'
+                        }`}
+                      >
+                        <Waves className="w-3 h-3 shrink-0" />
+                        <span>Seabed</span>
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={magnetismEnabled}
+                        title="Toggle Magnetism rings & forming field lines"
+                        onClick={(e) => {
+                          onToggleMagnetismExplore();
+                          blurAfterClick(e);
+                        }}
+                        className={`inline-flex items-center justify-center gap-1 px-1.5 py-1 rounded-lg border text-[10px] font-semibold cursor-pointer transition-colors ${
+                          magnetismEnabled
+                            ? 'bg-sky-500 text-slate-950 border-sky-300 shadow'
+                            : 'bg-slate-800/90 hover:bg-slate-700 border-slate-600/80 text-sky-200'
+                        }`}
+                      >
+                        <Magnet className="w-3 h-3 shrink-0" />
+                        <span>Magnetism</span>
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        onSetPaused(false);
+                        blurAfterClick(e);
+                      }}
+                      className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs cursor-pointer shadow-lg transition-colors"
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current" />
+                      <span>Resume Race</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        onRestartRace();
+                        blurAfterClick(e);
+                      }}
+                      className="w-full inline-flex items-center justify-center gap-1 px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600/80 text-slate-200 font-semibold text-[10.5px] cursor-pointer"
+                    >
+                      <RotateCcw className="w-3 h-3 text-sky-300" />
+                      <span>Restart</span>
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      onSetPaused(true);
+                      blurAfterClick(e);
+                    }}
+                    className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-amber-500/90 hover:bg-amber-400 text-slate-950 font-bold text-xs cursor-pointer shadow-lg transition-colors"
+                  >
+                    <Pause className="w-3.5 h-3.5 fill-current" />
+                    <span>Pause · Explore</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+      )}
+
+      {/* Center Countdown / Finish Overlay (no blocking Pause modal so Explore mode is 100% unobstructed) */}
       <div className="flex-1 flex items-center justify-center my-2">
-        {race.phase === 'countdown' && (
+        {race.phase === 'countdown' && !race.paused && (
           <div className="bg-[#060b16]/90 border border-amber-400/60 rounded-2xl px-8 py-5 text-center shadow-2xl">
             <div className="text-xs uppercase tracking-widest text-amber-300 font-semibold">
               {race.trackName}
@@ -560,140 +1078,146 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
           </div>
         )}
 
-        {race.paused && race.phase === 'racing' && (
-          <div
-            className="pointer-events-auto bg-[#060b16]/95 border border-slate-500/60 rounded-2xl px-6 py-4 text-center shadow-2xl"
-            onPointerDown={(e) => e.stopPropagation()}
-          >
-            <div className="text-base font-bold text-white">Race Paused</div>
-            <div className="text-xs text-slate-300 mt-1">
-              Look around the continents, switch camera height, or resume your sprint.
-            </div>
-            <div className="flex items-center justify-center gap-2 mt-3">
-              <button
-                type="button"
-                onClick={() => onSetPaused(false)}
-                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs cursor-pointer"
-              >
-                <Play className="w-3.5 h-3.5" />
-                Resume
-              </button>
-              <button
-                type="button"
-                onClick={onRestartRace}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100 font-semibold text-xs cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                Restart
-              </button>
-            </div>
-          </div>
-        )}
-
         {race.phase === 'finished' && (
           <div
-            className="pointer-events-auto bg-[#060b16]/95 border border-amber-400/60 rounded-2xl p-4 sm:p-5 max-w-lg w-full shadow-2xl text-slate-100"
+            className={`pointer-events-auto bg-[#060b16]/95 border border-amber-400/60 rounded-2xl shadow-2xl text-slate-100 ${
+              finishMinimized ? 'px-3 py-2 max-w-md w-auto' : 'p-4 sm:p-5 max-w-lg w-full'
+            }`}
             onPointerDown={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between gap-2 border-b border-slate-700/70 pb-3">
-              <div className="flex items-center gap-2.5">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-700/70 pb-2">
+              <div className="flex items-center gap-2 min-w-0">
                 <Trophy
-                  className={`w-7 h-7 ${
+                  className={`w-6 h-6 shrink-0 ${
                     race.finishRank === 1 ? 'text-amber-300' : 'text-cyan-300'
                   }`}
                 />
-                <div>
-                  <div className="text-base sm:text-lg font-bold">
-                    Finished {formatOrdinal(race.finishRank ?? race.rank)} Place!
-                  </div>
-                  <div className="text-xs text-slate-300">
-                    {race.trackName} · {race.distanceTotalKm.toLocaleString('en-US')} km · Avg{' '}
-                    <span className="font-mono-tabular text-sky-300 font-semibold">
-                      {race.avgSpeedKmh.toLocaleString('en-US')} km/h
+                <div className="min-w-0">
+                  <div className="text-sm sm:text-base font-bold truncate">
+                    Finished {formatOrdinal(race.finishRank ?? race.rank)} Place ·{' '}
+                    <span className="font-mono-tabular text-amber-300">
+                      {formatRaceTime(race.elapsedSec)}
                     </span>
                   </div>
+                  {!finishMinimized && (
+                    <div className="text-xs text-slate-300 truncate">
+                      {race.trackName} · {race.distanceTotalKm.toLocaleString('en-US')} km · Avg{' '}
+                      <span className="font-mono-tabular text-sky-300 font-semibold">
+                        {race.avgSpeedKmh.toLocaleString('en-US')} km/h
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
-              <div className="text-right">
-                <div className="font-mono-tabular text-xl font-extrabold text-white">
-                  {formatRaceTime(race.elapsedSec)}
-                </div>
-                {race.isNewRecord ? (
-                  <div className="text-[11px] font-bold text-emerald-300">
-                    New Personal Record!
-                  </div>
-                ) : race.bestTimeSec !== null ? (
-                  <div className="font-mono-tabular text-[11px] text-slate-400">
-                    Best: {formatRaceTime(race.bestTimeSec)}
-                  </div>
-                ) : null}
-              </div>
-            </div>
-
-            <div className="mt-3 text-xs text-cyan-100 bg-slate-900/90 border border-slate-700/70 rounded-lg px-3 py-2">
-              <div>{race.lastPassedFact || race.nextCheckpointFact || race.realRecordLabel}</div>
-              <div className="mt-1 text-[11px] font-mono-tabular text-amber-200/90">
-                1-Day Reference: {race.dayRefLabel}
-              </div>
-            </div>
-
-            {/* Try Another Geographical Track */}
-            <div className="mt-3">
-              <div className="text-[10.5px] uppercase tracking-wider text-slate-400 mb-1.5">
-                Switch World Corridor
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
-                {RACE_TRACK_METAS.map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => onStartRace(m.id, m.defaultSubRouteId)}
-                    className={`px-2 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer text-center ${
-                      race.trackId === m.id
-                        ? 'bg-amber-500/20 border-amber-400 text-amber-200'
-                        : 'bg-slate-800/90 border-slate-700 text-slate-200 hover:border-sky-400'
-                    }`}
-                  >
-                    {m.shortLabel}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-end gap-2 mt-4">
-              <button
-                type="button"
-                onClick={onToggleFullscreen}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-semibold cursor-pointer"
-              >
-                {isFullscreen ? (
-                  <>
-                    <Minimize2 className="w-3.5 h-3.5" />
-                    Exit Fullscreen
-                  </>
-                ) : (
-                  <>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  title={finishMinimized ? 'Expand finish summary' : 'Minimize finish summary'}
+                  aria-label={finishMinimized ? 'Expand finish summary' : 'Minimize finish summary'}
+                  onClick={(e) => {
+                    setFinishMinimized((p) => !p);
+                    blurAfterClick(e);
+                  }}
+                  className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600/70 text-slate-200 cursor-pointer"
+                >
+                  {finishMinimized ? (
                     <Maximize2 className="w-3.5 h-3.5 text-sky-300" />
-                    Fullscreen
-                  </>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={onStopRace}
-                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-semibold text-slate-200 cursor-pointer"
-              >
-                Back to Map
-              </button>
-              <button
-                type="button"
-                onClick={onRestartRace}
-                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs cursor-pointer"
-              >
-                <Flag className="w-3.5 h-3.5" />
-                Race Again
-              </button>
+                  ) : (
+                    <Minus className="w-3.5 h-3.5" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  title="Close & Back to Map"
+                  aria-label="Close finish popup"
+                  onClick={onStopRace}
+                  className="p-1.5 rounded-lg bg-rose-600/90 hover:bg-rose-500 border border-rose-400 text-white cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
+
+            {!finishMinimized && (
+              <>
+                <div className="mt-2.5 flex items-center justify-between text-xs">
+                  {race.isNewRecord ? (
+                    <span className="font-bold text-emerald-300">New Personal Record!</span>
+                  ) : race.bestTimeSec !== null ? (
+                    <span className="font-mono-tabular text-slate-400">
+                      Best: {formatRaceTime(race.bestTimeSec)}
+                    </span>
+                  ) : (
+                    <span className="text-slate-400">1-Min Sightseeing Complete</span>
+                  )}
+                  <span className="font-mono-tabular text-[11px] text-amber-200/90">
+                    {race.dayRefLabel}
+                  </span>
+                </div>
+
+                <div className="mt-2 text-xs text-cyan-100 bg-slate-900/90 border border-slate-700/70 rounded-lg px-3 py-2">
+                  <div>{race.lastPassedFact || race.nextCheckpointFact || race.realRecordLabel}</div>
+                </div>
+
+                {/* Try Another Geographical Track */}
+                <div className="mt-3">
+                  <div className="text-[10.5px] uppercase tracking-wider text-slate-400 mb-1.5">
+                    Switch World Corridor
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                    {RACE_TRACK_METAS.map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => onStartRace(m.id, m.defaultSubRouteId)}
+                        className={`px-2 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer text-center ${
+                          race.trackId === m.id
+                            ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+                            : 'bg-slate-800/90 border-slate-700 text-slate-200 hover:border-sky-400'
+                        }`}
+                      >
+                        {m.shortLabel}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-end gap-2 mt-4">
+                  <button
+                    type="button"
+                    onClick={onToggleFullscreen}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-semibold cursor-pointer"
+                  >
+                    {isFullscreen ? (
+                      <>
+                        <Minimize2 className="w-3.5 h-3.5" />
+                        Exit Fullscreen
+                      </>
+                    ) : (
+                      <>
+                        <Maximize2 className="w-3.5 h-3.5 text-sky-300" />
+                        Fullscreen
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onStopRace}
+                    className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-semibold text-slate-200 cursor-pointer"
+                  >
+                    Back to Map
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onRestartRace}
+                    className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs cursor-pointer"
+                  >
+                    <Flag className="w-3.5 h-3.5" />
+                    Race Again
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         )}
       </div>
@@ -734,9 +1258,9 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
           className="pointer-events-auto bg-[#060b16]/88 border border-slate-700/70 rounded-lg px-3 py-1.5 flex items-center gap-2"
           onPointerDown={(e) => e.stopPropagation()}
         >
-          <div className="relative flex-1 h-2 bg-slate-800 rounded-full overflow-visible">
+          <div className="relative flex-1 h-2 bg-slate-800 rounded-md overflow-visible">
             <div
-              className="absolute left-0 top-0 bottom-0 bg-gradient-to-r from-cyan-400 to-amber-400 rounded-full"
+              className="absolute left-0 top-0 bottom-0 bg-gradient-to-r from-cyan-400 to-amber-400 rounded-md"
               style={{ width: `${Math.round(race.progress * 100)}%` }}
             />
             {race.opponents.map((op) => (
@@ -841,7 +1365,7 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
                   <span>BOOST</span>
                   <span>{race.boostPct}%</span>
                 </div>
-                <div className="h-1.5 bg-slate-800 rounded-full overflow-hidden mt-0.5">
+                <div className="h-1.5 bg-slate-800 rounded-md overflow-hidden mt-0.5">
                   <div
                     className={`h-full transition-all ${
                       race.boosting ? 'bg-amber-300' : 'bg-cyan-400'

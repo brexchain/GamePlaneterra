@@ -6,6 +6,7 @@ import {
   ArrowRight,
   ArrowUp,
   BookOpen,
+  Bus,
   Cable,
   Calendar,
   ChevronDown,
@@ -185,6 +186,7 @@ interface IosBottomDockProps {
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
   onStartRace: (trackId: RaceTrackId, subRouteId?: string) => void;
+  onFastSwapOrbit?: (trackId: RaceTrackId, subRouteId?: string) => void;
   onStopRace: () => void;
   onSetRaceCameraMode: (mode: RaceCameraMode) => void;
   onSetRaceDifficulty: (diff: RaceDifficulty) => void;
@@ -210,7 +212,6 @@ const TRAVEL_ALTITUDES: Array<{
   title: string;
   agl: number;
 }> = [
-  { id: 'localDetail', label: 'HD 28m', title: 'Most detailed 28 m local ground explorer (offline ready)', agl: 28 },
   { id: 'ground', label: 'Walk 0m', title: 'Ground surface walk (0 m AGL)', agl: 0 },
   { id: 'lighthouse', label: '1 km', title: '1 km Lighthouse lookout height', agl: 1000 },
   { id: 'airliner', label: '10 km', title: 'Commercial airliner altitude (10 km)', agl: 10000 },
@@ -360,6 +361,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
   isFullscreen,
   onToggleFullscreen,
   onStartRace,
+  onFastSwapOrbit,
   onStopRace,
   onSetRaceCameraMode,
   onSetRaceDifficulty,
@@ -378,7 +380,11 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
     () => snap.race.trackId
   );
   const [selectedRaceSubMap, setSelectedRaceSubMap] = useState<Record<RaceTrackId, string>>({
+    'tropics-bus': 'equator-tour',
+    'analemma-africa': 'africa-analemma-plane',
+    'eclipse-chase': 'eclipse-2027-luxor',
     'antarctica-circle': 'antarctica-665',
+    'continent-circle': 'australia-circle',
     'subsea-trenches': 'pacific-7-trenches',
     'telecom-cables': 'seamewe-6',
     'yacht-current': 'jules-verne',
@@ -418,7 +424,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
             onShowNavbar();
             blurOnDone(e);
           }}
-          className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-1.5 rounded-full bg-[#0a101d]/88 border border-sky-400/40 text-xs font-semibold text-slate-100 shadow-2xl backdrop-blur-xl hover:border-sky-300 cursor-pointer"
+          className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-1.5 rounded-xl bg-[#0a101d]/94 border border-sky-400/40 text-xs font-semibold text-slate-100 shadow-2xl hover:border-sky-300 cursor-pointer"
         >
           <Compass className="w-3.5 h-3.5 text-sky-300" />
           <span>Controls</span>
@@ -501,6 +507,15 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
     renderIcon: (cls: string) => React.ReactNode;
   }> = [
     {
+      id: 'race',
+      label: 'Race',
+      active: activeTab === 'race' || snap.race.active,
+      badge: snap.race.active ? 'LIVE' : undefined,
+      accentClass: 'text-amber-300',
+      activeBgClass: 'bg-amber-500/25 border-amber-400/70 text-amber-100',
+      renderIcon: (cls) => <Flag className={cls} />,
+    },
+    {
       id: 'views',
       label: 'Views',
       active: activeTab === 'views',
@@ -560,15 +575,6 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
       renderIcon: (cls) => <Gamepad2 className={cls} />,
     },
     {
-      id: 'race',
-      label: 'Race',
-      active: activeTab === 'race' || snap.race.active,
-      badge: snap.race.active ? 'LIVE' : undefined,
-      accentClass: 'text-amber-300',
-      activeBgClass: 'bg-amber-500/25 border-amber-400/70 text-amber-100',
-      renderIcon: (cls) => <Flag className={cls} />,
-    },
-    {
       id: 'places',
       label: 'All Settings',
       active: drawerOpen,
@@ -596,7 +602,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
       {activeTab && (
         <section
           aria-label={TAB_TITLES[activeTab]}
-          className="pointer-events-auto w-full bg-[#0a101d]/92 backdrop-blur-xl border border-slate-400/25 rounded-2xl shadow-2xl overflow-hidden text-xs text-slate-200"
+          className="pointer-events-auto w-full bg-[#0a101d]/94 border border-slate-400/25 rounded-2xl shadow-2xl overflow-hidden text-xs text-slate-200"
         >
           {/* Sleek Compact Tray Header with Minus Minimize before Red X Close */}
           <div className="flex items-center justify-between gap-2 px-3 py-1.5 bg-slate-900/75 border-b border-slate-700/60">
@@ -664,11 +670,8 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
 
                   {TRAVEL_ALTITUDES.map((p) => {
                     const active =
-                      p.id === 'localDetail'
-                        ? snap.localGround.active
-                        : !snap.localGround.active &&
-                          snap.eyeView &&
-                          Math.abs(snap.agl - p.agl) < (p.agl >= 10000 ? 1500 : 120);
+                      snap.eyeView &&
+                      Math.abs(snap.agl - p.agl) < (p.agl >= 10000 ? 1500 : 120);
                     return (
                       <button
                         key={p.id}
@@ -681,13 +684,10 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                         }}
                         className={`inline-flex items-center gap-1.5 min-h-[42px] px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
                           active
-                            ? p.id === 'localDetail'
-                              ? 'bg-emerald-500 text-slate-950 border-emerald-300'
-                              : 'bg-amber-500 text-slate-950 border-amber-300'
+                            ? 'bg-amber-500 text-slate-950 border-amber-300'
                             : 'bg-slate-800/85 text-slate-200 border-slate-600/55 hover:border-amber-400/60'
                         }`}
                       >
-                        {p.id === 'localDetail' && <Mountain className="w-3.5 h-3.5 shrink-0" />}
                         {p.id === 'ground' && <Footprints className="w-3.5 h-3.5 shrink-0" />}
                         {p.id === 'lighthouse' && <LighthouseIcon className="w-3.5 h-3.5 shrink-0" />}
                         {p.id === 'airliner' && <Plane className="w-3.5 h-3.5 shrink-0" />}
@@ -1585,6 +1585,30 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                           <RefreshCw className="w-3.5 h-3.5" />
                           Bottom Seabed View
                         </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            onStartRace('telecom-cables', 'aus-nz-cable-ring');
+                            onSelectTab(null);
+                            blurOnDone(e);
+                          }}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/60 text-cyan-100 font-semibold cursor-pointer"
+                        >
+                          <Flag className="w-3.5 h-3.5 text-cyan-300" />
+                          Aus–NZ Cable Race
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            onStartRace('telecom-cables', 'greenland-north-atlantic-cables');
+                            onSelectTab(null);
+                            blurOnDone(e);
+                          }}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/60 text-emerald-100 font-semibold cursor-pointer"
+                        >
+                          <Flag className="w-3.5 h-3.5 text-emerald-300" />
+                          Arctic Cable Race
+                        </button>
                       </div>
                     )}
 
@@ -2393,6 +2417,8 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                     onRotateStep={onRotateStep}
                     onSetWasdTarget={onSetWasdTarget}
                     onFocusIssOverview={onFocusIssOverview}
+                    onStartRace={onStartRace}
+                    onFastSwapOrbit={onFastSwapOrbit}
                     onResetTop={() => {
                       onSetDiskRotationDeg(0);
                       onCameraPresetView('top');
@@ -2584,14 +2610,11 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-5 gap-1">
+                    <div className="grid grid-cols-4 gap-1">
                       {TRAVEL_ALTITUDES.map((p) => {
                         const active =
-                          p.id === 'localDetail'
-                            ? snap.localGround.active
-                            : !snap.localGround.active &&
-                              snap.eyeView &&
-                              Math.abs(snap.agl - p.agl) < (p.agl >= 10000 ? 1500 : 120);
+                          snap.eyeView &&
+                          Math.abs(snap.agl - p.agl) < (p.agl >= 10000 ? 1500 : 120);
                         return (
                           <button
                             key={p.id}
@@ -2600,9 +2623,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                             onClick={() => onToggleEyeAltitudePreset(p.id)}
                             className={`py-1 px-0.5 rounded border text-[9.5px] font-semibold truncate cursor-pointer ${
                               active
-                                ? p.id === 'localDetail'
-                                  ? 'bg-emerald-500 text-slate-950 border-emerald-300'
-                                  : 'bg-amber-500 text-slate-950 border-amber-300'
+                                ? 'bg-amber-500 text-slate-950 border-amber-300'
                                 : 'bg-slate-800/80 text-slate-200 border-slate-600/50 hover:border-amber-400/60'
                             }`}
                           >
@@ -2872,7 +2893,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
 
               return (
                 <div className="space-y-2.5">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                     {RACE_TRACK_METAS.map((track) => {
                       const isSel = selectedRaceTrack === track.id;
                       const isLive = snap.race.active && snap.race.trackId === track.id;
@@ -2898,8 +2919,20 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                         >
                           <div className="flex items-center justify-between gap-1.5">
                             <span className="inline-flex items-center gap-1.5 text-xs font-bold text-white truncate">
+                              {track.id === 'tropics-bus' && (
+                                <Bus className="w-3.5 h-3.5 text-rose-300 shrink-0" />
+                              )}
+                              {track.id === 'analemma-africa' && (
+                                <Plane className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                              )}
+                              {track.id === 'eclipse-chase' && (
+                                <Sun className="w-3.5 h-3.5 text-purple-300 shrink-0" />
+                              )}
                               {track.id === 'antarctica-circle' && (
                                 <Mountain className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                              )}
+                              {track.id === 'continent-circle' && (
+                                <Globe2 className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
                               )}
                               {track.id === 'subsea-trenches' && (
                                 <Waves className="w-3.5 h-3.5 text-purple-300 shrink-0" />
@@ -2937,6 +2970,63 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                     })}
                   </div>
 
+                  {/* Quick-Launch Tourist Bus Solar Belts, Continent Loops & Celestial Races */}
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-700/45">
+                    <span className="text-[10px] uppercase tracking-wider font-semibold text-rose-300 mr-1">
+                      Fast Orbits &amp; Races:
+                    </span>
+                    {(
+                      [
+                        ['equator-tour', 'Equator 0° Bus', 'tropics-bus'],
+                        ['cancer-tour', 'Cancer 23.4°N Bus', 'tropics-bus'],
+                        ['capricorn-tour', 'Capricorn 23.4°S Bus', 'tropics-bus'],
+                        ['triple-belt-grand', '3-Belt Bus Tour', 'tropics-bus'],
+                        ['africa-analemma-plane', 'Africa Analemma Plane', 'analemma-africa'],
+                        ['eclipse-2027-luxor', '2027 Luxor Eclipse', 'eclipse-chase'],
+                        ['eclipse-2026-greenland', '2026 Arctic Eclipse', 'eclipse-chase'],
+                        ['antarctica-665', 'Antarctica Ring', 'antarctica-circle'],
+                        ['greenland-circle', 'Greenland Loop', 'continent-circle'],
+                        ['new-zealand-circle', 'New Zealand Loop', 'continent-circle'],
+                        ['australia-circle', 'Australia Loop', 'continent-circle'],
+                        ['africa-circle', 'Africa Coast', 'continent-circle'],
+                      ] as Array<[string, string, RaceTrackId]>
+                    ).map(([routeId, label, trackKind]) => {
+                      const activeQuick =
+                        snap.race.active && snap.race.subRouteId === routeId;
+                      return (
+                        <button
+                          key={routeId}
+                          type="button"
+                          onClick={(e) => {
+                            setSelectedRaceTrack(trackKind);
+                            setSelectedRaceSubMap((prev) => ({
+                              ...prev,
+                              [trackKind]: routeId,
+                            }));
+                            if (snap.race.active && onFastSwapOrbit) {
+                              onFastSwapOrbit(trackKind, routeId);
+                            } else {
+                              onStartRace(trackKind, routeId);
+                            }
+                            onSelectTab(null);
+                            blurOnDone(e);
+                          }}
+                          className={`px-2 py-1 rounded-lg border text-[10.5px] font-semibold cursor-pointer transition-colors ${
+                            activeQuick
+                              ? 'bg-emerald-500 text-slate-950 border-emerald-300'
+                              : trackKind === 'eclipse-chase'
+                                ? 'bg-purple-950/70 border-purple-500/60 text-purple-200 hover:border-purple-300'
+                                : trackKind === 'analemma-africa'
+                                  ? 'bg-amber-950/60 border-amber-500/60 text-amber-200 hover:border-amber-300'
+                                  : 'bg-slate-900/85 border-slate-600/70 text-emerald-200 hover:border-emerald-400'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
                   {/* Track Sub-Route + Options + Start / Fullscreen Controls */}
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-700/50">
                     <div className="flex flex-wrap items-center gap-2">
@@ -2969,9 +3059,11 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                         }}
                         className="bg-slate-900 border border-slate-600/70 rounded-lg px-2 py-1 text-[11px] text-slate-100 cursor-pointer"
                       >
-                        <option value="chase15m">Elevated Chase View</option>
+                        <option value="high10km">10 km Panoramic Start</option>
+                        <option value="chase15m">Chase View</option>
                         <option value="spotter">Wide Continent View</option>
-                        <option value="cockpit">Cockpit / Periscope View</option>
+                        <option value="moon">Moon Orbit View</option>
+                        <option value="cockpit">Open-Deck / Cockpit</option>
                         <option value="overhead">Plane Overview</option>
                       </select>
 
@@ -3078,7 +3170,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
       {/* iOS-Style Full-Width Frosted Bottom Navigation Bar with Clear Minimize (Minus) before Close (X) */}
       <nav
         aria-label="iOS Observatory Bottom Navigation"
-        className="pointer-events-auto w-full bg-[#0a101d]/88 backdrop-blur-xl border border-slate-400/22 rounded-2xl shadow-2xl px-1.5 py-1 flex items-center gap-1"
+        className="pointer-events-auto w-full bg-[#0a101d]/94 border border-slate-400/22 rounded-2xl shadow-2xl px-1.5 py-1 flex items-center gap-1"
       >
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar sm:grid sm:grid-cols-9 sm:gap-1 flex-1 min-w-0">
           {navItems.map((item) => (

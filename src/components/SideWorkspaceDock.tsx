@@ -17,7 +17,6 @@ import {
   Layers,
   Magnet,
   Moon,
-  Mountain,
   Move,
   Orbit,
   Plane,
@@ -103,7 +102,6 @@ const TRAVEL_ALTITUDES: Array<{
   title: string;
   agl: number;
 }> = [
-  { id: 'localDetail', label: 'HD 28m', title: 'Most detailed 28 m local ground explorer (offline ready)', agl: 28 },
   { id: 'ground', label: 'Walk 0m', title: 'Ground surface walk (0 m AGL)', agl: 0 },
   { id: 'lighthouse', label: '1 km', title: '1 km elevated look', agl: 1000 },
   { id: 'airliner', label: '10 km', title: 'Commercial airliner altitude (10 km)', agl: 10000 },
@@ -184,7 +182,7 @@ export const SideWorkspaceDock: React.FC<SideWorkspaceDockProps> = ({
             onShow();
             blurOnDone(e);
           }}
-          className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-0 pl-3.5 pr-3 py-2.5 sm:pl-2 sm:pr-2 sm:py-1.5 bg-[#0a101d]/92 backdrop-blur-md border border-r-0 border-emerald-400/50 rounded-l-xl text-xs sm:text-[11px] font-semibold text-emerald-200 hover:border-emerald-300 shadow-xl cursor-pointer"
+          className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-0 pl-3.5 pr-3 py-2.5 sm:pl-2 sm:pr-2 sm:py-1.5 bg-[#0a101d]/94 border border-r-0 border-emerald-400/50 rounded-l-xl text-xs sm:text-[11px] font-semibold text-emerald-200 hover:border-emerald-300 shadow-xl cursor-pointer"
         >
           <ChevronLeft className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-emerald-300 shrink-0" />
           <Layers className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-emerald-300 shrink-0" />
@@ -199,10 +197,10 @@ export const SideWorkspaceDock: React.FC<SideWorkspaceDockProps> = ({
             onToggleMobilePad();
             blurOnDone(e);
           }}
-          className={`inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-0 pl-3.5 pr-3 py-2.5 sm:pl-2 sm:pr-2 sm:py-1.5 backdrop-blur-md border border-r-0 rounded-l-xl text-xs sm:text-[11px] font-semibold shadow-lg cursor-pointer ${
+          className={`inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-0 pl-3.5 pr-3 py-2.5 sm:pl-2 sm:pr-2 sm:py-1.5 border border-r-0 rounded-l-xl text-xs sm:text-[11px] font-semibold shadow-lg cursor-pointer ${
             mobilePadOpen
               ? 'bg-amber-500 text-slate-950 border-amber-300'
-              : 'bg-[#0a101d]/90 text-slate-200 border-slate-400/30 hover:border-amber-400'
+              : 'bg-[#0a101d]/94 text-slate-200 border-slate-400/30 hover:border-amber-400'
           }`}
         >
           <Gamepad2 className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" />
@@ -225,7 +223,7 @@ export const SideWorkspaceDock: React.FC<SideWorkspaceDockProps> = ({
       ref={setPanelRef}
       aria-label="Inspect, Viewpoint & Craft Side Boxes"
       style={dragStyle}
-      className={`fixed top-[124px] sm:top-[88px] right-2 sm:right-3 z-20 w-[min(276px,calc(100vw-16px))] max-h-[calc(100vh-136px)] sm:max-h-[calc(100vh-100px)] overflow-y-auto drawer-scroll bg-[#0a101d]/88 backdrop-blur-md border border-slate-400/20 rounded-xl shadow-2xl pointer-events-auto text-xs text-slate-200 ${
+      className={`fixed top-[124px] sm:top-[88px] right-2 sm:right-3 z-20 w-[min(276px,calc(100vw-16px))] max-h-[calc(100vh-136px)] sm:max-h-[calc(100vh-100px)] overflow-y-auto drawer-scroll bg-[#0a101d]/94 border border-slate-400/20 rounded-xl shadow-2xl pointer-events-auto text-xs text-slate-200 ${
         isDragging ? 'ring-1 ring-emerald-400/70' : ''
       }`}
       onPointerDown={(e) => e.stopPropagation()}
@@ -697,14 +695,11 @@ export const SideWorkspaceDock: React.FC<SideWorkspaceDockProps> = ({
                 <div className="text-[9.5px] uppercase tracking-wider font-semibold text-slate-400">
                   Walk · Plane · ISS Heights (Click = On / Off)
                 </div>
-                <div className="grid grid-cols-5 gap-1">
+                <div className="grid grid-cols-4 gap-1">
                   {TRAVEL_ALTITUDES.map((p) => {
                     const active =
-                      p.id === 'localDetail'
-                        ? snap.localGround.active
-                        : !snap.localGround.active &&
-                          snap.eyeView &&
-                          Math.abs(snap.agl - p.agl) < (p.agl >= 10000 ? 1500 : 120);
+                      snap.eyeView &&
+                      Math.abs(snap.agl - p.agl) < (p.agl >= 10000 ? 1500 : 120);
                     return (
                       <button
                         key={p.id}
@@ -717,13 +712,10 @@ export const SideWorkspaceDock: React.FC<SideWorkspaceDockProps> = ({
                         }}
                         className={`flex flex-col items-center justify-center gap-0.5 py-1 px-0.5 rounded border text-[9.5px] font-medium cursor-pointer transition-colors ${
                           active
-                            ? p.id === 'localDetail'
-                              ? 'bg-emerald-500 text-slate-950 border-emerald-300 font-semibold'
-                              : 'bg-amber-500 text-slate-950 border-amber-300 font-semibold'
+                            ? 'bg-amber-500 text-slate-950 border-amber-300 font-semibold'
                             : 'bg-slate-800/80 text-slate-200 border-slate-600/50 hover:border-amber-400/60'
                         }`}
                       >
-                        {p.id === 'localDetail' && <Mountain className="w-3 h-3 shrink-0" />}
                         {p.id === 'ground' && <Footprints className="w-3 h-3 shrink-0" />}
                         {p.id === 'lighthouse' && <LighthouseIcon className="w-3 h-3 shrink-0" />}
                         {p.id === 'airliner' && <Plane className="w-3 h-3 shrink-0" />}

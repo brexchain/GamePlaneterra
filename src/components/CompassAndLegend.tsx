@@ -216,7 +216,7 @@ export const CompassAndLegend: React.FC<CompassAndLegendProps> = ({
           onPointerDown={(e) => e.stopPropagation()}
         >
           {cupMinimized ? (
-            <div className="flex items-center gap-2 bg-[#0a101d]/90 backdrop-blur-md border border-amber-400/35 rounded-xl px-2.5 py-1.5 shadow-xl text-[11px] text-amber-200 font-semibold">
+            <div className="flex items-center gap-2 bg-[#0a101d]/94 border border-amber-400/35 rounded-xl px-2.5 py-1.5 shadow-xl text-[11px] text-amber-200 font-semibold">
               <span>Coffee-Cup Caustic</span>
               <div className="flex items-center gap-1">
                 <button
@@ -287,7 +287,7 @@ export const CompassAndLegend: React.FC<CompassAndLegendProps> = ({
       {/* Dynamic Legend */}
       {snap.layers.legend && (
         <div
-          className="hidden xl:block fixed bottom-[82px] right-3 z-10 w-[236px] bg-[#0a101d]/78 backdrop-blur-sm border border-slate-400/20 rounded-xl px-3 py-2.5 text-xs shadow-xl pointer-events-auto"
+          className="hidden xl:block fixed bottom-[82px] right-3 z-10 w-[236px] bg-[#0a101d]/92 border border-slate-400/20 rounded-xl px-3 py-2.5 text-xs shadow-xl pointer-events-auto"
           onPointerDown={(e) => e.stopPropagation()}
         >
           <div className="absolute top-1.5 right-1.5 flex items-center gap-1">
@@ -543,7 +543,7 @@ export const CompassAndLegend: React.FC<CompassAndLegendProps> = ({
               <span>Civil 0°</span>
             </div>
             <div className="text-[10.5px] text-amber-200/85 pt-0.5 border-t border-slate-700/50">
-              Deep darkened night sky &amp; horizon Dämmerung scatter · visible in Walk 0 m &amp; HD 28 m ground modes
+              Deep darkened night sky &amp; horizon Dämmerung scatter · visible in Walk 0 m &amp; Lighthouse modes
             </div>
           </div>
         )}

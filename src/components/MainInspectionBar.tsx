@@ -86,7 +86,6 @@ const VIEW_ALTITUDE_PRESETS: Array<{
   title: string;
   agl: number;
 }> = [
-  { id: 'localDetail', label: 'HD 28m', title: 'Detailed 28 m local ground explorer', agl: 28 },
   { id: 'ground', label: 'Walk 0m', title: 'Ground surface walk (0 m AGL)', agl: 0 },
   { id: 'lighthouse', label: '1 km', title: '1 km Lighthouse lookout height', agl: 1000 },
   { id: 'airliner', label: '10 km', title: 'Airliner altitude (10 km AGL)', agl: 10000 },
@@ -358,7 +357,7 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
             blurOnDone(e);
           }}
           onPointerDown={(e) => e.stopPropagation()}
-          className="inline-flex items-center gap-2 min-h-[36px] px-3 py-1 bg-[#0a101d]/88 backdrop-blur-xl border border-slate-400/25 rounded-full text-[11px] text-slate-200 hover:border-sky-400/60 shadow-lg pointer-events-auto cursor-pointer whitespace-nowrap max-w-[calc(100vw-16px)]"
+          className="inline-flex items-center gap-2 min-h-[36px] px-3 py-1 bg-[#0a101d]/94 border border-slate-400/25 rounded-xl text-[11px] text-slate-200 hover:border-sky-400/60 shadow-lg pointer-events-auto cursor-pointer whitespace-nowrap max-w-[calc(100vw-16px)]"
         >
           <LighthouseIcon className="w-3.5 h-3.5 text-amber-300 shrink-0" />
           <span className="text-amber-200 font-semibold truncate max-w-[110px]">
@@ -383,7 +382,7 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
       <div className="fixed top-2 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5 pointer-events-none">
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="inline-flex items-center gap-1.5 min-h-[38px] pl-3 pr-1.5 py-1 bg-[#0a101d]/88 backdrop-blur-xl border border-slate-400/28 rounded-full text-[11px] text-slate-200 shadow-lg pointer-events-auto whitespace-nowrap max-w-[calc(100vw-16px)]"
+          className="inline-flex items-center gap-1.5 min-h-[38px] pl-3 pr-1.5 py-1 bg-[#0a101d]/94 border border-slate-400/28 rounded-xl text-[11px] text-slate-200 shadow-lg pointer-events-auto whitespace-nowrap max-w-[calc(100vw-16px)]"
         >
           <LighthouseIcon className="w-3.5 h-3.5 text-amber-300 shrink-0" />
           <span className="text-amber-200 font-semibold truncate max-w-[110px]">
@@ -446,7 +445,7 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
           className="relative flex flex-col items-start pointer-events-auto"
           onPointerDown={(e) => e.stopPropagation()}
         >
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 min-h-[38px] bg-[#0a101d]/88 backdrop-blur-xl border border-slate-400/22 rounded-full shadow-xl max-w-[calc(100vw-16px)]">
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 min-h-[38px] bg-[#0a101d]/94 border border-slate-400/22 rounded-xl shadow-xl max-w-[calc(100vw-16px)]">
             <button
               type="button"
               title={snap.globeMode ? 'Switch to Flat Earth plane view' : 'Switch to 3D Globus view'}
@@ -504,7 +503,7 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
 
           {/* Searchable Quick-Jump Dropdown */}
           {jumpOpen && (
-            <div className="mt-1.5 w-[min(320px,calc(100vw-20px))] bg-[#0a101d]/95 backdrop-blur-xl border border-slate-400/25 rounded-2xl shadow-2xl overflow-hidden text-xs">
+            <div className="mt-1.5 w-[min(320px,calc(100vw-20px))] bg-[#0a101d]/96 border border-slate-400/25 rounded-2xl shadow-2xl overflow-hidden text-xs">
               <div className="flex items-center gap-2 px-3 py-2 border-b border-slate-700/60">
                 <Search className="w-3.5 h-3.5 text-sky-300 shrink-0" />
                 <input
@@ -580,7 +579,7 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
           className="relative flex flex-col items-end pointer-events-auto ml-auto"
           onPointerDown={(e) => e.stopPropagation()}
         >
-          <div className="inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1 min-h-[38px] bg-[#0a101d]/88 backdrop-blur-xl border border-slate-400/22 rounded-full shadow-xl max-w-[calc(100vw-16px)] text-[11px]">
+          <div className="inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1 min-h-[38px] bg-[#0a101d]/94 border border-slate-400/22 rounded-xl shadow-xl max-w-[calc(100vw-16px)] text-[11px]">
             {/* Location + Lighthouse toggle */}
             <button
               type="button"
@@ -726,7 +725,7 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
 
           {/* Expanded Telemetry Details Card */}
           {telemetryExpanded && (
-            <div className="mt-1.5 w-[min(340px,calc(100vw-20px))] bg-[#0a101d]/94 backdrop-blur-xl border border-slate-400/25 rounded-2xl p-3 shadow-2xl space-y-2 text-[11px] text-slate-300 z-40">
+            <div className="mt-1.5 w-[min(340px,calc(100vw-20px))] bg-[#0a101d]/96 border border-slate-400/25 rounded-2xl p-3 shadow-2xl space-y-2 text-[11px] text-slate-300 z-40">
               <div className="flex items-center justify-between gap-2">
                 <div className="inline-flex items-center gap-1.5 font-bold text-sm text-amber-200 truncate">
                   {renderWeatherIcon(wx, snap.obsSunAlt, 'w-4 h-4')}
@@ -830,7 +829,7 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
               blurOnDone(e);
             }}
             onPointerDown={(e) => e.stopPropagation()}
-            className="pointer-events-auto inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#0a101d]/88 backdrop-blur-xl border border-slate-400/25 text-[10.5px] font-semibold text-slate-200 hover:border-amber-400/60 shadow-lg cursor-pointer"
+            className="pointer-events-auto inline-flex items-center gap-2 px-3 py-1 rounded-xl bg-[#0a101d]/94 border border-slate-400/25 text-[10.5px] font-semibold text-slate-200 hover:border-amber-400/60 shadow-lg cursor-pointer"
           >
             <span className="text-amber-300">Views</span>
             <span className="text-slate-600">|</span>
@@ -844,7 +843,7 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
           className="pointer-events-auto w-full flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"
         >
           {/* VIEWS Strip (Amber Accent Capsule) */}
-          <div className="inline-flex items-center gap-1 px-1.5 py-1 rounded-xl bg-[#0d1425]/90 backdrop-blur-xl border border-amber-400/45 shadow-lg shrink-0">
+          <div className="inline-flex items-center gap-1 px-1.5 py-1 rounded-xl bg-[#0d1425]/94 border border-amber-400/45 shadow-lg shrink-0">
             <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-500/20 border border-amber-400/55 text-[10px] font-extrabold tracking-wider uppercase text-amber-200 shrink-0 select-none">
               <LighthouseIcon className="w-3 h-3 text-amber-300" />
               Views
@@ -869,11 +868,8 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
 
             {VIEW_ALTITUDE_PRESETS.map((p) => {
               const active =
-                p.id === 'localDetail'
-                  ? snap.localGround.active
-                  : !snap.localGround.active &&
-                    snap.eyeView &&
-                    Math.abs(snap.agl - p.agl) < (p.agl >= 10000 ? 1500 : 120);
+                snap.eyeView &&
+                Math.abs(snap.agl - p.agl) < (p.agl >= 10000 ? 1500 : 120);
               return (
                 <button
                   key={p.id}
@@ -886,13 +882,10 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
                   }}
                   className={`inline-flex items-center gap-1 min-h-[30px] px-2 py-1 rounded-lg border text-[10.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
                     active
-                      ? p.id === 'localDetail'
-                        ? 'bg-emerald-500 text-slate-950 border-emerald-300'
-                        : 'bg-amber-500 text-slate-950 border-amber-300'
+                      ? 'bg-amber-500 text-slate-950 border-amber-300'
                       : 'bg-slate-800/80 text-slate-200 border-slate-600/50 hover:border-amber-400/60'
                   }`}
                 >
-                  {p.id === 'localDetail' && <Mountain className="w-3 h-3 shrink-0" />}
                   {p.id === 'ground' && <Footprints className="w-3 h-3 shrink-0" />}
                   {p.id === 'lighthouse' && <LighthouseIcon className="w-3 h-3 shrink-0" />}
                   {p.id === 'airliner' && <Plane className="w-3 h-3 shrink-0" />}
@@ -974,7 +967,7 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
           </div>
 
           {/* INSPECT Strip (Emerald Accent Capsule) */}
-          <div className="inline-flex items-center gap-1 px-1.5 py-1 rounded-xl bg-[#071620]/90 backdrop-blur-xl border border-emerald-400/45 shadow-lg shrink-0">
+          <div className="inline-flex items-center gap-1 px-1.5 py-1 rounded-xl bg-[#071620]/94 border border-emerald-400/45 shadow-lg shrink-0">
             <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/55 text-[10px] font-extrabold tracking-wider uppercase text-emerald-200 shrink-0 select-none">
               <Eye className="w-3 h-3 text-emerald-300" />
               Inspect

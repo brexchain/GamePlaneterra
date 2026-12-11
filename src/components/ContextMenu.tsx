@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Anchor,
+  Bus,
   Cable,
   Check,
   ChevronLeft,
@@ -138,7 +139,6 @@ interface ContextMenuProps {
   onInspectBottomCables: () => void;
   onToggleRuler: () => void;
   onFocusIssOverview: (subject: 'flights' | 'yachts' | 'iss' | 'cables' | 'weather' | 'disasters') => void;
-  onInspectPointHd: (lat: number, lon: number) => void;
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
   onZenMode: () => void;
@@ -178,7 +178,6 @@ const EYE_ALT_PRESETS: Array<{
   title: string;
   agl: number;
 }> = [
-  { id: 'localDetail', label: 'HD 28m', title: 'Most Detailed Ground View (~28 m Terrain & Rivers)', agl: 28 },
   { id: 'ground', label: 'Walk 0m', title: 'Ground Walk (0 m AGL)', agl: 0 },
   { id: 'lighthouse', label: '1 km', title: 'Lighthouse Height (1,000 m AGL)', agl: 1000 },
   { id: 'airliner', label: '10 km', title: 'Plane View (10 km AGL)', agl: 10000 },
@@ -326,7 +325,6 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   onInspectBottomCables,
   onToggleRuler,
   onFocusIssOverview,
-  onInspectPointHd,
   isFullscreen,
   onToggleFullscreen,
   onZenMode,
@@ -629,14 +627,11 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
             <div className="text-[10px] uppercase tracking-wider font-semibold text-slate-400">
               Walk · Plane · ISS Travel Views
             </div>
-            <div className="grid grid-cols-5 gap-1">
+            <div className="grid grid-cols-4 gap-1">
               {EYE_ALT_PRESETS.map((p) => {
                 const active =
-                  p.id === 'localDetail'
-                    ? snap.localGround.active
-                    : !snap.localGround.active &&
-                      snap.eyeView &&
-                      Math.abs(snap.agl - p.agl) < (p.agl >= 10000 ? 1500 : 120);
+                  snap.eyeView &&
+                  Math.abs(snap.agl - p.agl) < (p.agl >= 10000 ? 1500 : 120);
                 return (
                   <button
                     key={p.id}
@@ -645,13 +640,10 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                     onClick={() => onToggleEyeAltitudePreset(p.id)}
                     className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-0.5 rounded text-[9.5px] font-medium border cursor-pointer ${
                       active
-                        ? p.id === 'localDetail'
-                          ? 'bg-emerald-500 text-slate-950 border-emerald-300 font-semibold'
-                          : 'bg-amber-500 text-slate-950 border-amber-300 font-semibold'
+                        ? 'bg-amber-500 text-slate-950 border-amber-300 font-semibold'
                         : 'bg-slate-900/75 text-slate-200 border-slate-700/60 hover:border-amber-400/60'
                     }`}
                   >
-                    {p.id === 'localDetail' && <Mountain className="w-3 h-3 shrink-0" />}
                     {p.id === 'ground' && <Footprints className="w-3 h-3 shrink-0" />}
                     {p.id === 'lighthouse' && <LighthouseIcon className="w-3 h-3 shrink-0" />}
                     {p.id === 'airliner' && <Plane className="w-3 h-3 shrink-0" />}
@@ -1106,7 +1098,36 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                       : 'bg-slate-900/75 border-slate-700/60 text-slate-200 hover:border-amber-400/50'
                   }`}
                 >
-                  <span className="text-[10.5px] truncate">{track.title}</span>
+                  <span className="inline-flex items-center gap-1.5 text-[10.5px] truncate">
+                    {track.id === 'tropics-bus' && (
+                      <Bus className="w-3 h-3 text-rose-300 shrink-0" />
+                    )}
+                    {track.id === 'analemma-africa' && (
+                      <Plane className="w-3 h-3 text-amber-300 shrink-0" />
+                    )}
+                    {track.id === 'eclipse-chase' && (
+                      <Sun className="w-3 h-3 text-purple-300 shrink-0" />
+                    )}
+                    {track.id === 'antarctica-circle' && (
+                      <Mountain className="w-3 h-3 text-amber-300 shrink-0" />
+                    )}
+                    {track.id === 'continent-circle' && (
+                      <Globe2 className="w-3 h-3 text-emerald-300 shrink-0" />
+                    )}
+                    {track.id === 'subsea-trenches' && (
+                      <Waves className="w-3 h-3 text-purple-300 shrink-0" />
+                    )}
+                    {track.id === 'telecom-cables' && (
+                      <Cable className="w-3 h-3 text-cyan-300 shrink-0" />
+                    )}
+                    {track.id === 'yacht-current' && (
+                      <Anchor className="w-3 h-3 text-teal-300 shrink-0" />
+                    )}
+                    {track.id === 'iss-orbit' && (
+                      <Orbit className="w-3 h-3 text-sky-300 shrink-0" />
+                    )}
+                    <span className="truncate">{track.title}</span>
+                  </span>
                   {isLive ? (
                     <span className="text-[9.5px] text-emerald-300 font-bold shrink-0">Active</span>
                   ) : (
@@ -1117,6 +1138,39 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                 </button>
               );
             })}
+          </div>
+
+          <div className="grid grid-cols-3 gap-1">
+            {(
+              [
+                ['equator-tour', 'Equator 0°', 'tropics-bus'],
+                ['cancer-tour', 'Cancer 23°N', 'tropics-bus'],
+                ['capricorn-tour', 'Capricorn 23°S', 'tropics-bus'],
+                ['africa-analemma-plane', 'Africa Analemma', 'analemma-africa'],
+                ['eclipse-2027-luxor', '2027 Eclipse', 'eclipse-chase'],
+                ['greenland-circle', 'Greenland', 'continent-circle'],
+              ] as Array<[string, string, RaceTrackId]>
+            ).map(([routeId, label, tKind]) => (
+              <button
+                key={routeId}
+                type="button"
+                onClick={() => {
+                  onStartRace(tKind, routeId);
+                  onClose();
+                }}
+                className={`px-1.5 py-1 rounded border text-[10px] font-semibold cursor-pointer truncate ${
+                  tKind === 'tropics-bus'
+                    ? 'bg-rose-500/15 hover:bg-rose-500/30 border-rose-400/50 text-rose-200'
+                    : tKind === 'eclipse-chase'
+                      ? 'bg-purple-500/15 hover:bg-purple-500/30 border-purple-400/50 text-purple-200'
+                      : tKind === 'analemma-africa'
+                        ? 'bg-amber-500/15 hover:bg-amber-500/30 border-amber-400/50 text-amber-200'
+                        : 'bg-emerald-500/15 hover:bg-emerald-500/30 border-emerald-400/50 text-emerald-200'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
           </div>
 
           <div className="space-y-1.5 p-2 rounded-lg bg-slate-900/75 border border-slate-700/55">
@@ -1145,9 +1199,11 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                 onChange={(e) => onSetRaceCameraMode(e.target.value as RaceCameraMode)}
                 className="bg-slate-950 text-slate-100 border border-slate-600/70 rounded px-1.5 py-1 text-[10px] cursor-pointer"
               >
-                <option value="chase15m">Elevated Chase</option>
+                <option value="high10km">10 km Panoramic</option>
+                <option value="chase15m">Chase View</option>
                 <option value="spotter">Wide Continent</option>
-                <option value="cockpit">Cockpit / Periscope</option>
+                <option value="moon">Moon Orbit View</option>
+                <option value="cockpit">Open-Deck / Cockpit</option>
                 <option value="overhead">Plane Overview</option>
               </select>
 
@@ -1751,7 +1807,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
           width: menuW,
           ...dragStyle,
         }}
-        className={`fixed max-h-[calc(100vh-20px)] overflow-y-auto drawer-scroll bg-[#0a101d]/92 backdrop-blur-md border border-slate-400/25 rounded-xl shadow-2xl text-xs text-slate-200 pointer-events-auto ${
+        className={`fixed max-h-[calc(100vh-20px)] overflow-y-auto drawer-scroll bg-[#0a101d]/95 border border-slate-400/25 rounded-xl shadow-2xl text-xs text-slate-200 pointer-events-auto ${
           isDragging ? 'ring-1 ring-sky-400/75' : ''
         }`}
         onPointerDown={(e) => e.stopPropagation()}
@@ -1759,7 +1815,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
         {/* Sticky Draggable Header + Minimize & Red X */}
         <div
           {...dragHandleProps}
-          className="sticky top-0 z-10 bg-[#0a101d]/95 backdrop-blur-md border-b border-slate-400/20 px-3 py-2 pr-14 cursor-grab active:cursor-grabbing select-none"
+          className="sticky top-0 z-10 bg-[#0a101d]/98 border-b border-slate-400/20 px-3 py-2 pr-14 cursor-grab active:cursor-grabbing select-none"
         >
           <div className="flex items-center justify-between gap-2">
             {isMobile && activeFlyout ? (
@@ -1821,30 +1877,17 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                 </div>
                 {menu.hitValid && (
                   <>
-                    <div className="grid grid-cols-2 gap-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onMoveLighthouse(menu.u, menu.v);
-                          onClose();
-                        }}
-                        className="flex items-center justify-center gap-1 px-1.5 py-1 rounded bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-amber-200 text-[10.5px] font-medium cursor-pointer truncate"
-                      >
-                        <MapPin className="w-3 h-3 shrink-0" />
-                        Set NPC Here
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onInspectPointHd(menu.lat, menu.lon);
-                          onClose();
-                        }}
-                        className="flex items-center justify-center gap-1 px-1.5 py-1 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 text-emerald-200 text-[10.5px] font-medium cursor-pointer truncate"
-                      >
-                        <Mountain className="w-3 h-3 shrink-0" />
-                        HD 28m Here
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onMoveLighthouse(menu.u, menu.v);
+                        onClose();
+                      }}
+                      className="w-full flex items-center justify-center gap-1.5 px-2 py-1.5 rounded bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-amber-200 text-[10.5px] font-medium cursor-pointer"
+                    >
+                      <MapPin className="w-3 h-3 shrink-0" />
+                      Set Lighthouse / NPC Here
+                    </button>
                     <div className="grid grid-cols-3 gap-1">
                       <button
                         type="button"
@@ -2152,7 +2195,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                   1-Min Geography Race
                 </span>
                 <span className="inline-flex items-center gap-1 text-[10px]">
-                  {snap.race.active ? 'Live' : '5 Tracks'}
+                  {snap.race.active ? 'Live' : `${RACE_TRACK_METAS.length} Tracks`}
                   <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
                 </span>
               </button>
@@ -2324,10 +2367,10 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
             width: flyoutW,
             transform: dragStyle?.transform,
           }}
-          className="fixed max-h-[calc(100vh-20px)] overflow-y-auto drawer-scroll bg-[#0a101d]/94 backdrop-blur-md border border-slate-400/25 rounded-xl shadow-2xl text-xs text-slate-200 pointer-events-auto"
+          className="fixed max-h-[calc(100vh-20px)] overflow-y-auto drawer-scroll bg-[#0a101d]/95 border border-slate-400/25 rounded-xl shadow-2xl text-xs text-slate-200 pointer-events-auto"
           onPointerDown={(e) => e.stopPropagation()}
         >
-          <div className="sticky top-0 z-10 flex items-center justify-between gap-2 px-3 py-2 bg-[#0a101d]/96 backdrop-blur-md border-b border-slate-400/20">
+          <div className="sticky top-0 z-10 flex items-center justify-between gap-2 px-3 py-2 bg-[#0a101d]/98 border-b border-slate-400/20">
             <span className="inline-flex items-center gap-1.5 font-semibold text-slate-100 truncate">
               <Layers className="w-3.5 h-3.5 text-sky-300 shrink-0" />
               <span className="truncate">{FLYOUT_TITLES[activeFlyout]}</span>

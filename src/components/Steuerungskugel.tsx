@@ -1,23 +1,43 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Anchor,
-  ArrowDown,
-  ArrowUp,
+  Bus,
   Cable,
   Compass,
+  Flag,
+  Globe2,
   Maximize2,
   Minus,
+  Mountain,
   Move,
   Orbit,
   Plane,
+  RefreshCw,
   RotateCcw,
   RotateCw,
+  Sun,
   X,
 } from 'lucide-react';
 import { useDraggablePanel } from '../hooks/useDraggablePanel';
-import { EngineSnapshot, SphereControlMode, WasdTarget } from '../types/earth';
+import { EngineSnapshot, RaceTrackId, SphereControlMode, WasdTarget } from '../types/earth';
 
 type CraftPresetSubject = 'flights' | 'yachts' | 'iss' | 'cables';
+
+const KUGEL_ORBIT_CYCLE: Array<{
+  trackId: RaceTrackId;
+  subRouteId: string;
+  label: string;
+}> = [
+  { trackId: 'tropics-bus', subRouteId: 'equator-tour', label: 'Eq 0°' },
+  { trackId: 'tropics-bus', subRouteId: 'cancer-tour', label: '23°N' },
+  { trackId: 'tropics-bus', subRouteId: 'capricorn-tour', label: '23°S' },
+  { trackId: 'tropics-bus', subRouteId: 'triple-belt-grand', label: '3-Belt' },
+  { trackId: 'analemma-africa', subRouteId: 'africa-analemma-plane', label: 'Analemma' },
+  { trackId: 'eclipse-chase', subRouteId: 'eclipse-2027-luxor', label: 'Eclipse' },
+  { trackId: 'antarctica-circle', subRouteId: 'antarctica-665', label: 'Antarc' },
+  { trackId: 'continent-circle', subRouteId: 'greenland-circle', label: 'Greenld' },
+  { trackId: 'continent-circle', subRouteId: 'new-zealand-circle', label: 'NZ' },
+];
 
 interface SteuerungskugelProps {
   open: boolean;
@@ -36,6 +56,8 @@ interface SteuerungskugelProps {
   onRotateStep?: (deg: number) => void;
   onSetWasdTarget?: (target: WasdTarget) => void;
   onFocusIssOverview?: (subject: CraftPresetSubject) => void;
+  onStartRace?: (trackId: RaceTrackId, subRouteId?: string) => void;
+  onFastSwapOrbit?: (trackId: RaceTrackId, subRouteId?: string) => void;
   onResetTop?: () => void;
 }
 
@@ -93,10 +115,13 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
   onRotateStep,
   onSetWasdTarget,
   onFocusIssOverview,
+  onStartRace,
+  onFastSwapOrbit,
   onResetTop,
 }) => {
   const [minimized, setMinimized] = useState(false);
-  const [controlMode, setControlMode] = useState<SphereControlMode>('auto');
+  const [controlMode, setControlMode] = useState<SphereControlMode>('move');
+  const [kugelTab, setKugelTab] = useState<'races' | 'crafts'>('races');
   const [speedMult, setSpeedMult] = useState<1 | 3 | 8>(1);
 
   const [rotAngles, setRotAngles] = useState({ yaw: 0.35, pitch: 0.42, roll: 0 });
@@ -108,7 +133,11 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
   const [compassDragging, setCompassDragging] = useState(false);
 
   const sphereDraggingRef = useRef(false);
-  const zDraggingRef = useRef(false);
+  const sliderDraggingRef = useRef<{ x: boolean; y: boolean; z: boolean }>({
+    x: false,
+    y: false,
+    z: false,
+  });
   const compassDraggingRef = useRef(false);
   const compassStateRef = useRef<{
     cx: number;
@@ -123,7 +152,6 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
     cy: 0,
     radius: 44,
   });
-  const zOriginRef = useRef<{ top: number; height: number }>({ top: 0, height: 96 });
   const vecRef = useRef({ x: 0, y: 0, z: 0 });
   const modeRef = useRef<SphereControlMode>(controlMode);
   const speedRef = useRef<number>(speedMult);
@@ -145,9 +173,13 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
       const dt = Math.min(0.05, Math.max(0.005, (now - lastTs) / 1000));
       lastTs = now;
       const v = vecRef.current;
+      const anySliderActive =
+        sliderDraggingRef.current.x ||
+        sliderDraggingRef.current.y ||
+        sliderDraggingRef.current.z;
       const active =
         sphereDraggingRef.current ||
-        zDraggingRef.current ||
+        anySliderActive ||
         Math.abs(v.x) > 0.015 ||
         Math.abs(v.y) > 0.015 ||
         Math.abs(v.z) > 0.015;
@@ -155,13 +187,13 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
       if (active) {
         applyRef.current(v.x, v.y, v.z, modeRef.current, speedRef.current, dt);
         setRotAngles((prev) => ({
-          yaw: prev.yaw + v.x * 2.8 * dt,
-          pitch: prev.pitch + v.y * 2.4 * dt,
-          roll: prev.roll + v.z * 1.4 * dt,
+          yaw: prev.yaw + v.x * 2.4 * dt,
+          pitch: prev.pitch + v.y * 2.1 * dt,
+          roll: 0,
         }));
       }
 
-      if (sphereDraggingRef.current || zDraggingRef.current) {
+      if (sphereDraggingRef.current || anySliderActive) {
         rafId = requestAnimationFrame(step);
       } else if (
         Math.abs(v.x) > 0.005 ||
@@ -299,40 +331,23 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
     }
   }, []);
 
-  const handleZPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    e.stopPropagation();
-    e.currentTarget.setPointerCapture(e.pointerId);
-    const rect = e.currentTarget.getBoundingClientRect();
-    zOriginRef.current = { top: rect.top, height: rect.height };
-    zDraggingRef.current = true;
-    const rel = ((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 - 1;
-    const nz = Math.max(-1, Math.min(1, -rel));
-    vecRef.current = { ...vecRef.current, z: nz };
+  const kickSliderAxis = useCallback((axis: 'x' | 'y' | 'z', value: number, hold: boolean) => {
+    sliderDraggingRef.current[axis] = hold;
+    vecRef.current = { ...vecRef.current, [axis]: Math.max(-1, Math.min(1, value)) };
     setVecXYZ({ ...vecRef.current });
     kickLoopRef.current();
   }, []);
 
-  const handleZPointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    if (!zDraggingRef.current) return;
-    e.stopPropagation();
-    const { top, height } = zOriginRef.current;
-    const rel = ((e.clientY - top) / Math.max(1, height)) * 2 - 1;
-    const nz = Math.max(-1, Math.min(1, -rel));
-    vecRef.current = { ...vecRef.current, z: nz };
-    setVecXYZ({ ...vecRef.current });
+  const releaseSliderAxis = useCallback((axis: 'x' | 'y' | 'z') => {
+    sliderDraggingRef.current[axis] = false;
+    kickLoopRef.current();
   }, []);
 
-  const handleZPointerUp = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    if (!zDraggingRef.current) return;
-    e.stopPropagation();
-    zDraggingRef.current = false;
-    try {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    } catch {
-      // Ignore if capture already lost
-    }
-    kickLoopRef.current();
+  const nudgeAxisStep = useCallback((axis: 'x' | 'y' | 'z', dir: -1 | 1) => {
+    const dx = axis === 'x' ? dir * 0.65 : 0;
+    const dy = axis === 'y' ? dir * 0.65 : 0;
+    const dz = axis === 'z' ? dir * 0.65 : 0;
+    applyRef.current(dx, dy, dz, modeRef.current, speedRef.current, 0.06);
   }, []);
 
   const rings = useMemo(() => {
@@ -372,19 +387,11 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
   };
 
   const resolvedLabel =
-    controlMode !== 'auto'
-      ? controlMode === 'move'
-        ? 'NPC / Pan XY + Alt Z'
-        : controlMode === 'orbit'
-          ? 'Orbit Spin + Zoom Z'
-          : '360° Look + Zoom Z'
-      : snap.wasdTarget === 'map'
-        ? 'Auto: Map Pan XYZ'
-        : snap.flight.cockpitView || snap.yacht.bowView || snap.iss.cockpitView
-          ? 'Auto: Cockpit Look'
-          : snap.eyeView || snap.localGround.active
-            ? 'Auto: Walk/Fly XYZ'
-            : 'Auto: Orbit XYZ';
+    controlMode === 'move'
+      ? snap.wasdTarget === 'lighthouse'
+        ? 'Move NPC (XY) + Height (Z)'
+        : 'Move Map (XY) + Zoom (Z)'
+      : 'Turn View (XY) + Zoom (Z)';
 
   const cardinals: Array<{ key: 'N' | 'E' | 'S' | 'W'; angleDeg: number; accent: boolean }> = [
     { key: 'N', angleDeg: 0, accent: true },
@@ -394,13 +401,13 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
   ];
 
   const coreSvg = (
-    <div className="flex items-center gap-2 select-none">
-      {/* Rotatable Compass Ring Bezel surrounding the 3D XYZ Steuerungskugel */}
+    <div className="flex flex-col items-center gap-2 w-full select-none">
+      {/* Compass Ring + 2-Movement (X & Y) Crystal Ball */}
       <div
         role="slider"
-        aria-label="Compass ring bezel around Steuerungskugel"
+        aria-label="Compass ring bezel around 2-axis Steuerungskugel"
         aria-valuetext={`${Math.round(snap.camRotDeg)} degrees`}
-        title="Drag compass ring to turn map azimuth (N/E/S/W)"
+        title="Click N/E/S/W or drag ring to rotate heading · Drag center ball in X/Y"
         onPointerDown={handleCompassPointerDown}
         onPointerMove={handleCompassPointerMove}
         onPointerUp={handleCompassPointerUp}
@@ -409,7 +416,7 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
         className={`relative touch-none rounded-full flex items-center justify-center shrink-0 cursor-grab active:cursor-grabbing ${
           compassDragging
             ? 'bg-amber-500/15 ring-2 ring-amber-400/80 shadow-[0_0_24px_rgba(251,191,36,0.3)]'
-            : 'bg-slate-950/85 ring-1 ring-amber-400/35 shadow-[0_0_22px_rgba(56,189,248,0.18)]'
+            : 'bg-slate-950/90 ring-1 ring-amber-400/35 shadow-[0_0_18px_rgba(56,189,248,0.16)]'
         }`}
       >
         {/* Fixed top-index pointer chevron */}
@@ -418,7 +425,7 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
           className="absolute -top-0.5 left-1/2 -translate-x-1/2 w-0 h-0 border-l-[4px] border-r-[4px] border-t-[6px] border-l-transparent border-r-transparent border-t-amber-300 z-20 pointer-events-none"
         />
 
-        {/* Rotating Degree Ticks & N / E / S / W Markers */}
+        {/* Rotating Degree Ticks */}
         <svg
           viewBox={`-${ringBoxPx / 2} -${ringBoxPx / 2} ${ringBoxPx} ${ringBoxPx}`}
           className="absolute inset-0 w-full h-full pointer-events-none"
@@ -490,10 +497,10 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
           );
         })}
 
-        {/* Inner 3D Steuerungskugel Crystal Sphere (X & Y Axes) */}
+        {/* Inner 2-Movement Ball (Strictly X & Y: Left/Right + Forward/Back) */}
         <div
           role="slider"
-          aria-label="3D Steuerungskugel X and Y axes control sphere"
+          aria-label="2-movement control sphere for X and Y movement"
           aria-valuetext={`X ${vecXYZ.x.toFixed(2)}, Y ${vecXYZ.y.toFixed(2)}`}
           onPointerDown={handleSpherePointerDown}
           onPointerMove={handleSpherePointerMove}
@@ -527,7 +534,7 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
               strokeWidth={1.3}
             />
 
-            {rings.map((ring, idx) => {
+            {rings.slice(0, 3).map((ring, idx) => {
               const frontSegs: string[] = [];
               const backSegs: string[] = [];
               for (let i = 0; i < ring.pts.length - 1; i++) {
@@ -544,7 +551,7 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
                       d={backSegs.join(' ')}
                       fill="none"
                       stroke={ring.color}
-                      strokeOpacity={0.28}
+                      strokeOpacity={0.24}
                       strokeWidth={ring.width * 0.85}
                       strokeDasharray="2 2"
                     />
@@ -554,7 +561,7 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
                       d={frontSegs.join(' ')}
                       fill="none"
                       stroke={ring.color}
-                      strokeOpacity={0.95}
+                      strokeOpacity={0.9}
                       strokeWidth={ring.width}
                     />
                   )}
@@ -562,13 +569,14 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
               );
             })}
 
+            {/* Clear 2-Axis Crosshair (X horizontal, Y vertical) */}
             <line
               x1={axisTips.xNeg.x}
               y1={axisTips.xNeg.y}
               x2={axisTips.xPos.x}
               y2={axisTips.xPos.y}
               stroke="#fb7185"
-              strokeWidth={1.5}
+              strokeWidth={1.6}
               strokeOpacity={0.85}
             />
             <line
@@ -577,50 +585,15 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
               x2={axisTips.yPos.x}
               y2={axisTips.yPos.y}
               stroke="#34d399"
-              strokeWidth={1.5}
-              strokeOpacity={0.85}
-            />
-            <line
-              x1={axisTips.zNeg.x}
-              y1={axisTips.zNeg.y}
-              x2={axisTips.zPos.x}
-              y2={axisTips.zPos.y}
-              stroke="#38bdf8"
-              strokeWidth={1.5}
+              strokeWidth={1.6}
               strokeOpacity={0.85}
             />
 
-            <circle cx={axisTips.xPos.x} cy={axisTips.xPos.y} r={3} fill="#fb7185" />
-            <text
-              x={axisTips.xPos.x + (axisTips.xPos.x >= 0 ? 4 : -8)}
-              y={axisTips.xPos.y + 3}
-              fontSize="6.5"
-              fontWeight="700"
-              fill="#fda4af"
-            >
+            <text x={radiusPx - 9} y={3} fontSize="7" fontWeight="800" fill="#fda4af">
               X
             </text>
-
-            <circle cx={axisTips.yPos.x} cy={axisTips.yPos.y} r={3} fill="#34d399" />
-            <text
-              x={axisTips.yPos.x - 2}
-              y={axisTips.yPos.y - 4}
-              fontSize="6.5"
-              fontWeight="700"
-              fill="#6ee7b7"
-            >
+            <text x={-3} y={-radiusPx + 10} fontSize="7" fontWeight="800" fill="#6ee7b7">
               Y
-            </text>
-
-            <circle cx={axisTips.zPos.x} cy={axisTips.zPos.y} r={3} fill="#38bdf8" />
-            <text
-              x={axisTips.zPos.x + 3.5}
-              y={axisTips.zPos.y + 3}
-              fontSize="6.5"
-              fontWeight="700"
-              fill="#7dd3fc"
-            >
-              Z
             </text>
 
             <circle
@@ -632,64 +605,88 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
             <circle
               cx={vecXYZ.x * (radiusPx * 0.65)}
               cy={-vecXYZ.y * (radiusPx * 0.65)}
-              r={3.5}
+              r={3.8}
               fill="#fbbf24"
               stroke="#ffffff"
-              strokeWidth={1}
-            />
-
-            <ellipse
-              cx={-radiusPx * 0.34}
-              cy={-radiusPx * 0.38}
-              rx={radiusPx * 0.28}
-              ry={radiusPx * 0.14}
-              transform={`rotate(-28 ${-radiusPx * 0.34} ${-radiusPx * 0.38})`}
-              fill="rgba(255, 255, 255, 0.22)"
+              strokeWidth={1.1}
             />
           </svg>
         </div>
       </div>
 
-      {/* Dedicated Vertical Z-Axis Column (Altitude Climb / Descent or Zoom) */}
-      <div className="flex flex-col items-center gap-1">
-        <span className="text-[9.5px] font-bold font-mono-tabular text-sky-300">+Z</span>
-        <div
-          role="slider"
-          aria-label="3D Z-axis elevation and zoom thruster"
-          aria-valuetext={`Z ${vecXYZ.z.toFixed(2)}`}
-          title="Drag vertically for Z axis (Climb / Descend or Zoom)"
-          onPointerDown={handleZPointerDown}
-          onPointerMove={handleZPointerMove}
-          onPointerUp={handleZPointerUp}
-          onPointerCancel={handleZPointerUp}
-          className={`relative touch-none cursor-ns-resize w-8 ${
-            isCompact ? 'h-[82px]' : 'h-[96px]'
-          } rounded-full bg-slate-900/95 border border-sky-400/45 flex items-center justify-center overflow-hidden shadow-inner`}
-        >
-          <div className="absolute left-1 right-1 top-1/2 h-px bg-slate-600/80" />
-          <div
-            className="absolute left-2 right-2 bg-sky-400/35 rounded-full transition-none"
-            style={{
-              top: vecXYZ.z >= 0 ? `${50 - vecXYZ.z * 42}%` : '50%',
-              height: `${Math.abs(vecXYZ.z) * 42}%`,
-            }}
-          />
-          <div
-            className="relative z-10 w-6 h-5 rounded-full bg-sky-400 border border-white/80 shadow flex items-center justify-center text-slate-950"
-            style={{
-              transform: `translateY(${(-vecXYZ.z * (isCompact ? 28 : 34)).toFixed(1)}px)`,
-            }}
-          >
-            {vecXYZ.z > 0.1 ? (
-              <ArrowUp className="w-3 h-3" />
-            ) : vecXYZ.z < -0.1 ? (
-              <ArrowDown className="w-3 h-3" />
-            ) : (
-              <span className="text-[8.5px] font-extrabold">Z</span>
-            )}
+      {/* Simple X / Y / Z Direct Move Sliders */}
+      <div className="w-full space-y-1.5 bg-slate-900/90 border border-slate-700/70 rounded-xl p-2">
+        {(
+          [
+            {
+              axis: 'x' as const,
+              label: 'X · Left / Right',
+              val: vecXYZ.x,
+              accent: 'accent-rose-400',
+              textCls: 'text-rose-300',
+            },
+            {
+              axis: 'y' as const,
+              label: 'Y · Back / Fwd',
+              val: vecXYZ.y,
+              accent: 'accent-emerald-400',
+              textCls: 'text-emerald-300',
+            },
+            {
+              axis: 'z' as const,
+              label: 'Z · Zoom / Elev',
+              val: vecXYZ.z,
+              accent: 'accent-sky-400',
+              textCls: 'text-sky-300',
+            },
+          ] as const
+        ).map((item) => (
+          <div key={item.axis} className="space-y-0.5">
+            <div className="flex items-center justify-between text-[9.5px]">
+              <span className={`font-bold ${item.textCls}`}>{item.label}</span>
+              <span className="font-mono-tabular text-slate-400">
+                {item.val >= 0 ? `+${item.val.toFixed(1)}` : item.val.toFixed(1)}
+              </span>
+            </div>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                aria-label={`Move ${item.axis.toUpperCase()} minus`}
+                onClick={() => nudgeAxisStep(item.axis, -1)}
+                className="w-5 h-5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600/70 text-[11px] font-bold text-slate-200 flex items-center justify-center cursor-pointer shrink-0"
+              >
+                -
+              </button>
+              <input
+                type="range"
+                aria-label={item.label}
+                min={-1}
+                max={1}
+                step={0.05}
+                value={item.val}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  kickSliderAxis(item.axis, Number(e.currentTarget.value), true);
+                }}
+                onChange={(e) => {
+                  kickSliderAxis(item.axis, Number(e.currentTarget.value), true);
+                }}
+                onPointerUp={() => releaseSliderAxis(item.axis)}
+                onPointerCancel={() => releaseSliderAxis(item.axis)}
+                onBlur={() => releaseSliderAxis(item.axis)}
+                className={`flex-1 h-1.5 cursor-pointer ${item.accent}`}
+              />
+              <button
+                type="button"
+                aria-label={`Move ${item.axis.toUpperCase()} plus`}
+                onClick={() => nudgeAxisStep(item.axis, 1)}
+                className="w-5 h-5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600/70 text-[11px] font-bold text-slate-200 flex items-center justify-center cursor-pointer shrink-0"
+              >
+                +
+              </button>
+            </div>
           </div>
-        </div>
-        <span className="text-[9.5px] font-bold font-mono-tabular text-amber-300">−Z</span>
+        ))}
       </div>
     </div>
   );
@@ -728,22 +725,20 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
 
   const controlsBody = (
     <div className="space-y-2">
-      {/* Mode Switch Row + Quick Map Pan Toggle */}
+      {/* Simple 2-mode switch: Move vs Turn + Map/NPC Target */}
       <div className="flex items-center gap-1">
-        <div className="grid grid-cols-4 flex-1 gap-0.5 bg-slate-900/80 p-0.5 rounded-lg border border-slate-700/60">
+        <div className="grid grid-cols-2 flex-1 gap-0.5 bg-slate-900/80 p-0.5 rounded-lg border border-slate-700/60">
           {(
             [
-              ['auto', 'Auto'],
               ['move', 'Move'],
-              ['orbit', 'Orbit'],
-              ['look', 'Look'],
+              ['orbit', 'Turn'],
             ] as const
           ).map(([m, lbl]) => (
             <button
               key={m}
               type="button"
               onClick={() => setControlMode(m)}
-              className={`py-1 rounded-md text-[9.5px] font-semibold cursor-pointer transition-colors ${
+              className={`py-1 rounded-md text-[10px] font-semibold cursor-pointer transition-colors ${
                 controlMode === m
                   ? 'bg-sky-500 text-slate-950'
                   : 'text-slate-300 hover:text-white'
@@ -757,7 +752,7 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
           <button
             type="button"
             aria-pressed={snap.wasdTarget === 'map'}
-            title="Switch between Map Pan and Lighthouse NPC steering"
+            title="Switch between Map and Lighthouse NPC"
             onClick={() =>
               onSetWasdTarget(snap.wasdTarget === 'map' ? 'lighthouse' : 'map')
             }
@@ -767,7 +762,7 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
                 : 'bg-slate-800/90 text-sky-200 border-slate-600/60 hover:border-amber-400'
             }`}
           >
-            {snap.wasdTarget === 'map' ? 'Map Pan' : 'NPC'}
+            {snap.wasdTarget === 'map' ? 'Map' : 'NPC'}
           </button>
         )}
       </div>
@@ -775,26 +770,255 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
       {/* Compass Ring + 3D Steuerungskugel + Z Thruster */}
       <div className="flex items-center justify-center">{coreSvg}</div>
 
-      {/* Craft Preset Shortcuts Ring-Bar: Flights · Yachts · ISS · Cables */}
-      {onFocusIssOverview && (
-        <div className="grid grid-cols-4 gap-1">
-          {craftPresets.map((cp) => (
-            <button
-              key={cp.id}
-              type="button"
-              aria-pressed={cp.active}
-              title={`Jump to ${cp.label} preset view`}
-              onClick={() => onFocusIssOverview(cp.id)}
-              className={`inline-flex items-center justify-center gap-0.5 py-1 px-1 rounded-md border text-[9px] font-semibold cursor-pointer transition-colors whitespace-nowrap ${
-                cp.active
-                  ? 'bg-cyan-500 text-slate-950 border-cyan-300'
-                  : 'bg-slate-900/85 text-slate-200 border-slate-700/60 hover:border-cyan-400'
-              }`}
-            >
-              {cp.icon}
-              <span>{cp.label}</span>
-            </button>
-          ))}
+      {/* Races / Crafts Tabs + Fast Orbit Swap Gimmick */}
+      {(onFocusIssOverview || onStartRace || onFastSwapOrbit) && (
+        <div className="space-y-1.5 pt-1 border-t border-slate-700/55">
+          <div className="flex items-center gap-1">
+            <div className="grid grid-cols-2 flex-1 gap-0.5 bg-slate-900/90 p-0.5 rounded-lg border border-slate-700/60">
+              <button
+                type="button"
+                onClick={() => setKugelTab('races')}
+                className={`inline-flex items-center justify-center gap-1 py-0.5 rounded text-[9.5px] font-semibold cursor-pointer ${
+                  kugelTab === 'races'
+                    ? 'bg-amber-500 text-slate-950'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <Flag className="w-2.5 h-2.5 shrink-0" />
+                <span>Races</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setKugelTab('crafts')}
+                className={`inline-flex items-center justify-center gap-1 py-0.5 rounded text-[9.5px] font-semibold cursor-pointer ${
+                  kugelTab === 'crafts'
+                    ? 'bg-cyan-500 text-slate-950'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <Plane className="w-2.5 h-2.5 shrink-0" />
+                <span>Crafts</span>
+              </button>
+            </div>
+
+            {kugelTab === 'races' && (onFastSwapOrbit || onStartRace) && (
+              <button
+                type="button"
+                title="Fast-swap next race orbit (Equator -> 23°N -> 23°S -> Analemma -> Eclipse)"
+                onClick={() => {
+                  const curIdx = KUGEL_ORBIT_CYCLE.findIndex(
+                    (o) =>
+                      o.trackId === snap.race.trackId &&
+                      o.subRouteId === snap.race.subRouteId
+                  );
+                  const next =
+                    KUGEL_ORBIT_CYCLE[(curIdx + 1) % KUGEL_ORBIT_CYCLE.length];
+                  if (snap.race.active && onFastSwapOrbit) {
+                    onFastSwapOrbit(next.trackId, next.subRouteId);
+                  } else if (onStartRace) {
+                    onStartRace(next.trackId, next.subRouteId);
+                  }
+                }}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/55 text-[9px] font-bold text-rose-200 cursor-pointer shrink-0"
+              >
+                <RefreshCw className="w-2.5 h-2.5 shrink-0" />
+                <span>Swap</span>
+              </button>
+            )}
+          </div>
+
+          {kugelTab === 'crafts' && onFocusIssOverview && (
+            <div className="grid grid-cols-4 gap-1">
+              {craftPresets.map((cp) => (
+                <button
+                  key={cp.id}
+                  type="button"
+                  aria-pressed={cp.active}
+                  title={`Jump to ${cp.label} preset view`}
+                  onClick={() => onFocusIssOverview(cp.id)}
+                  className={`inline-flex items-center justify-center gap-0.5 py-1 px-1 rounded-md border text-[9px] font-semibold cursor-pointer transition-colors whitespace-nowrap ${
+                    cp.active
+                      ? 'bg-cyan-500 text-slate-950 border-cyan-300'
+                      : 'bg-slate-900/85 text-slate-200 border-slate-700/60 hover:border-cyan-400'
+                  }`}
+                >
+                  {cp.icon}
+                  <span>{cp.label}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {kugelTab === 'races' && (onFastSwapOrbit || onStartRace) && (
+            <div className="space-y-1">
+              {/* Row 1: Equator / Tropics Fast Orbit Belt Bar */}
+              <div className="grid grid-cols-4 gap-1">
+                {(
+                  [
+                    ['tropics-bus', 'equator-tour', 'Eq 0°'],
+                    ['tropics-bus', 'cancer-tour', '23°N'],
+                    ['tropics-bus', 'capricorn-tour', '23°S'],
+                    ['tropics-bus', 'triple-belt-grand', '3-Belt'],
+                  ] as Array<[RaceTrackId, string, string]>
+                ).map(([tId, sId, label]) => {
+                  const isAct =
+                    snap.race.active &&
+                    snap.race.trackId === tId &&
+                    snap.race.subRouteId === sId;
+                  return (
+                    <button
+                      key={sId}
+                      type="button"
+                      title={`Jump / hot-swap to ${label} Bus Orbit`}
+                      onClick={() => {
+                        if (snap.race.active && onFastSwapOrbit) {
+                          onFastSwapOrbit(tId, sId);
+                        } else if (onStartRace) {
+                          onStartRace(tId, sId);
+                        }
+                      }}
+                      className={`inline-flex items-center justify-center gap-0.5 py-1 px-0.5 rounded border text-[9px] font-semibold cursor-pointer whitespace-nowrap ${
+                        isAct
+                          ? 'bg-rose-500 text-slate-950 border-rose-300'
+                          : 'bg-slate-900/85 text-rose-200 border-slate-700/60 hover:border-rose-400'
+                      }`}
+                    >
+                      <Bus className="w-2.5 h-2.5 shrink-0" />
+                      <span>{label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Row 2: Continents & Celestial Analemma / Eclipse Races */}
+              <div className="grid grid-cols-4 gap-1">
+                {(
+                  [
+                    {
+                      tId: 'antarctica-circle',
+                      sId: 'antarctica-665',
+                      label: 'Antarc',
+                      icon: <Mountain className="w-2.5 h-2.5 shrink-0" />,
+                    },
+                    {
+                      tId: 'continent-circle',
+                      sId: 'greenland-circle',
+                      label: 'Green',
+                      icon: <Globe2 className="w-2.5 h-2.5 shrink-0" />,
+                    },
+                    {
+                      tId: 'continent-circle',
+                      sId: 'new-zealand-circle',
+                      label: 'NZ',
+                      icon: <Globe2 className="w-2.5 h-2.5 shrink-0" />,
+                    },
+                    {
+                      tId: 'analemma-africa',
+                      sId: 'africa-analemma-plane',
+                      label: 'Analem',
+                      icon: <Plane className="w-2.5 h-2.5 shrink-0" />,
+                    },
+                  ] as Array<{
+                    tId: RaceTrackId;
+                    sId: string;
+                    label: string;
+                    icon: React.ReactNode;
+                  }>
+                ).map((item) => {
+                  const isAct =
+                    snap.race.active &&
+                    snap.race.trackId === item.tId &&
+                    snap.race.subRouteId === item.sId;
+                  return (
+                    <button
+                      key={item.sId}
+                      type="button"
+                      onClick={() => {
+                        if (snap.race.active && onFastSwapOrbit) {
+                          onFastSwapOrbit(item.tId, item.sId);
+                        } else if (onStartRace) {
+                          onStartRace(item.tId, item.sId);
+                        }
+                      }}
+                      className={`inline-flex items-center justify-center gap-0.5 py-1 px-0.5 rounded border text-[9px] font-semibold cursor-pointer whitespace-nowrap ${
+                        isAct
+                          ? 'bg-amber-500 text-slate-950 border-amber-300'
+                          : 'bg-slate-900/85 text-amber-200 border-slate-700/60 hover:border-amber-400'
+                      }`}
+                    >
+                      {item.icon}
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Row 3: Eclipse Chase, Australia, Yachts, ISS */}
+              <div className="grid grid-cols-4 gap-1">
+                {(
+                  [
+                    {
+                      tId: 'eclipse-chase',
+                      sId: 'eclipse-2027-luxor',
+                      label: 'Eclipse',
+                      icon: <Sun className="w-2.5 h-2.5 shrink-0" />,
+                    },
+                    {
+                      tId: 'continent-circle',
+                      sId: 'australia-circle',
+                      label: 'Aus',
+                      icon: <Globe2 className="w-2.5 h-2.5 shrink-0" />,
+                    },
+                    {
+                      tId: 'yacht-current',
+                      sId: 'jules-verne',
+                      label: 'Yacht',
+                      icon: <Anchor className="w-2.5 h-2.5 shrink-0" />,
+                    },
+                    {
+                      tId: 'iss-orbit',
+                      sId: 'iss-eurasia-pacific',
+                      label: 'ISS',
+                      icon: <Orbit className="w-2.5 h-2.5 shrink-0" />,
+                    },
+                  ] as Array<{
+                    tId: RaceTrackId;
+                    sId: string;
+                    label: string;
+                    icon: React.ReactNode;
+                  }>
+                ).map((item) => {
+                  const isAct =
+                    snap.race.active &&
+                    snap.race.trackId === item.tId &&
+                    snap.race.subRouteId === item.sId;
+                  return (
+                    <button
+                      key={item.sId}
+                      type="button"
+                      onClick={() => {
+                        if (snap.race.active && onFastSwapOrbit) {
+                          onFastSwapOrbit(item.tId, item.sId);
+                        } else if (onStartRace) {
+                          onStartRace(item.tId, item.sId);
+                        }
+                      }}
+                      className={`inline-flex items-center justify-center gap-0.5 py-1 px-0.5 rounded border text-[9px] font-semibold cursor-pointer whitespace-nowrap ${
+                        isAct
+                          ? 'bg-purple-500 text-white border-purple-300'
+                          : item.tId === 'eclipse-chase'
+                            ? 'bg-purple-950/75 text-purple-200 border-purple-500/55 hover:border-purple-300'
+                            : 'bg-slate-900/85 text-slate-200 border-slate-700/60 hover:border-sky-400'
+                      }`}
+                    >
+                      {item.icon}
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -872,7 +1096,7 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
         ref={setPanelRef}
         style={dragStyle}
         onPointerDown={(e) => e.stopPropagation()}
-        className="fixed bottom-[76px] right-2 sm:right-3 z-20 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-[#0a101d]/90 backdrop-blur-xl border border-sky-400/45 shadow-2xl text-xs text-slate-100 pointer-events-auto"
+        className="fixed bottom-[76px] right-2 sm:right-3 z-20 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#0a101d]/94 border border-sky-400/45 shadow-2xl text-xs text-slate-100 pointer-events-auto"
       >
         <span
           {...dragHandleProps}
@@ -888,7 +1112,7 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
           title="Expand Steuerungskugel"
           aria-label="Expand Steuerungskugel"
           onClick={() => setMinimized(false)}
-          className="p-1 rounded-full bg-slate-800 hover:bg-slate-700 border border-slate-600/60 text-sky-300 cursor-pointer"
+          className="p-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600/60 text-sky-300 cursor-pointer"
         >
           <Maximize2 className="w-3 h-3" />
         </button>
@@ -898,7 +1122,7 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
             title="Close Steuerungskugel"
             aria-label="Close Steuerungskugel"
             onClick={onClose}
-            className="p-1 rounded-full bg-rose-600/90 hover:bg-rose-500 border border-rose-400 text-white cursor-pointer"
+            className="p-1 rounded-lg bg-rose-600/90 hover:bg-rose-500 border border-rose-400 text-white cursor-pointer"
           >
             <X className="w-3 h-3" />
           </button>
@@ -911,9 +1135,9 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
     <aside
       ref={setPanelRef}
       style={dragStyle}
-      aria-label="Steuerungskugel Compass and 3D XYZ Controller"
+      aria-label="Steuerungskugel Compass and XYZ Sliders"
       onPointerDown={(e) => e.stopPropagation()}
-      className={`fixed bottom-[76px] right-2 sm:right-3 z-20 w-[228px] bg-[#0a101d]/90 backdrop-blur-xl border border-sky-400/35 rounded-2xl shadow-2xl overflow-hidden text-xs text-slate-200 pointer-events-auto ${
+      className={`fixed bottom-[76px] right-2 sm:right-3 z-20 w-[236px] bg-[#0a101d]/94 border border-sky-400/35 rounded-2xl shadow-2xl overflow-hidden text-xs text-slate-200 pointer-events-auto ${
         isDragging ? 'ring-1 ring-sky-400/75' : ''
       }`}
     >
