@@ -120,6 +120,13 @@ interface ContextMenuProps {
   onSetTimeWarpSpeed: (speedMag: number) => void;
   onJumpYears: (years: number) => void;
   onNow: () => void;
+  onAnalemmaPreset: (opts?: {
+    target?: 'sun' | 'moon' | 'both';
+    viewPreset?: 'top' | 'oblique' | 'groundUp' | 'horizon' | 'fromEurope' | 'foregroundSpin';
+    heightKey?: 'ground' | '1km' | '10km' | '50km' | '400km' | 'space';
+    clearDistractions?: boolean;
+  }) => void;
+  onViewConstellationHemisphere: (hemi: 'north' | 'south') => void;
   onToggleFlip: () => void;
   onToggleGlobe: () => void;
   onToggleMainBar: () => void;
@@ -143,6 +150,7 @@ interface ContextMenuProps {
   onToggleFullscreen: () => void;
   onZenMode: () => void;
   onStartRace: (trackId: RaceTrackId, subRouteId?: string) => void;
+  onOpenContinentPicker?: () => void;
   onStopRace: () => void;
   onSetRaceCameraMode: (mode: RaceCameraMode) => void;
   onSetRaceDifficulty: (diff: RaceDifficulty) => void;
@@ -224,6 +232,8 @@ const SURFACE_LAYERS: Array<[keyof LayerToggles, string]> = [
 
 const LABELS_AND_OPTICS_LAYERS: Array<[keyof LayerToggles, string]> = [
   ['sunTrack', 'Sun Analemma'],
+  ['moonTrack', 'Moon Analemma'],
+  ['constellations', 'Constellations (N & S)'],
   ['coffeeCup', 'Coffee Cup'],
   ['secondSunCusp', '2nd Sun Cusp'],
   ['cityLabels', 'City Names (Walk & Map)'],
@@ -249,7 +259,7 @@ const FLYOUT_TITLES: Record<FlyoutKey, string> = {
   viewpoint: 'Views, Globe & Flat Sea',
   craft: 'Flights, Yachts, Wx, Cables & ISS',
   race: 'World Geography Race (~60s)',
-  sun: 'Sun Travel & Celestial Optics',
+  sun: 'Sun & Sky · Analemma & Stars',
   magnetism: 'Magnetism, Aurora & CERN',
   surface: 'Wireframe, Surface & Antique Maps',
   panels: 'Workspace, Trays & Screen',
@@ -306,6 +316,8 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   onSetTimeWarpSpeed,
   onJumpYears,
   onNow,
+  onAnalemmaPreset,
+  onViewConstellationHemisphere,
   onToggleFlip,
   onToggleGlobe,
   onToggleMainBar,
@@ -329,6 +341,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   onToggleFullscreen,
   onZenMode,
   onStartRace,
+  onOpenContinentPicker,
   onStopRace,
   onSetRaceCameraMode,
   onSetRaceDifficulty,
@@ -1091,7 +1104,13 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                 <button
                   key={track.id}
                   type="button"
-                  onClick={() => setSelectedRaceTrack(track.id)}
+                  onClick={() => {
+                    setSelectedRaceTrack(track.id);
+                    if (track.id === 'continent-circle' && onOpenContinentPicker) {
+                      onOpenContinentPicker();
+                      onClose();
+                    }
+                  }}
                   className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded text-left border cursor-pointer ${
                     isSel
                       ? 'bg-amber-500/20 border-amber-400 text-amber-100 font-semibold'
@@ -1148,6 +1167,9 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                 ['capricorn-tour', 'Capricorn 23°S', 'tropics-bus'],
                 ['africa-analemma-plane', 'Africa Analemma', 'analemma-africa'],
                 ['eclipse-2027-luxor', '2027 Eclipse', 'eclipse-chase'],
+                ['new-zealand-circle', 'Zealandia → NZ/Aus', 'continent-circle'],
+                ['asia-circle', 'Asia Loop', 'continent-circle'],
+                ['north-america-circle', 'N. America', 'continent-circle'],
                 ['greenland-circle', 'Greenland', 'continent-circle'],
               ] as Array<[string, string, RaceTrackId]>
             ).map(([routeId, label, tKind]) => (
@@ -1352,6 +1374,55 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
             >
               +1 Year
             </button>
+          </div>
+
+          <div className="pt-1.5 border-t border-slate-700/50 space-y-1">
+            <div className="grid grid-cols-2 gap-1">
+              <button
+                type="button"
+                onClick={() => onViewConstellationHemisphere('north')}
+                className="px-2 py-1 rounded text-[10px] font-semibold bg-indigo-950/75 border border-indigo-400/55 text-indigo-100 hover:bg-indigo-900 cursor-pointer"
+              >
+                ★ North Night Sky
+              </button>
+              <button
+                type="button"
+                onClick={() => onViewConstellationHemisphere('south')}
+                className="px-2 py-1 rounded text-[10px] font-semibold bg-sky-950/75 border border-sky-400/55 text-sky-100 hover:bg-sky-900 cursor-pointer"
+              >
+                ★ South Night Sky
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-1">
+              <button
+                type="button"
+                onClick={() => onAnalemmaPreset({ target: 'sun', viewPreset: 'oblique', clearDistractions: true })}
+                className="py-1 px-2 rounded text-[10px] font-semibold bg-amber-500/20 border border-amber-400/60 text-amber-100 hover:bg-amber-500/30 cursor-pointer"
+              >
+                ☀ Sun Analemma
+              </button>
+              <button
+                type="button"
+                onClick={() => onAnalemmaPreset({ target: 'moon', viewPreset: 'oblique', clearDistractions: true })}
+                className="py-1 px-2 rounded text-[10px] font-semibold bg-sky-500/20 border border-sky-400/60 text-sky-100 hover:bg-sky-500/30 cursor-pointer"
+              >
+                ☾ Moon Analemma
+              </button>
+              <button
+                type="button"
+                onClick={() => onAnalemmaPreset({ viewPreset: 'fromEurope', clearDistractions: true })}
+                className="py-1 px-2 rounded text-[10px] font-semibold bg-slate-800 border border-slate-600/60 text-amber-100 hover:border-amber-400 cursor-pointer"
+              >
+                From Europe ↑
+              </button>
+              <button
+                type="button"
+                onClick={() => onAnalemmaPreset({ viewPreset: 'foregroundSpin', clearDistractions: true })}
+                className="py-1 px-2 rounded text-[10px] font-semibold bg-slate-800 border border-slate-600/60 text-cyan-200 hover:border-cyan-400 cursor-pointer"
+              >
+                Spin Earth ⟳
+              </button>
+            </div>
           </div>
         </div>
       );
@@ -1699,7 +1770,18 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                 : 'bg-slate-900/75 text-slate-300 border-slate-700/60'
             }`}
           >
-            Sky &amp; Sun Tray
+            Sun &amp; Sky Tray
+          </button>
+          <button
+            type="button"
+            onClick={() => onSelectBottomTab(activeBottomTab === 'analemma' ? null : 'analemma')}
+            className={`py-1.5 px-2 rounded text-[10.5px] border cursor-pointer ${
+              activeBottomTab === 'analemma'
+                ? 'bg-amber-500 text-slate-950 border-amber-300 font-semibold'
+                : 'bg-slate-900/75 text-amber-200 border-slate-700/60'
+            }`}
+          >
+            Analemma Tray
           </button>
           <button
             type="button"

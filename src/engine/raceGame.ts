@@ -37,6 +37,7 @@ interface SamplePoint {
   sDisk: number;
   progress: number;
   cumKm: number;
+  seabedBlend: number;
 }
 
 interface RacerInternal {
@@ -82,6 +83,7 @@ export interface RaceSystem {
   getPlayerLatLon: () => { lat: number; lon: number };
   getCelestialSyncTimeMs: () => { kind: 'analemma' | 'eclipse'; simTimeMs: number } | null;
   needsFlatOceans: () => boolean;
+  needsReliefOceans: () => boolean;
   needsUndersideFlip: () => boolean;
   getSnapshot: () => RaceSnapshot;
   startRace: (trackId?: RaceTrackId, subRouteId?: string) => void;
@@ -832,6 +834,8 @@ export function createRaceSystem(): RaceSystem {
   let playerLat = -64.8;
   let playerLon = -63.0;
   let playerAltM = 0;
+  let playerIsSeabedSection = false;
+  let playerSeabedRoadAltM: number | undefined = undefined;
   let playerHeadingDeg = 90;
   let playerSpeedKmh = 665;
   let playerAvgSpeedKmh = 0;
@@ -916,12 +920,15 @@ export function createRaceSystem(): RaceSystem {
       const a = pts[segIdx];
       const b = pts[Math.min(pts.length - 1, segIdx + 1)];
       const [lat, lon] = slerpGeo(a[1], a[0], b[1], b[0], localT);
+      const bA = s.waypointSeabedBlend?.[segIdx] ?? 0;
+      const bB = s.waypointSeabedBlend?.[Math.min(pts.length - 1, segIdx + 1)] ?? 0;
       out.push({
         lon,
         lat,
         sDisk: ((90 - lat) / 180) * DISK_RAD,
         progress: frac,
         cumKm: targetKm,
+        seabedBlend: bA + (bB - bA) * localT,
       });
     }
     samples = out;
@@ -948,12 +955,23 @@ export function createRaceSystem(): RaceSystem {
     return { lon, lat, sDisk: ((90 - lat) / 180) * DISK_RAD };
   }
 
+  function sampleSeabedBlendAtProgress(prog: number): number {
+    if (samples.length === 0) return 0;
+    const p = THREE.MathUtils.clamp(prog, 0, 1);
+    const fIdx = p * (samples.length - 1);
+    const i0 = Math.floor(fIdx);
+    const i1 = Math.min(samples.length - 1, i0 + 1);
+    const t = fIdx - i0;
+    return samples[i0].seabedBlend + (samples[i1].seabedBlend - samples[i0].seabedBlend) * t;
+  }
+
   function surfaceHeightRawUnits(
     lon: number,
     lat: number,
     sampleGroundM: (lon: number, lat: number) => number,
     uHS: number,
-    flatOceans: boolean
+    flatOceans: boolean,
+    seabedBlend = 0
   ): number {
     if (spec.isOrbital) {
       return ISS_HEIGHT_UNITS;
@@ -967,6 +985,18 @@ export function createRaceSystem(): RaceSystem {
       // Submarine hovers smoothly along flipped seabed depths (negative local Y -> upward after 180° disk flip)
       const depthM = Math.min(-2400, Number.isFinite(rawM) ? rawM : -4200);
       return depthM * uHS - 5.2;
+    }
+    if (seabedBlend > 0.001) {
+      // Zealandia & Tasman seabed leg: tracks deep ocean floor (~ -3,000 m), elevated +1 km (+1,000 m) above seabed relief, then transitions onto ground level
+      const seaFloorM = Math.max(
+        -4500,
+        Math.min(-1800, Number.isFinite(rawM) && rawM < -500 ? rawM : -3000)
+      );
+      const seabedRoadM = seaFloorM + 1000;
+      const groundRoadM = Math.max(0, Math.min(280, rawM));
+      const roadM = THREE.MathUtils.lerp(groundRoadM, seabedRoadM, seabedBlend);
+      const clearance = THREE.MathUtils.lerp(1.15, 0.45, seabedBlend);
+      return roadM * uHS + clearance;
     }
     if (spec.isCableHighway) {
       const shelfM = Math.max(0, Math.min(280, rawM));
@@ -1001,7 +1031,8 @@ export function createRaceSystem(): RaceSystem {
         samples[i].lat,
         sampleGroundM,
         uHS,
-        flatOceans
+        flatOceans,
+        samples[i].seabedBlend
       );
     }
     // Flat sea current or fixed-altitude orbit need zero terrain smoothing
@@ -1085,7 +1116,7 @@ export function createRaceSystem(): RaceSystem {
 
     const texKind = spec.isWaterCurrent
       ? 'water'
-      : spec.isUnderside
+      : spec.isUnderside || spec.hasSeabedRelief
         ? 'subsea'
         : spec.isCableHighway
           ? 'cable'
@@ -1101,7 +1132,11 @@ export function createRaceSystem(): RaceSystem {
       map: roadTex,
       emissive: new THREE.Color(spec.roadColor),
       emissiveMap: roadTex,
-      emissiveIntensity: spec.isWaterCurrent ? 0.55 : spec.isUnderside ? 0.88 : 0.78,
+      emissiveIntensity: spec.isWaterCurrent
+        ? 0.55
+        : spec.isUnderside || spec.hasSeabedRelief
+          ? 0.92
+          : 0.78,
       transparent: true,
       opacity: spec.isWaterCurrent ? 0.88 : spec.isOrbital ? 0.75 : 0.94,
       roughness: spec.isWaterCurrent ? 0.25 : 0.45,
@@ -1393,9 +1428,19 @@ export function createRaceSystem(): RaceSystem {
     if (r.isPlayer) {
       playerLat = pt.lat;
       playerLon = pt.lon;
-      playerAltM = spec.isOrbital
-        ? 408000
-        : Math.round(sampleGroundM(pt.lon, pt.lat));
+      const rawGroundM = sampleGroundM(pt.lon, pt.lat);
+      const sbBlend = sampleSeabedBlendAtProgress(r.progress);
+      playerIsSeabedSection = sbBlend > 0.35;
+      playerAltM = spec.isOrbital ? 408000 : Math.round(rawGroundM);
+      if (playerIsSeabedSection) {
+        const seaFloorM = Math.max(
+          -4500,
+          Math.min(-1800, Number.isFinite(rawGroundM) && rawGroundM < -500 ? rawGroundM : -3000)
+        );
+        playerSeabedRoadAltM = Math.round(seaFloorM + 1000);
+      } else {
+        playerSeabedRoadAltM = undefined;
+      }
       // True compass heading
       const dLon = (ptAhead.lon - pt.lon) * RAD_DEG;
       const y = Math.sin(dLon) * Math.cos(ptAhead.lat * RAD_DEG);
@@ -1414,6 +1459,8 @@ export function createRaceSystem(): RaceSystem {
     isActive: () => active,
 
     needsFlatOceans: () => active && spec.isWaterCurrent === true,
+
+    needsReliefOceans: () => active && spec.hasSeabedRelief === true,
 
     needsUndersideFlip: () => active && spec.isUnderside === true,
 
@@ -2139,6 +2186,8 @@ export function createRaceSystem(): RaceSystem {
         curLat: playerLat,
         curLon: playerLon,
         curAltM: playerAltM,
+        isSeabedSection: playerIsSeabedSection || undefined,
+        seabedRoadAltM: playerSeabedRoadAltM,
         headingDeg: Math.round(playerHeadingDeg),
         currentRegionLabel,
         nearbyContinentHint: nearContList,

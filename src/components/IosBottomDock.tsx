@@ -31,6 +31,8 @@ import {
   Moon,
   Mountain,
   Orbit,
+  PanelLeft,
+  PanelRight,
   Pause,
   Plane,
   Play,
@@ -89,6 +91,7 @@ export type BottomNavTab =
   | 'magnetism'
   | 'antiqueMaps'
   | 'sky'
+  | 'analemma'
   | 'move'
   | 'race';
 
@@ -164,6 +167,18 @@ interface IosBottomDockProps {
   onNow: () => void;
   onDayOfYear: (doy: number) => void;
   onSeason: (s: 'mar' | 'jun' | 'sep' | 'dec') => void;
+  onAnalemmaPreset: (opts?: {
+    target?: 'sun' | 'moon' | 'both';
+    viewPreset?: 'top' | 'oblique' | 'groundUp' | 'horizon' | 'fromEurope' | 'foregroundSpin';
+    heightKey?: 'ground' | '1km' | '10km' | '50km' | '400km' | 'space';
+    clearDistractions?: boolean;
+  }) => void;
+  onSetAnalemmaStepSpeed: (kind: 'ana' | 'moonAna') => void;
+  onMoveAnalemmaLon: (targetLonDeg: number, targetKind?: 'sun' | 'moon') => void;
+  onSetAnalemmaForegroundLock: (enabled: boolean) => void;
+  onSetAnalemmaEarthSpinDeg: (deg: number) => void;
+  onSetAnalemmaEarthSpinAuto: (enabled: boolean) => void;
+  onViewConstellationHemisphere: (hemi: 'north' | 'south') => void;
   onNudgeWasd: (code: 'KeyW' | 'KeyA' | 'KeyS' | 'KeyD', fast?: boolean) => void;
   onVirtualKey: (code: string, down: boolean) => void;
   onSetZoomDistance: (dist: number) => void;
@@ -187,6 +202,7 @@ interface IosBottomDockProps {
   onToggleFullscreen: () => void;
   onStartRace: (trackId: RaceTrackId, subRouteId?: string) => void;
   onFastSwapOrbit?: (trackId: RaceTrackId, subRouteId?: string) => void;
+  onOpenContinentPicker?: () => void;
   onStopRace: () => void;
   onSetRaceCameraMode: (mode: RaceCameraMode) => void;
   onSetRaceDifficulty: (diff: RaceDifficulty) => void;
@@ -246,6 +262,7 @@ const LABEL_OPTIC_SWITCHES: Array<[keyof LayerToggles, string]> = [
   ['trenchLabels', 'Trenches'],
   ['geoLabels', 'Regions'],
   ['sunTrack', 'Sun Track'],
+  ['constellations', 'Constellations'],
   ['coffeeCup', 'Coffee Cup'],
   ['legend', 'Legend'],
 ];
@@ -256,7 +273,8 @@ const TAB_TITLES: Record<BottomNavTab, string> = {
   layers: 'Flights, Yachts, Weather, Cables & ISS',
   magnetism: 'Magnetism, Sub-Layers, Aurora & CERN',
   antiqueMaps: 'Antique Maps & Cartography Knowledge',
-  sky: 'Sky, Seasons & Time Warp',
+  sky: 'Sun & Sky · Constellations, Seasons & Time',
+  analemma: 'Analemma · Clean Terrain, Tilt & Speed',
   move: 'Compass Ring, Steuerungskugel XYZ & Pan',
   race: 'World Geography Race (~60s Sprint)',
 };
@@ -346,6 +364,13 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
   onNow,
   onDayOfYear,
   onSeason,
+  onAnalemmaPreset,
+  onSetAnalemmaStepSpeed,
+  onMoveAnalemmaLon,
+  onSetAnalemmaForegroundLock,
+  onSetAnalemmaEarthSpinDeg,
+  onSetAnalemmaEarthSpinAuto,
+  onViewConstellationHemisphere,
   onNudgeWasd,
   onVirtualKey,
   onSetZoomDistance,
@@ -362,6 +387,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
   onToggleFullscreen,
   onStartRace,
   onFastSwapOrbit,
+  onOpenContinentPicker,
   onStopRace,
   onSetRaceCameraMode,
   onSetRaceDifficulty,
@@ -373,6 +399,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
     'flights' | 'yachts' | 'iss' | 'weather' | 'cables' | 'disasters' | null
   >(null);
   const [trayMinimized, setTrayMinimized] = useState(false);
+  const [desktopSide, setDesktopSide] = useState<'left' | 'right'>('left');
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [fastShift, setFastShift] = useState(false);
   const keyDownTsRef = useRef<number>(0);
@@ -458,10 +485,17 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
   const clampedYear = Math.max(1950, Math.min(2050, curYear));
   const isPaused = snap.speedValue === '0';
   const isAnalemma = snap.speedValue === 'ana';
+  const isMoonAnalemma = snap.speedValue === 'moonAna';
   const isPlayingForward = !isPaused && snap.timeDir > 0;
   const isPlayingReverse = !isPaused && snap.timeDir < 0;
   const warpSliderVal = Math.round(ratioFromWarpSpeed(snap.timeSpeedMag) * 1000);
-  const speedBadge = formatTimeSpeedLabel(snap.timeSpeed, snap.timeDir, isAnalemma);
+  const speedBadge = formatTimeSpeedLabel(
+    snap.timeSpeed,
+    snap.timeDir,
+    isMoonAnalemma ? 'moon' : isAnalemma ? 'sun' : false
+  );
+  const activeBodyIsMoon = !snap.layers.sunTrack && snap.layers.moonTrack;
+  const activeAnalemmaLon = Math.round(activeBodyIsMoon ? snap.moonLon : snap.sunLon);
 
   const localActive = snap.localGround.active;
   const effMinDist = localActive ? 15 : MIN_DIST;
@@ -560,11 +594,21 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
     },
     {
       id: 'sky',
-      label: 'Sky',
+      label: 'Sun & Sky',
       active: activeTab === 'sky',
+      badge: snap.layers.constellations ? '★' : undefined,
       accentClass: 'text-amber-300',
       activeBgClass: 'bg-amber-500/20 border-amber-400/60 text-amber-100',
       renderIcon: (cls) => <Sun className={cls} />,
+    },
+    {
+      id: 'analemma',
+      label: 'Analemma',
+      active: activeTab === 'analemma',
+      badge: snap.ride === 'ana' || snap.speedValue === 'ana' ? '∞' : undefined,
+      accentClass: 'text-yellow-300',
+      activeBgClass: 'bg-yellow-500/20 border-yellow-400/60 text-yellow-100',
+      renderIcon: (cls) => <Sparkles className={cls} />,
     },
     {
       id: 'move',
@@ -594,62 +638,79 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
   };
 
   return (
-    <div
-      className="fixed bottom-2 left-2 right-2 z-30 flex flex-col items-stretch gap-1.5 pointer-events-none"
-      onPointerDown={(e) => e.stopPropagation()}
-    >
-      {/* Full-Width Horizontal Expandable Bottom Tray */}
+    <>
+      {/* Desktop: Compact Side-Docked Options Drawer (keeps center viewport free) · Mobile: Compact Bottom Sheet */}
       {activeTab && (
         <section
           aria-label={TAB_TITLES[activeTab]}
-          className="pointer-events-auto w-full bg-[#0a101d]/94 border border-slate-400/25 rounded-2xl shadow-2xl overflow-hidden text-xs text-slate-200"
+          onPointerDown={(e) => e.stopPropagation()}
+          className={`pointer-events-auto fixed z-30 flex flex-col bg-[#0a101d]/92 backdrop-blur-md border border-slate-400/25 rounded-2xl shadow-2xl overflow-hidden text-[11px] text-slate-200 left-2 right-2 bottom-[62px] ${
+            trayMinimized ? '' : 'max-h-[36vh]'
+          } md:bottom-auto md:w-[322px] lg:w-[344px] ${
+            desktopSide === 'left' ? 'md:left-2.5 md:right-auto' : 'md:right-2.5 md:left-auto'
+          } ${mainBarVisible ? 'md:top-[102px]' : 'md:top-3'} ${
+            trayMinimized ? 'md:max-h-none' : 'md:max-h-[calc(100vh-166px)]'
+          }`}
         >
-          {/* Sleek Compact Tray Header with Minus Minimize before Red X Close */}
-          <div className="flex items-center justify-between gap-2 px-3 py-1.5 bg-slate-900/75 border-b border-slate-700/60">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="inline-block w-7 h-1 rounded-full bg-slate-500/70 shrink-0 sm:hidden" />
-              <span className="font-semibold text-slate-100 truncate text-[11.5px]">
+          {/* Compact Tray Header with Side Switch (L/R), Minimize (−) and Close (×) */}
+          <div className="flex items-center justify-between gap-1.5 px-2.5 py-1.5 bg-slate-900/80 border-b border-slate-700/60 shrink-0">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="inline-block w-6 h-1 rounded-full bg-slate-500/70 shrink-0 md:hidden" />
+              <span className="font-semibold text-slate-100 truncate text-[11px]">
                 {TAB_TITLES[activeTab]}
               </span>
-              <span className="hidden sm:inline text-[10px] font-mono-tabular text-slate-400 truncate">
-                Click button to toggle On / Off
-              </span>
             </div>
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                title={desktopSide === 'left' ? 'Dock panel on right side' : 'Dock panel on left side'}
+                aria-label="Switch panel side"
+                onClick={(e) => {
+                  setDesktopSide((s) => (s === 'left' ? 'right' : 'left'));
+                  blurOnDone(e);
+                }}
+                className="hidden md:inline-flex items-center justify-center p-1 rounded-md bg-slate-800/90 hover:bg-slate-700 border border-slate-600/60 text-sky-300 cursor-pointer transition-colors"
+              >
+                {desktopSide === 'left' ? (
+                  <PanelRight className="w-3 h-3" />
+                ) : (
+                  <PanelLeft className="w-3 h-3" />
+                )}
+              </button>
               <button
                 type="button"
                 title={trayMinimized ? 'Expand tray' : 'Minimize tray'}
-                aria-label={trayMinimized ? 'Expand bottom tray' : 'Minimize bottom tray'}
+                aria-label={trayMinimized ? 'Expand options panel' : 'Minimize options panel'}
                 onClick={(e) => {
                   setTrayMinimized((p) => !p);
                   blurOnDone(e);
                 }}
-                className="p-1.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-600/60 text-slate-200 cursor-pointer transition-colors"
+                className="p-1 rounded-md bg-slate-800/90 hover:bg-slate-700 border border-slate-600/60 text-slate-200 cursor-pointer transition-colors"
               >
-                {trayMinimized ? <Maximize2 className="w-3.5 h-3.5" /> : <Minus className="w-3.5 h-3.5" />}
+                {trayMinimized ? <Maximize2 className="w-3 h-3" /> : <Minus className="w-3 h-3" />}
               </button>
               <button
                 type="button"
-                title="Close tray"
-                aria-label="Close bottom tray"
+                title="Close panel"
+                aria-label="Close options panel"
                 onClick={(e) => {
                   onSelectTab(null);
                   blurOnDone(e);
                 }}
-                className="p-1.5 rounded-lg bg-rose-600/90 hover:bg-rose-500 border border-rose-400 text-white cursor-pointer transition-colors"
+                className="p-1 rounded-md bg-rose-600/90 hover:bg-rose-500 border border-rose-400 text-white cursor-pointer transition-colors"
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-3 h-3" />
               </button>
             </div>
           </div>
 
-          {/* Horizontal Full-Width Tray Body */}
+          {/* Compact Scrollable Body */}
           {!trayMinimized && (
-          <div className="p-2.5 sm:px-3 sm:py-2.5 max-h-[42vh] sm:max-h-[34vh] overflow-y-auto drawer-scroll space-y-2.5">
+          <div className="p-2 flex-1 min-h-0 overflow-y-auto drawer-scroll space-y-2">
             {/* ==================== TAB 1: VIEWS ==================== */}
             {activeTab === 'views' && (
               <>
-                <div className="flex flex-wrap items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1">
                   {/* Prominent Lighthouse Button */}
                   <button
                     type="button"
@@ -658,14 +719,14 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                       onToggleEyeView();
                       blurOnDone(e);
                     }}
-                    className={`inline-flex items-center gap-1.5 min-h-[42px] px-3 py-1.5 rounded-xl border font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                    className={`inline-flex items-center gap-1 min-h-[30px] px-2 py-1 rounded-lg border text-[10.5px] font-bold whitespace-nowrap cursor-pointer transition-colors ${
                       snap.eyeView
-                        ? 'bg-emerald-500 text-slate-950 border-emerald-300 shadow-lg'
+                        ? 'bg-emerald-500 text-slate-950 border-emerald-300 shadow'
                         : 'bg-amber-500/20 text-amber-100 border-amber-400/60 hover:border-amber-300'
                     }`}
                   >
-                    <LighthouseIcon className="w-4 h-4 shrink-0" />
-                    <span>{snap.eyeView ? 'Lighthouse · ON' : 'Lighthouse View'}</span>
+                    <LighthouseIcon className="w-3.5 h-3.5 shrink-0" />
+                    <span>{snap.eyeView ? 'Lighthouse · ON' : 'Lighthouse'}</span>
                   </button>
 
                   {TRAVEL_ALTITUDES.map((p) => {
@@ -682,22 +743,22 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                           onToggleEyeAltitudePreset(p.id);
                           blurOnDone(e);
                         }}
-                        className={`inline-flex items-center gap-1.5 min-h-[42px] px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                        className={`inline-flex items-center gap-1 min-h-[30px] px-2 py-1 rounded-lg border text-[10.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
                           active
                             ? 'bg-amber-500 text-slate-950 border-amber-300'
                             : 'bg-slate-800/85 text-slate-200 border-slate-600/55 hover:border-amber-400/60'
                         }`}
                       >
-                        {p.id === 'ground' && <Footprints className="w-3.5 h-3.5 shrink-0" />}
-                        {p.id === 'lighthouse' && <LighthouseIcon className="w-3.5 h-3.5 shrink-0" />}
-                        {p.id === 'airliner' && <Plane className="w-3.5 h-3.5 shrink-0" />}
-                        {p.id === 'iss' && <Orbit className="w-3.5 h-3.5 shrink-0" />}
+                        {p.id === 'ground' && <Footprints className="w-3 h-3 shrink-0" />}
+                        {p.id === 'lighthouse' && <LighthouseIcon className="w-3 h-3 shrink-0" />}
+                        {p.id === 'airliner' && <Plane className="w-3 h-3 shrink-0" />}
+                        {p.id === 'iss' && <Orbit className="w-3 h-3 shrink-0" />}
                         <span>{p.label}</span>
                       </button>
                     );
                   })}
 
-                  <span aria-hidden="true" className="hidden sm:inline-block w-px h-7 bg-slate-700/80 mx-0.5" />
+                  <span aria-hidden="true" className="hidden" />
 
                   {/* Globe / Disk Projection & Orientation */}
                   <button
@@ -707,13 +768,13 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                       onToggleGlobe();
                       blurOnDone(e);
                     }}
-                    className={`inline-flex items-center gap-1.5 min-h-[42px] px-3 py-1.5 rounded-xl border text-[11px] font-semibold whitespace-nowrap cursor-pointer ${
+                    className={`inline-flex items-center gap-1 min-h-[30px] px-2 py-1 rounded-lg border text-[10.5px] font-semibold whitespace-nowrap cursor-pointer ${
                       snap.globeMode
                         ? 'bg-sky-500 text-slate-950 border-sky-300'
                         : 'bg-slate-800/85 text-slate-200 border-slate-600/55 hover:border-sky-400'
                     }`}
                   >
-                    <Globe2 className="w-3.5 h-3.5 shrink-0" />
+                    <Globe2 className="w-3 h-3 shrink-0" />
                     <span>{snap.globeMode ? 'Earth plane view' : 'Globus view'}</span>
                   </button>
 
@@ -725,13 +786,13 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                         onToggleFlip();
                         blurOnDone(e);
                       }}
-                      className={`inline-flex items-center gap-1.5 min-h-[42px] px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold whitespace-nowrap cursor-pointer ${
+                      className={`inline-flex items-center gap-1 min-h-[30px] px-2 py-1 rounded-lg border text-[10.5px] font-semibold whitespace-nowrap cursor-pointer ${
                         isFlipped
                           ? 'bg-indigo-600/85 text-white border-indigo-400'
                           : 'bg-slate-800/85 text-slate-200 border-slate-600/55 hover:border-indigo-400'
                       }`}
                     >
-                      <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+                      <RefreshCw className="w-3 h-3 shrink-0" />
                       <span>Flip Seabed</span>
                     </button>
                   )}
@@ -744,7 +805,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                           onGlobeBodyView('sun');
                           blurOnDone(e);
                         }}
-                        className="min-h-[42px] px-3 py-1.5 rounded-xl border text-[11px] font-medium bg-slate-800/85 text-amber-200 border-slate-600/55 hover:border-amber-400 cursor-pointer"
+                        className="min-h-[30px] px-2 py-1 rounded-lg border text-[10.5px] font-medium bg-slate-800/85 text-amber-200 border-slate-600/55 hover:border-amber-400 cursor-pointer"
                       >
                         Sun View
                       </button>
@@ -754,7 +815,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                           onGlobeBodyView('moon');
                           blurOnDone(e);
                         }}
-                        className="min-h-[42px] px-3 py-1.5 rounded-xl border text-[11px] font-medium bg-slate-800/85 text-indigo-200 border-slate-600/55 hover:border-indigo-400 cursor-pointer"
+                        className="min-h-[30px] px-2 py-1 rounded-lg border text-[10.5px] font-medium bg-slate-800/85 text-indigo-200 border-slate-600/55 hover:border-indigo-400 cursor-pointer"
                       >
                         Moon View
                       </button>
@@ -764,7 +825,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                           onCameraPresetView('top');
                           blurOnDone(e);
                         }}
-                        className="min-h-[42px] px-3 py-1.5 rounded-xl border text-[11px] font-medium bg-slate-800/85 text-slate-200 border-slate-600/55 hover:border-sky-400 cursor-pointer"
+                        className="min-h-[30px] px-2 py-1 rounded-lg border text-[10.5px] font-medium bg-slate-800/85 text-slate-200 border-slate-600/55 hover:border-sky-400 cursor-pointer"
                       >
                         Top
                       </button>
@@ -778,7 +839,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                           onCameraPresetView(v);
                           blurOnDone(e);
                         }}
-                        className="min-h-[42px] px-3 py-1.5 rounded-xl border text-[11px] font-medium bg-slate-800/85 text-slate-200 border-slate-600/55 hover:border-amber-400 capitalize cursor-pointer"
+                        className="min-h-[30px] px-2 py-1 rounded-lg border text-[10.5px] font-medium bg-slate-800/85 text-slate-200 border-slate-600/55 hover:border-amber-400 capitalize cursor-pointer"
                       >
                         {v}
                       </button>
@@ -787,7 +848,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                 </div>
 
                 {/* Flat Sea & Ocean Surface Tabs */}
-                <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-700/50">
+                <div className="flex flex-wrap items-center gap-1 pt-1.5 border-t border-slate-700/50">
                   <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-cyan-300 mr-1 whitespace-nowrap">
                     <Waves className="w-3.5 h-3.5 shrink-0" />
                     Flat Sea:
@@ -866,7 +927,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                         seaTab.onSelect();
                         blurOnDone(e);
                       }}
-                      className={`inline-flex items-center gap-1 min-h-[36px] px-2.5 py-1 rounded-xl border text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                      className={`inline-flex items-center gap-1 min-h-[28px] px-2 py-0.5 rounded-lg border text-[10px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
                         seaTab.active
                           ? seaTab.id === 'bathy-flip'
                             ? 'bg-indigo-500 text-white border-indigo-300'
@@ -880,7 +941,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
 
                   <label
                     title="Show or hide City Names on Map & Orbit views (hidden in Lighthouse View)"
-                    className={`ml-auto inline-flex items-center gap-1.5 min-h-[36px] px-2.5 py-1 rounded-xl border text-[11px] font-semibold cursor-pointer select-none whitespace-nowrap transition-colors ${
+                    className={`inline-flex items-center gap-1 min-h-[28px] px-2 py-0.5 rounded-lg border text-[10px] font-semibold cursor-pointer select-none whitespace-nowrap transition-colors ${
                       snap.layers.cityLabels
                         ? 'bg-sky-500/20 border-sky-400/75 text-sky-100'
                         : 'bg-slate-900/80 border-slate-700/60 text-slate-300 hover:border-slate-500'
@@ -896,15 +957,15 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                   </label>
                 </div>
 
-                {/* Horizontal Footer Row: WASD Target + Eye Altitude AGL Slider */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-2 border-t border-slate-700/50 items-center">
+                {/* Footer Row: WASD Target + Eye Altitude AGL Slider */}
+                <div className="grid grid-cols-1 gap-2 pt-1.5 border-t border-slate-700/50 items-center">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] text-slate-300 font-medium">WASD / Arrow Target</span>
-                    <div className="inline-flex rounded-xl bg-slate-900/90 border border-slate-700/60 p-0.5 gap-1">
+                    <span className="text-[10.5px] text-slate-300 font-medium">WASD / Arrow Target</span>
+                    <div className="inline-flex rounded-lg bg-slate-900/90 border border-slate-700/60 p-0.5 gap-1">
                       <button
                         type="button"
                         onClick={() => onSetWasdTarget('lighthouse')}
-                        className={`px-3 py-1 rounded-lg text-[10.5px] font-semibold cursor-pointer ${
+                        className={`px-2 py-0.5 rounded text-[10px] font-semibold cursor-pointer ${
                           snap.wasdTarget === 'lighthouse'
                             ? 'bg-amber-500 text-slate-950'
                             : 'text-slate-300 hover:text-white'
@@ -915,7 +976,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                       <button
                         type="button"
                         onClick={() => onSetWasdTarget('map')}
-                        className={`px-3 py-1 rounded-lg text-[10.5px] font-semibold cursor-pointer ${
+                        className={`px-2 py-0.5 rounded text-[10px] font-semibold cursor-pointer ${
                           snap.wasdTarget === 'map'
                             ? 'bg-sky-500 text-slate-950'
                             : 'text-slate-300 hover:text-white'
@@ -926,8 +987,8 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2.5">
-                    <span className="text-[11px] text-slate-300 whitespace-nowrap shrink-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10.5px] text-slate-300 whitespace-nowrap shrink-0">
                       Eye Height AGL
                     </span>
                     <input
@@ -939,9 +1000,9 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                       value={Math.min(15000, snap.agl)}
                       onChange={(e) => onSetAgl(Number(e.target.value))}
                       onPointerUp={blurOnDone}
-                      className="w-full accent-amber-400 h-2 cursor-pointer"
+                      className="w-full accent-amber-400 h-1.5 cursor-pointer"
                     />
-                    <span className="font-mono-tabular text-[11px] text-amber-300 font-semibold min-w-[54px] text-right shrink-0">
+                    <span className="font-mono-tabular text-[10.5px] text-amber-300 font-semibold min-w-[48px] text-right shrink-0">
                       {formatAglShort(snap.agl)}
                     </span>
                   </div>
@@ -952,8 +1013,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
             {/* ==================== TAB 2: INSPECT ==================== */}
             {activeTab === 'inspect' && (
               <>
-                {/* Full-Width Horizontal Row of Inspection Modes */}
-                <div className="flex flex-wrap items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1">
                   {INSPECT_MODES.map((m) => {
                     const active = snap.mode === m.id;
                     return (
@@ -970,7 +1030,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                           onToggleMode(m.id);
                           blurOnDone(e);
                         }}
-                        className={`min-h-[40px] px-3 py-1.5 rounded-xl border text-[11.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                        className={`min-h-[28px] px-2 py-0.5 rounded-lg border text-[10.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
                           active
                             ? 'bg-emerald-500 text-slate-950 border-emerald-300 shadow'
                             : 'bg-slate-800/85 text-slate-200 border-slate-600/55 hover:border-emerald-400/70'
@@ -982,8 +1042,8 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                   })}
                 </div>
 
-                {/* Relief, Wireframe & Mesh Detail Horizontal Bar */}
-                <div className="grid grid-cols-1 lg:grid-cols-3 gap-2.5 pt-2 border-t border-slate-700/50 items-center">
+                {/* Relief, Wireframe & Mesh Detail */}
+                <div className="grid grid-cols-1 gap-2 pt-1.5 border-t border-slate-700/50 items-center">
                   <div className="flex items-center gap-2">
                     <span className="text-[11px] text-slate-300 whitespace-nowrap shrink-0">
                       Exaggeration
@@ -1167,11 +1227,11 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
             {/* ==================== TAB 3: LAYERS (CRAFT, WEATHER, CABLES & LABELS) ==================== */}
             {activeTab === 'layers' && (
               <>
-                <div className="space-y-2">
-                    <div className="flex flex-wrap items-center gap-1.5">
+                <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-1">
                       {/* Unified Flights Button + Dropdown */}
                       <div
-                        className={`inline-flex items-stretch rounded-xl border overflow-hidden ${
+                        className={`inline-flex items-stretch rounded-lg border overflow-hidden ${
                           flightHudOpen || snap.layers.flightRoutes
                             ? 'border-sky-300 bg-sky-500 text-slate-950'
                             : 'border-slate-600/60 bg-slate-800/85 text-sky-200'
@@ -1181,9 +1241,9 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                           type="button"
                           aria-pressed={flightHudOpen || snap.layers.flightRoutes}
                           onClick={onToggleFlightHud}
-                          className="inline-flex items-center gap-1.5 min-h-[40px] pl-3 pr-2 py-1.5 text-[11px] font-semibold cursor-pointer"
+                          className="inline-flex items-center gap-1 min-h-[30px] pl-2 pr-1.5 py-0.5 text-[10.5px] font-semibold cursor-pointer"
                         >
-                          <Plane className="w-3.5 h-3.5" />
+                          <Plane className="w-3 h-3" />
                           <span>Flights</span>
                           {snap.flight.cockpitView && (
                             <span className="text-[9.5px] opacity-80">· Cockpit</span>
@@ -1212,7 +1272,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
 
                       {/* Unified Yachts Button + Dropdown (replaces redundant Yacht + Bow Ride pair) */}
                       <div
-                        className={`inline-flex items-stretch rounded-xl border overflow-hidden ${
+                        className={`inline-flex items-stretch rounded-lg border overflow-hidden ${
                           yachtHudOpen || snap.layers.yachtRoutes
                             ? 'border-teal-300 bg-teal-500 text-slate-950'
                             : 'border-slate-600/60 bg-slate-800/85 text-teal-200'
@@ -1222,9 +1282,9 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                           type="button"
                           aria-pressed={yachtHudOpen || snap.layers.yachtRoutes}
                           onClick={onToggleYachtHud}
-                          className="inline-flex items-center gap-1.5 min-h-[40px] pl-3 pr-2 py-1.5 text-[11px] font-semibold cursor-pointer"
+                          className="inline-flex items-center gap-1 min-h-[30px] pl-2 pr-1.5 py-0.5 text-[10.5px] font-semibold cursor-pointer"
                         >
-                          <Anchor className="w-3.5 h-3.5" />
+                          <Anchor className="w-3 h-3" />
                           <span>Yachts</span>
                           {snap.yacht.bowView && (
                             <span className="text-[9.5px] opacity-80">· Bow</span>
@@ -1237,14 +1297,14 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                           onClick={() =>
                             setOpenLayerDropdown((p) => (p === 'yachts' ? null : 'yachts'))
                           }
-                          className={`px-2 flex items-center border-l cursor-pointer ${
+                          className={`px-1.5 flex items-center border-l cursor-pointer ${
                             yachtHudOpen || snap.layers.yachtRoutes
                               ? 'border-slate-950/20 hover:bg-teal-400'
                               : 'border-slate-700/70 hover:bg-slate-700/70'
                           }`}
                         >
                           <ChevronDown
-                            className={`w-3.5 h-3.5 transition-transform ${
+                            className={`w-3 h-3 transition-transform ${
                               openLayerDropdown === 'yachts' ? 'rotate-180' : ''
                             }`}
                           />
@@ -1253,7 +1313,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
 
                       {/* Unified ISS Button + Dropdown */}
                       <div
-                        className={`inline-flex items-stretch rounded-xl border overflow-hidden ${
+                        className={`inline-flex items-stretch rounded-lg border overflow-hidden ${
                           issHudOpen || snap.layers.issOrbit
                             ? 'border-cyan-200 bg-cyan-400 text-slate-950'
                             : 'border-slate-600/60 bg-slate-800/85 text-cyan-200'
@@ -1263,9 +1323,9 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                           type="button"
                           aria-pressed={issHudOpen || snap.layers.issOrbit}
                           onClick={onToggleIssHud}
-                          className="inline-flex items-center gap-1.5 min-h-[40px] pl-3 pr-2 py-1.5 text-[11px] font-semibold cursor-pointer"
+                          className="inline-flex items-center gap-1 min-h-[30px] pl-2 pr-1.5 py-0.5 text-[10.5px] font-semibold cursor-pointer"
                         >
-                          <Orbit className="w-3.5 h-3.5" />
+                          <Orbit className="w-3 h-3" />
                           <span>ISS</span>
                           {snap.iss.cockpitView && (
                             <span className="text-[9.5px] opacity-80">· Cupola</span>
@@ -1278,14 +1338,14 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                           onClick={() =>
                             setOpenLayerDropdown((p) => (p === 'iss' ? null : 'iss'))
                           }
-                          className={`px-2 flex items-center border-l cursor-pointer ${
+                          className={`px-1.5 flex items-center border-l cursor-pointer ${
                             issHudOpen || snap.layers.issOrbit
                               ? 'border-slate-950/20 hover:bg-cyan-300'
                               : 'border-slate-700/70 hover:bg-slate-700/70'
                           }`}
                         >
                           <ChevronDown
-                            className={`w-3.5 h-3.5 transition-transform ${
+                            className={`w-3 h-3 transition-transform ${
                               openLayerDropdown === 'iss' ? 'rotate-180' : ''
                             }`}
                           />
@@ -1294,7 +1354,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
 
                       {/* Unified Cables Button + Dropdown */}
                       <div
-                        className={`inline-flex items-stretch rounded-xl border overflow-hidden ${
+                        className={`inline-flex items-stretch rounded-lg border overflow-hidden ${
                           snap.layers.subseaCables
                             ? 'border-sky-200 bg-sky-400 text-slate-950'
                             : 'border-slate-600/60 bg-slate-800/85 text-sky-200'
@@ -1304,9 +1364,9 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                           type="button"
                           aria-pressed={snap.layers.subseaCables}
                           onClick={() => onSetLayer('subseaCables', !snap.layers.subseaCables)}
-                          className="inline-flex items-center gap-1.5 min-h-[40px] pl-3 pr-2 py-1.5 text-[11px] font-semibold cursor-pointer"
+                          className="inline-flex items-center gap-1 min-h-[30px] pl-2 pr-1.5 py-0.5 text-[10.5px] font-semibold cursor-pointer"
                         >
-                          <Cable className="w-3.5 h-3.5" />
+                          <Cable className="w-3 h-3" />
                           <span>Cables</span>
                         </button>
                         <button
@@ -1316,14 +1376,14 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                           onClick={() =>
                             setOpenLayerDropdown((p) => (p === 'cables' ? null : 'cables'))
                           }
-                          className={`px-2 flex items-center border-l cursor-pointer ${
+                          className={`px-1.5 flex items-center border-l cursor-pointer ${
                             snap.layers.subseaCables
                               ? 'border-slate-950/20 hover:bg-sky-300'
                               : 'border-slate-700/70 hover:bg-slate-700/70'
                           }`}
                         >
                           <ChevronDown
-                            className={`w-3.5 h-3.5 transition-transform ${
+                            className={`w-3 h-3 transition-transform ${
                               openLayerDropdown === 'cables' ? 'rotate-180' : ''
                             }`}
                           />
@@ -1332,7 +1392,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
 
                       {/* Unified Weather 3D Button + Dropdown */}
                       <div
-                        className={`inline-flex items-stretch rounded-xl border overflow-hidden ${
+                        className={`inline-flex items-stretch rounded-lg border overflow-hidden ${
                           weatherPanelOpen || snap.layers.weatherClouds
                             ? 'border-cyan-300 bg-cyan-500 text-slate-950'
                             : 'border-slate-600/60 bg-slate-800/85 text-cyan-200'
@@ -1342,10 +1402,10 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                           type="button"
                           aria-pressed={weatherPanelOpen || snap.layers.weatherClouds}
                           onClick={onToggleWeatherPanel}
-                          className="inline-flex items-center gap-1.5 min-h-[40px] pl-3 pr-2 py-1.5 text-[11px] font-semibold cursor-pointer"
+                          className="inline-flex items-center gap-1 min-h-[30px] pl-2 pr-1.5 py-0.5 text-[10.5px] font-semibold cursor-pointer"
                         >
-                          <Cloud className="w-3.5 h-3.5" />
-                          <span>Weather 3D</span>
+                          <Cloud className="w-3 h-3" />
+                          <span>Weather</span>
                         </button>
                         <button
                           type="button"
@@ -1354,14 +1414,14 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                           onClick={() =>
                             setOpenLayerDropdown((p) => (p === 'weather' ? null : 'weather'))
                           }
-                          className={`px-2 flex items-center border-l cursor-pointer ${
+                          className={`px-1.5 flex items-center border-l cursor-pointer ${
                             weatherPanelOpen || snap.layers.weatherClouds
                               ? 'border-slate-950/20 hover:bg-cyan-400'
                               : 'border-slate-700/70 hover:bg-slate-700/70'
                           }`}
                         >
                           <ChevronDown
-                            className={`w-3.5 h-3.5 transition-transform ${
+                            className={`w-3 h-3 transition-transform ${
                               openLayerDropdown === 'weather' ? 'rotate-180' : ''
                             }`}
                           />
@@ -1370,7 +1430,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
 
                       {/* Unified Quakes & Volcanoes Button + Dropdown */}
                       <div
-                        className={`inline-flex items-stretch rounded-xl border overflow-hidden ${
+                        className={`inline-flex items-stretch rounded-lg border overflow-hidden ${
                           snap.layers.disasters
                             ? 'border-orange-300 bg-orange-500 text-slate-950'
                             : 'border-slate-600/60 bg-slate-800/85 text-orange-200'
@@ -1380,10 +1440,10 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                           type="button"
                           aria-pressed={snap.layers.disasters}
                           onClick={() => onSetLayer('disasters', !snap.layers.disasters)}
-                          className="inline-flex items-center gap-1.5 min-h-[40px] pl-3 pr-2 py-1.5 text-[11px] font-semibold cursor-pointer"
+                          className="inline-flex items-center gap-1 min-h-[30px] pl-2 pr-1.5 py-0.5 text-[10.5px] font-semibold cursor-pointer"
                         >
-                          <Flame className="w-3.5 h-3.5" />
-                          <span>Quakes &amp; Volcanoes</span>
+                          <Flame className="w-3 h-3" />
+                          <span>Quakes</span>
                         </button>
                         <button
                           type="button"
@@ -1392,14 +1452,14 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                           onClick={() =>
                             setOpenLayerDropdown((p) => (p === 'disasters' ? null : 'disasters'))
                           }
-                          className={`px-2 flex items-center border-l cursor-pointer ${
+                          className={`px-1.5 flex items-center border-l cursor-pointer ${
                             snap.layers.disasters
                               ? 'border-slate-950/20 hover:bg-orange-400'
                               : 'border-slate-700/70 hover:bg-slate-700/70'
                           }`}
                         >
                           <ChevronDown
-                            className={`w-3.5 h-3.5 transition-transform ${
+                            className={`w-3 h-3 transition-transform ${
                               openLayerDropdown === 'disasters' ? 'rotate-180' : ''
                             }`}
                           />
@@ -1409,19 +1469,19 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                       <button
                         type="button"
                         onClick={onToggleRuler}
-                        className={`inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-xl border text-[11px] font-semibold cursor-pointer ${
+                        className={`inline-flex items-center gap-1 min-h-[30px] px-2 py-0.5 rounded-lg border text-[10.5px] font-semibold cursor-pointer ${
                           snap.ruler.active
                             ? 'bg-teal-500 text-slate-950 border-teal-300'
                             : 'bg-slate-900/80 border-slate-700/60 text-teal-200 hover:border-teal-400'
                         }`}
                       >
-                        <Ruler className="w-3.5 h-3.5" />
+                        <Ruler className="w-3 h-3" />
                         <span>Ruler</span>
                       </button>
 
                       <label
                         title="Show or hide City Names on Map & Orbit views"
-                        className={`inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-xl border text-[11px] font-semibold cursor-pointer select-none ${
+                        className={`inline-flex items-center gap-1 min-h-[30px] px-2 py-0.5 rounded-lg border text-[10.5px] font-semibold cursor-pointer select-none ${
                           snap.layers.cityLabels
                             ? 'bg-sky-500/20 border-sky-400/75 text-sky-100'
                             : 'bg-slate-900/80 border-slate-700/60 text-slate-300 hover:border-slate-500'
@@ -1464,7 +1524,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                             if (!snap.layers.flightRoutes) onSetLayer('flightRoutes', true);
                             onSelectFlightRoute(e.target.value);
                           }}
-                          className="flex-1 min-w-[200px] bg-slate-900 text-slate-100 border border-slate-600/60 rounded-lg px-2 py-1.5 text-[11px] cursor-pointer"
+                          className="w-full min-w-0 bg-slate-900 text-slate-100 border border-slate-600/60 rounded-lg px-2 py-1 text-[10.5px] cursor-pointer"
                         >
                           {COMMERCIAL_FLIGHTS.map((r) => (
                             <option key={r.id} value={r.id}>
@@ -1477,7 +1537,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
 
                     {openLayerDropdown === 'yachts' && (
                       <div className="flex flex-wrap items-center gap-2 p-2 rounded-xl bg-slate-950/85 border border-teal-400/40 text-[11px]">
-                        <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700/60 cursor-pointer select-none">
+                        <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700/60 cursor-pointer select-none">
                           <input
                             type="checkbox"
                             checked={snap.yacht.bowView}
@@ -1489,7 +1549,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                         <button
                           type="button"
                           onClick={() => onFocusIssOverview('yachts')}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/60 text-amber-100 font-semibold cursor-pointer"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/60 text-amber-100 font-semibold cursor-pointer"
                         >
                           <Orbit className="w-3.5 h-3.5 text-amber-300" />
                           ISS Yacht Route View
@@ -1501,7 +1561,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                             if (!snap.layers.yachtRoutes) onSetLayer('yachtRoutes', true);
                             onSelectYachtRoute(e.target.value);
                           }}
-                          className="flex-1 min-w-[200px] bg-slate-900 text-slate-100 border border-slate-600/60 rounded-lg px-2 py-1.5 text-[11px] cursor-pointer"
+                          className="w-full min-w-0 bg-slate-900 text-slate-100 border border-slate-600/60 rounded-lg px-2 py-1 text-[10.5px] cursor-pointer"
                         >
                           {WORLD_RECORD_YACHTS.map((y) => (
                             <option key={y.id} value={y.id}>
@@ -1694,19 +1754,19 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
 
             {/* ==================== TAB 3B: MAGNETISM (DEDICATED iOS NAV TAB) ==================== */}
             {activeTab === 'magnetism' && (
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center gap-1.5">
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center gap-1">
                   <button
                     type="button"
                     aria-pressed={snap.magnetismEnabled}
                     onClick={() => onSetMagnetismEnabled(!snap.magnetismEnabled)}
-                    className={`inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1 rounded-xl border text-[11px] font-semibold cursor-pointer ${
+                    className={`inline-flex items-center gap-1 min-h-[28px] px-2 py-0.5 rounded-lg border text-[10.5px] font-semibold cursor-pointer ${
                       snap.magnetismEnabled
                         ? 'bg-sky-500 text-slate-950 border-sky-300'
                         : 'bg-slate-800 border-slate-700 text-slate-300'
                     }`}
                   >
-                    <Magnet className="w-3.5 h-3.5" />
+                    <Magnet className="w-3 h-3" />
                     Magnetism {snap.magnetismEnabled ? 'ON' : 'OFF'}
                   </button>
 
@@ -1718,7 +1778,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                         if (!snap.magnetismEnabled) onSetMagnetismEnabled(true);
                         onSetMagneticPreset(mp.id);
                       }}
-                      className={`min-h-[36px] px-2.5 py-1 rounded-xl text-[10.5px] border cursor-pointer ${
+                      className={`min-h-[28px] px-2 py-0.5 rounded-lg text-[10px] border cursor-pointer ${
                         snap.magneticPreset === mp.id
                           ? 'bg-sky-600/85 text-white border-sky-400 font-semibold'
                           : 'bg-slate-900/75 text-slate-300 border-slate-700/60 hover:border-sky-400/60'
@@ -1731,7 +1791,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                   <button
                     type="button"
                     onClick={() => onSetMagneticFlowMode(snap.magneticFlowMode === 'dc' ? 'ac' : 'dc')}
-                    className="min-h-[36px] px-2.5 py-1 rounded-xl text-[10.5px] font-semibold bg-indigo-500/25 border border-indigo-400/60 text-indigo-100 cursor-pointer uppercase"
+                    className="min-h-[28px] px-2 py-0.5 rounded-lg text-[10px] font-semibold bg-indigo-500/25 border border-indigo-400/60 text-indigo-100 cursor-pointer uppercase"
                   >
                     {snap.magneticFlowMode} Flow
                   </button>
@@ -1739,15 +1799,15 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                   <button
                     type="button"
                     onClick={onReversePolarity}
-                    className="min-h-[36px] px-2.5 py-1 rounded-xl text-[10.5px] bg-slate-800/85 border border-slate-600/60 text-amber-200 cursor-pointer"
+                    className="min-h-[28px] px-2 py-0.5 rounded-lg text-[10px] bg-slate-800/85 border border-slate-600/60 text-amber-200 cursor-pointer"
                   >
                     Polarity {snap.polarityDir > 0 ? 'N → S' : 'S → N'}
                   </button>
                 </div>
 
                 {/* Individual Part On/Off Toggles (Remove/Isolate dots, lines, rings, aurora, sea flows, CERN) */}
-                <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-slate-700/45">
-                  <span className="text-[10.5px] text-slate-400 mr-1">Field Components:</span>
+                <div className="flex flex-wrap items-center gap-1 pt-1.5 border-t border-slate-700/45">
+                  <span className="text-[10px] text-slate-400 mr-0.5">Field:</span>
                   {(
                     [
                       ['magDots', 'Pole Dots'],
@@ -1763,7 +1823,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                       type="button"
                       aria-pressed={snap.layers[k]}
                       onClick={() => onSetLayer(k, !snap.layers[k])}
-                      className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-[10.5px] font-medium cursor-pointer transition-colors ${
+                      className={`min-h-[26px] px-2 py-0.5 rounded-md border text-[10px] font-medium cursor-pointer transition-colors ${
                         snap.layers[k]
                           ? 'bg-sky-500/25 border-sky-400 text-sky-100'
                           : 'bg-slate-900/75 border-slate-700/60 text-slate-400 hover:text-slate-200'
@@ -1778,7 +1838,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                     type="button"
                     aria-pressed={snap.cernActive}
                     onClick={() => onSetCernActive(!snap.cernActive)}
-                    className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-[10.5px] font-semibold cursor-pointer ${
+                    className={`min-h-[26px] px-2 py-0.5 rounded-md border text-[10px] font-semibold cursor-pointer ${
                       snap.cernActive
                         ? 'bg-fuchsia-600/80 border-fuchsia-400 text-white'
                         : 'bg-slate-900/75 border-slate-700/60 text-fuchsia-200'
@@ -1799,7 +1859,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                         key={cm}
                         type="button"
                         onClick={() => onSetCernMode(cm)}
-                        className={`min-h-[32px] px-2 py-1 rounded-lg text-[10px] border cursor-pointer ${
+                        className={`min-h-[26px] px-2 py-0.5 rounded-md text-[10px] border cursor-pointer ${
                           snap.cernMode === cm
                             ? 'bg-fuchsia-500 text-white border-fuchsia-300 font-semibold'
                             : 'bg-slate-800 text-slate-300 border-slate-700'
@@ -1811,7 +1871,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                 </div>
 
                 {/* Sliders Row */}
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 items-center pt-1.5 border-t border-slate-700/45">
+                <div className="grid grid-cols-1 gap-1.5 items-center pt-1.5 border-t border-slate-700/45">
                   <div className="flex items-center gap-2">
                     <span className="text-[10.5px] text-slate-300 shrink-0">Dot Size</span>
                     <input
@@ -1954,7 +2014,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                       <span>City Names</span>
                     </label>
 
-                    <div className="flex items-center gap-2 ml-auto min-w-[155px]">
+                    <div className="flex items-center gap-2 w-full">
                       <span className="text-[10.5px] text-slate-300">Opacity</span>
                       <input
                         type="range"
@@ -1976,9 +2036,9 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                   </div>
 
                   {antiqueSubView === 'atlas' ? (
-                    <div className="space-y-2">
+                    <div className="space-y-1.5">
                       {/* Selector Buttons for all 8 Classic Maps */}
-                      <div className="flex flex-wrap gap-1.5">
+                      <div className="flex flex-wrap gap-1">
                         {HISTORICAL_MAPS.map((hm) => {
                           const selected = snap.historyMapId === hm.id;
                           return (
@@ -1989,7 +2049,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                                 if (!snap.layers.historyMap) onSetLayer('historyMap', true);
                                 onSetHistoryMap(hm.id);
                               }}
-                              className={`min-h-[36px] px-2.5 py-1 rounded-xl border text-[10.5px] font-medium cursor-pointer transition-colors ${
+                              className={`min-h-[28px] px-2 py-0.5 rounded-lg border text-[10px] font-medium cursor-pointer transition-colors ${
                                 selected && snap.layers.historyMap
                                   ? 'bg-amber-600/85 text-white border-amber-300 font-semibold shadow'
                                   : selected
@@ -2004,20 +2064,20 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                       </div>
 
                       {/* Cartographic Spec & Landmark Inspection Card */}
-                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5 pt-1.5 border-t border-slate-700/45">
-                        <div className="rounded-xl bg-slate-900/70 border border-slate-700/55 p-2.5 space-y-1">
+                      <div className="grid grid-cols-1 gap-2 pt-1.5 border-t border-slate-700/45">
+                        <div className="rounded-lg bg-slate-900/70 border border-slate-700/55 p-2 space-y-1">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="font-semibold text-[11.5px] text-amber-200">
+                            <span className="font-semibold text-[11px] text-amber-200">
                               {activeMap.title}
                             </span>
                             <span className="font-mono-tabular text-[10px] text-amber-300 shrink-0">
                               {activeMap.year} · {activeMap.projectionFamily}
                             </span>
                           </div>
-                          <div className="text-[10.5px] text-sky-300">
+                          <div className="text-[10px] text-sky-300">
                             {activeMap.cartographer}
                           </div>
-                          <p className="text-[10.5px] text-slate-300 leading-snug">
+                          <p className="text-[10px] text-slate-300 leading-snug">
                             <strong className="text-slate-100">Breakthrough:</strong>{' '}
                             {activeMap.cartographyBreakthrough}
                           </p>
@@ -2032,11 +2092,11 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                           </ul>
                         </div>
 
-                        <div className="rounded-xl bg-slate-900/70 border border-slate-700/55 p-2.5 space-y-1.5">
+                        <div className="rounded-lg bg-slate-900/70 border border-slate-700/55 p-2 space-y-1.5">
                           <div className="text-[10.5px] font-semibold text-amber-300">
                             Inspect Period Landmarks on Live Relief
                           </div>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                          <div className="grid grid-cols-1 gap-1">
                             {activeMap.landmarks.map((lm) => (
                               <button
                                 key={lm.id}
@@ -2049,7 +2109,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                                     `${activeMap.shortLabel} · ${lm.name}`
                                   );
                                 }}
-                                className="text-left px-2 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700/80 border border-slate-700/60 hover:border-amber-400/70 cursor-pointer"
+                                className="text-left px-2 py-1 rounded-lg bg-slate-800/80 hover:bg-slate-700/80 border border-slate-700/60 hover:border-amber-400/70 cursor-pointer"
                               >
                                 <div className="flex items-center justify-between gap-1 text-[10.5px] font-semibold text-amber-100">
                                   <span className="inline-flex items-center gap-1 truncate">
@@ -2071,11 +2131,11 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                     </div>
                   ) : (
                     /* Cartography Knowledge Grid */
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
+                    <div className="grid grid-cols-1 gap-1.5">
                       {CARTOGRAPHY_KNOWLEDGE.map((topic) => (
                         <div
                           key={topic.id}
-                          className="rounded-xl bg-slate-900/75 border border-slate-700/60 p-2.5 space-y-1"
+                          className="rounded-lg bg-slate-900/75 border border-slate-700/60 p-2 space-y-0.5"
                         >
                           <div className="font-semibold text-[11px] text-sky-200">
                             {topic.title}
@@ -2237,8 +2297,8 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                   </div>
                 </div>
 
-                {/* Horizontal Grid: Time Speed Warp + Seasons / Date */}
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5 pt-2 border-t border-slate-700/50">
+                {/* Stacked Grid: Time Speed Warp + Seasons / Date */}
+                <div className="grid grid-cols-1 gap-2 pt-1.5 border-t border-slate-700/50">
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between gap-2 text-[10.5px]">
                       <span className="inline-flex items-center gap-1 text-sky-300 font-semibold">
@@ -2381,12 +2441,422 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                     </div>
                   </div>
                 </div>
+
+                {/* Northern & Southern Celestial Constellations + Night-Sky Presets */}
+                <div className="pt-2 border-t border-slate-700/50 flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    aria-pressed={snap.layers.constellations}
+                    onClick={() => onSetLayer('constellations', !snap.layers.constellations)}
+                    className={`inline-flex items-center gap-1.5 min-h-[38px] px-2.5 py-1 rounded-xl border text-[11px] font-semibold cursor-pointer transition-colors ${
+                      snap.layers.constellations
+                        ? 'bg-sky-500 text-slate-950 border-sky-300 shadow'
+                        : 'bg-slate-900/85 text-sky-200 border-sky-500/45 hover:border-sky-400'
+                    }`}
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>{snap.layers.constellations ? 'Constellations · ON' : 'Constellations (N & S)'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onViewConstellationHemisphere('north')}
+                    className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1 rounded-xl border bg-indigo-500/20 hover:bg-indigo-500/35 border-indigo-400/60 text-indigo-100 text-[11px] font-semibold cursor-pointer"
+                  >
+                    <span>★ Northern Night Sky</span>
+                    <span className="hidden sm:inline text-[9.5px] text-indigo-200/85">(Polaris · UMa)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onViewConstellationHemisphere('south')}
+                    className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1 rounded-xl border bg-amber-500/20 hover:bg-amber-500/35 border-amber-400/60 text-amber-100 text-[11px] font-semibold cursor-pointer"
+                  >
+                    <span>★ Southern Night Sky</span>
+                    <span className="hidden sm:inline text-[9.5px] text-amber-200/85">(Crux · α Cen)</span>
+                  </button>
+                </div>
               </>
+            )}
+
+            {/* ==================== TAB 4B: DEDICATED ANALEMMA (SUN & MOON + ROTATE ANALEMMA / SPIN EARTH) ==================== */}
+            {activeTab === 'analemma' && (
+              <div className="space-y-1.5">
+                {/* Preset Launchers: Sun Analemma, Moon Analemma, Path Toggles & Daily Stepping */}
+                <div className="grid grid-cols-2 gap-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onAnalemmaPreset({ target: 'sun', viewPreset: 'oblique', clearDistractions: true })
+                    }
+                    className={`inline-flex items-center justify-center gap-1 min-h-[28px] px-2 py-0.5 rounded-lg font-bold text-[10.5px] border shadow cursor-pointer ${
+                      snap.layers.sunTrack && !snap.layers.moonTrack
+                        ? 'bg-amber-500 text-slate-950 border-amber-300'
+                        : 'bg-amber-500/20 hover:bg-amber-500/35 text-amber-100 border-amber-400/60'
+                    }`}
+                  >
+                    <Sun className="w-3 h-3" />
+                    <span>Sun Analemma</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onAnalemmaPreset({ target: 'moon', viewPreset: 'oblique', clearDistractions: true })
+                    }
+                    className={`inline-flex items-center justify-center gap-1 min-h-[28px] px-2 py-0.5 rounded-lg font-bold text-[10.5px] border shadow cursor-pointer ${
+                      snap.layers.moonTrack && !snap.layers.sunTrack
+                        ? 'bg-sky-400 text-slate-950 border-sky-200'
+                        : 'bg-sky-500/20 hover:bg-sky-500/35 text-sky-100 border-sky-400/60'
+                    }`}
+                  >
+                    <Moon className="w-3 h-3" />
+                    <span>Moon Analemma</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    aria-pressed={snap.layers.sunTrack}
+                    onClick={() => onSetLayer('sunTrack', !snap.layers.sunTrack)}
+                    className={`min-h-[26px] px-1.5 py-0.5 rounded-lg border text-[10px] font-semibold cursor-pointer ${
+                      snap.layers.sunTrack
+                        ? 'bg-yellow-400/25 border-yellow-300 text-yellow-100'
+                        : 'bg-slate-900/80 border-slate-700 text-slate-300'
+                    }`}
+                  >
+                    {snap.layers.sunTrack ? 'Sun 8: ON' : 'Sun 8: OFF'}
+                  </button>
+
+                  <button
+                    type="button"
+                    aria-pressed={snap.layers.moonTrack}
+                    onClick={() => onSetLayer('moonTrack', !snap.layers.moonTrack)}
+                    className={`min-h-[26px] px-1.5 py-0.5 rounded-lg border text-[10px] font-semibold cursor-pointer ${
+                      snap.layers.moonTrack
+                        ? 'bg-sky-400/25 border-sky-300 text-sky-100'
+                        : 'bg-slate-900/80 border-slate-700 text-slate-300'
+                    }`}
+                  >
+                    {snap.layers.moonTrack ? 'Moon 8: ON' : 'Moon 8: OFF'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onSetAnalemmaStepSpeed('ana')}
+                    className={`inline-flex items-center justify-center gap-1 min-h-[26px] px-1.5 py-0.5 rounded-lg border text-[10px] font-semibold cursor-pointer ${
+                      snap.speedValue === 'ana'
+                        ? 'bg-emerald-500 text-slate-950 border-emerald-300'
+                        : 'bg-slate-800/90 text-emerald-200 border-emerald-500/45 hover:border-emerald-400'
+                    }`}
+                  >
+                    <Play className="w-2.5 h-2.5 fill-current" />
+                    <span>Sun 24h Step</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onSetAnalemmaStepSpeed('moonAna')}
+                    className={`inline-flex items-center justify-center gap-1 min-h-[26px] px-1.5 py-0.5 rounded-lg border text-[10px] font-semibold cursor-pointer ${
+                      snap.speedValue === 'moonAna'
+                        ? 'bg-cyan-400 text-slate-950 border-cyan-200'
+                        : 'bg-slate-800/90 text-cyan-200 border-cyan-500/45 hover:border-cyan-400'
+                    }`}
+                  >
+                    <Play className="w-2.5 h-2.5 fill-current" />
+                    <span>Moon 24h50m Step</span>
+                  </button>
+                </div>
+
+                {/* Place Analemma Anywhere Across the Plane <-> Rotate Earth Underneath Foreground Analemma */}
+                <div className="grid grid-cols-1 gap-1.5 pt-1.5 border-t border-slate-700/50">
+                  {/* A. Rotate Sun / Moon Analemma Anywhere (e.g. Over Europe) */}
+                  <div className="p-1.5 rounded-lg bg-slate-900/75 border border-amber-400/25 space-y-1">
+                    <div className="flex items-center justify-between text-[10px]">
+                      <span className="font-semibold text-amber-200 inline-flex items-center gap-1">
+                        <Orbit className="w-3 h-3 text-amber-300" />
+                        Move {activeBodyIsMoon ? 'Moon' : 'Sun'} Analemma
+                      </span>
+                      <span className="font-mono-tabular text-amber-300 font-bold">
+                        {Math.abs(activeAnalemmaLon)}°{activeAnalemmaLon >= 0 ? 'E' : 'W'}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Rotate Analemma Longitude"
+                      min={-180}
+                      max={180}
+                      step={1}
+                      value={activeAnalemmaLon}
+                      onChange={(e) => onMoveAnalemmaLon(Number(e.target.value))}
+                      className="w-full accent-amber-400 h-1.5 cursor-pointer"
+                    />
+                    <div className="flex flex-wrap gap-1">
+                      <button
+                        type="button"
+                        onClick={() => onAnalemmaPreset({ viewPreset: 'fromEurope', clearDistractions: true })}
+                        className="px-1.5 py-0.5 rounded bg-amber-500/25 hover:bg-amber-500/40 border border-amber-400/60 text-[9.5px] font-semibold text-amber-100 cursor-pointer"
+                        title="Place Analemma over Europe meridian and view skyward from Europe"
+                      >
+                        From Europe ↑
+                      </button>
+                      {(
+                        [
+                          [15, 'Europe 15°E'],
+                          [20, 'Africa 20°E'],
+                          [100, 'Asia 100°E'],
+                          [-85, 'Americas 85°W'],
+                        ] as const
+                      ).map(([lon, lbl]) => (
+                        <button
+                          key={lbl}
+                          type="button"
+                          onClick={() => onMoveAnalemmaLon(lon)}
+                          className="px-1.5 py-0.5 rounded bg-slate-800/90 hover:bg-slate-700 border border-slate-600/60 text-[9.5px] text-slate-200 cursor-pointer"
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* B. Rotate Earth Under Locked Foreground Analemma (Tilt & Zoom Enabled) */}
+                  <div className="p-1.5 rounded-lg bg-slate-900/75 border border-cyan-400/25 space-y-1">
+                    <div className="flex items-center justify-between gap-1 text-[10px]">
+                      <span className="font-semibold text-cyan-200 inline-flex items-center gap-1 truncate">
+                        <RefreshCw className={`w-3 h-3 text-cyan-300 shrink-0 ${snap.analemmaEarthSpinAuto ? 'animate-spin' : ''}`} />
+                        Spin Earth (Analemma Fixed)
+                      </span>
+                      <span className="font-mono-tabular text-cyan-300 font-bold shrink-0">
+                        {snap.analemmaEarthSpinDeg}°
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Rotate Earth Under Foreground Analemma"
+                      min={0}
+                      max={360}
+                      step={1}
+                      value={snap.analemmaEarthSpinDeg}
+                      onChange={(e) => onSetAnalemmaEarthSpinDeg(Number(e.target.value))}
+                      className="w-full accent-cyan-400 h-1.5 cursor-pointer"
+                    />
+                    <div className="flex flex-wrap items-center gap-1">
+                      <button
+                        type="button"
+                        aria-pressed={snap.analemmaForegroundLock}
+                        onClick={() => onSetAnalemmaForegroundLock(!snap.analemmaForegroundLock)}
+                        className={`px-1.5 py-0.5 rounded border text-[9.5px] font-semibold cursor-pointer ${
+                          snap.analemmaForegroundLock
+                            ? 'bg-cyan-500 text-slate-950 border-cyan-300'
+                            : 'bg-slate-800 text-cyan-200 border-cyan-500/45'
+                        }`}
+                      >
+                        {snap.analemmaForegroundLock ? 'Lock: ON' : 'Lock Analemma'}
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={snap.analemmaEarthSpinAuto}
+                        onClick={() =>
+                          snap.analemmaEarthSpinAuto
+                            ? onSetAnalemmaEarthSpinAuto(false)
+                            : onAnalemmaPreset({ viewPreset: 'foregroundSpin', clearDistractions: true })
+                        }
+                        className={`px-1.5 py-0.5 rounded border text-[9.5px] font-semibold cursor-pointer ${
+                          snap.analemmaEarthSpinAuto
+                            ? 'bg-emerald-500 text-slate-950 border-emerald-300'
+                            : 'bg-slate-800 text-emerald-200 border-emerald-500/45'
+                        }`}
+                      >
+                        {snap.analemmaEarthSpinAuto ? 'Spin ⏸' : 'Auto-Spin ⟳'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onSetAnalemmaEarthSpinDeg(snap.analemmaEarthSpinDeg - 30)}
+                        className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600/60 text-[9.5px] font-mono-tabular text-slate-200 cursor-pointer"
+                      >
+                        −30°
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onSetAnalemmaEarthSpinDeg(snap.analemmaEarthSpinDeg + 30)}
+                        className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600/60 text-[9.5px] font-mono-tabular text-slate-200 cursor-pointer"
+                      >
+                        +30°
+                      </button>
+                      {snap.analemmaEarthSpinDeg !== 0 && (
+                        <button
+                          type="button"
+                          onClick={() => onSetAnalemmaForegroundLock(false)}
+                          className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600/60 text-[9.5px] text-rose-200 cursor-pointer"
+                        >
+                          Reset
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Tilt Presets + Observation Heights */}
+                <div className="grid grid-cols-1 gap-1.5 pt-1.5 border-t border-slate-700/50">
+                  <div className="space-y-1">
+                    <div className="text-[10px] font-semibold text-sky-300">
+                      Tilt &amp; Zoom Views
+                    </div>
+                    <div className="grid grid-cols-2 gap-1">
+                      {(
+                        [
+                          ['top', 'Top-Down'],
+                          ['oblique', '45° Oblique'],
+                          ['groundUp', 'Ground Look Up ↑'],
+                          ['horizon', 'Horizon Edge'],
+                        ] as const
+                      ).map(([vp, lbl]) => (
+                        <button
+                          key={vp}
+                          type="button"
+                          onClick={() => onAnalemmaPreset({ viewPreset: vp, clearDistractions: true })}
+                          className="min-h-[26px] px-1.5 py-0.5 rounded-lg bg-slate-800/85 hover:bg-slate-700 border border-slate-600/60 hover:border-sky-400 text-[10px] font-semibold text-slate-100 cursor-pointer"
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="text-[10px] font-semibold text-amber-300">
+                      Observation Heights
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(
+                        [
+                          ['ground', '0 m'],
+                          ['1km', '1 km'],
+                          ['10km', '10 km'],
+                          ['50km', '50 km'],
+                          ['400km', '400 km'],
+                          ['space', 'Space'],
+                        ] as const
+                      ).map(([hk, lbl]) => (
+                        <button
+                          key={hk}
+                          type="button"
+                          onClick={() => onAnalemmaPreset({ heightKey: hk, clearDistractions: true })}
+                          className="min-h-[26px] px-1.5 py-0.5 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-slate-700/70 hover:border-amber-400 text-[10px] font-mono-tabular font-semibold text-amber-100 cursor-pointer"
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Speed + Day of Year Controls */}
+                <div className="grid grid-cols-1 gap-1.5 pt-1.5 border-t border-slate-700/50">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center justify-between gap-1 text-[10px]">
+                      <span className="inline-flex items-center gap-1 text-sky-300 font-semibold">
+                        <Gauge className="w-3 h-3" />
+                        {speedBadge}
+                      </span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => onSetTimePlayback('reverse')}
+                          className={`px-1.5 py-0.5 rounded border text-[9.5px] font-semibold cursor-pointer ${
+                            isPlayingReverse ? 'bg-indigo-500 text-white border-indigo-400' : 'bg-slate-800 text-indigo-200 border-slate-600/60'
+                          }`}
+                        >
+                          Rev
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onSetTimePlayback('pause')}
+                          className={`px-1.5 py-0.5 rounded border text-[9.5px] font-semibold cursor-pointer ${
+                            isPaused ? 'bg-rose-600 text-white border-rose-400' : 'bg-slate-800 text-slate-200 border-slate-600/60'
+                          }`}
+                        >
+                          Pause
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onSetTimePlayback('play')}
+                          className={`px-1.5 py-0.5 rounded border text-[9.5px] font-semibold cursor-pointer ${
+                            isPlayingForward ? 'bg-emerald-500 text-slate-950 border-emerald-400' : 'bg-slate-800 text-emerald-200 border-slate-600/60'
+                          }`}
+                        >
+                          Play
+                        </button>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-5 gap-1">
+                      {(
+                        [
+                          ['1', '1×'],
+                          ['3600', '1h/s'],
+                          ['86400', '1d/s'],
+                          ['604800', '7d/s'],
+                          ['2592000', '30d/s'],
+                        ] as const
+                      ).map(([val, lbl]) => (
+                        <button
+                          key={val}
+                          type="button"
+                          onClick={() => onSetTimeWarpSpeed(Number(val))}
+                          className={`py-0.5 text-[9.5px] font-mono-tabular rounded border cursor-pointer ${
+                            !isPaused && Math.abs(snap.timeSpeed) === Number(val)
+                              ? 'bg-sky-500 text-white border-sky-400 font-semibold'
+                              : 'bg-slate-800/85 text-slate-200 border-slate-600/55'
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[10px] font-mono-tabular text-amber-200">
+                      <span>Day {snap.dayOfYear}/365 · {utcFmt.dateDisplay}</span>
+                      <span>☉ {snap.obsSunAlt.toFixed(1)}°</span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Analemma Day of Year"
+                      min={1}
+                      max={365}
+                      value={snap.dayOfYear}
+                      onChange={(e) => onDayOfYear(Number(e.target.value))}
+                      onPointerUp={blurOnDone}
+                      className="w-full accent-amber-400 h-1.5 cursor-pointer"
+                    />
+                    <div className="grid grid-cols-4 gap-1">
+                      {(
+                        [
+                          ['mar', 'Mar Eq'],
+                          ['jun', 'Cancer ☀'],
+                          ['sep', 'Sep Eq'],
+                          ['dec', 'Capri ☀'],
+                        ] as const
+                      ).map(([id, label]) => (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() => onSeason(id)}
+                          className="py-0.5 text-[9.5px] bg-slate-800/85 text-slate-200 border border-slate-600/50 rounded hover:border-amber-400 cursor-pointer"
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
             )}
 
             {/* ==================== TAB 5: MOVE (STEUERUNGSKUGEL XYZ + D-PAD + ALTITUDE + TRANSFORM) ==================== */}
             {activeTab === 'move' && (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2.5 items-stretch">
+              <div className="grid grid-cols-1 gap-2 items-stretch">
                 {/* Col 1: Embedded 3D Steuerungskugel (XYZ Ball) + Floating Widget Toggle */}
                 <div className="flex flex-col justify-between gap-2 bg-slate-900/65 border border-sky-400/35 rounded-xl p-2">
                   <div className="flex items-center justify-between gap-1.5">
@@ -2892,8 +3362,8 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
               const bestSec = snap.race.recordsByTrack[recKey];
 
               return (
-                <div className="space-y-2.5">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                <div className="space-y-2">
+                  <div className="grid grid-cols-1 gap-1.5">
                     {RACE_TRACK_METAS.map((track) => {
                       const isSel = selectedRaceTrack === track.id;
                       const isLive = snap.race.active && snap.race.trackId === track.id;
@@ -2909,9 +3379,12 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                           type="button"
                           onClick={(e) => {
                             setSelectedRaceTrack(track.id);
+                            if (track.id === 'continent-circle' && onOpenContinentPicker) {
+                              onOpenContinentPicker();
+                            }
                             blurOnDone(e);
                           }}
-                          className={`text-left rounded-xl border p-2.5 cursor-pointer transition-colors ${
+                          className={`text-left rounded-lg border p-2 cursor-pointer transition-colors ${
                             isSel
                               ? 'bg-amber-500/18 border-amber-400 text-slate-100'
                               : 'bg-slate-900/75 border-slate-700/80 text-slate-300 hover:border-sky-400/60'
@@ -2985,10 +3458,14 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                         ['eclipse-2027-luxor', '2027 Luxor Eclipse', 'eclipse-chase'],
                         ['eclipse-2026-greenland', '2026 Arctic Eclipse', 'eclipse-chase'],
                         ['antarctica-665', 'Antarctica Ring', 'antarctica-circle'],
-                        ['greenland-circle', 'Greenland Loop', 'continent-circle'],
-                        ['new-zealand-circle', 'New Zealand Loop', 'continent-circle'],
+                        ['new-zealand-circle', 'Zealandia -3km → NZ → Aus', 'continent-circle'],
                         ['australia-circle', 'Australia Loop', 'continent-circle'],
+                        ['asia-circle', 'Asia Loop', 'continent-circle'],
+                        ['europe-circle', 'Europe Loop', 'continent-circle'],
                         ['africa-circle', 'Africa Coast', 'continent-circle'],
+                        ['north-america-circle', 'North America', 'continent-circle'],
+                        ['south-america-circle', 'South America', 'continent-circle'],
+                        ['greenland-circle', 'Greenland Loop', 'continent-circle'],
                       ] as Array<[string, string, RaceTrackId]>
                     ).map(([routeId, label, trackKind]) => {
                       const activeQuick =
@@ -3041,7 +3518,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                           }));
                           e.currentTarget.blur();
                         }}
-                        className="bg-slate-900 border border-slate-600/70 rounded-lg px-2 py-1 text-[11px] text-slate-100 max-w-[260px] cursor-pointer"
+                        className="w-full min-w-0 bg-slate-900 border border-slate-600/70 rounded-lg px-2 py-1 text-[10.5px] text-slate-100 cursor-pointer"
                       >
                         {activeMeta.subRoutes.map((sr) => (
                           <option key={sr.id} value={sr.id}>
@@ -3167,65 +3644,70 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
         </section>
       )}
 
-      {/* iOS-Style Full-Width Frosted Bottom Navigation Bar with Clear Minimize (Minus) before Close (X) */}
-      <nav
-        aria-label="iOS Observatory Bottom Navigation"
-        className="pointer-events-auto w-full bg-[#0a101d]/94 border border-slate-400/22 rounded-2xl shadow-2xl px-1.5 py-1 flex items-center gap-1"
+      {/* Compact Centered Bottom Navigation Bar on Desktop · Full-Width on Mobile */}
+      <div
+        className="fixed bottom-2 left-2 right-2 z-30 flex justify-center pointer-events-none"
+        onPointerDown={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar sm:grid sm:grid-cols-9 sm:gap-1 flex-1 min-w-0">
-          {navItems.map((item) => (
+        <nav
+          aria-label="iOS Observatory Bottom Navigation"
+          className="pointer-events-auto w-full md:w-auto md:max-w-[780px] bg-[#0a101d]/92 backdrop-blur-md border border-slate-400/22 rounded-2xl shadow-2xl px-1.5 py-1 flex items-center gap-1"
+        >
+          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar sm:grid sm:grid-cols-10 sm:gap-1 flex-1 min-w-0">
+            {navItems.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                aria-pressed={item.active}
+                onClick={(e) => {
+                  handleNavTap(item.id);
+                  blurOnDone(e);
+                }}
+                className={`relative shrink-0 min-w-[62px] sm:min-w-[64px] flex flex-col items-center justify-center gap-0.5 min-h-[42px] sm:min-h-[38px] px-1.5 py-0.5 rounded-xl border text-[10px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  item.active
+                    ? `${item.activeBgClass} shadow`
+                    : 'bg-slate-900/40 border-transparent text-slate-300 hover:bg-slate-800/70 hover:text-white'
+                }`}
+              >
+                {item.renderIcon(`w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 ${item.active ? 'text-white' : item.accentClass}`)}
+                <span className="truncate leading-none">{item.label}</span>
+                {item.badge && (
+                  <span className="absolute top-0.5 right-0.5 min-w-[13px] h-[13px] px-1 rounded-full bg-cyan-400 text-slate-950 font-mono-tabular text-[8px] font-bold flex items-center justify-center leading-none">
+                    {item.badge}
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-col sm:flex-row items-center gap-1 shrink-0 pl-0.5">
             <button
-              key={item.id}
               type="button"
-              aria-pressed={item.active}
+              title="Minimize bottom navbar"
+              aria-label="Minimize bottom navbar"
               onClick={(e) => {
-                handleNavTap(item.id);
+                onHideNavbar();
                 blurOnDone(e);
               }}
-              className={`relative shrink-0 min-w-[66px] sm:min-w-0 flex flex-col items-center justify-center gap-0.5 min-h-[46px] sm:min-h-[48px] px-1.5 sm:px-1 py-1 rounded-xl border text-[10px] sm:text-[10.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                item.active
-                  ? `${item.activeBgClass} shadow`
-                  : 'bg-slate-900/40 border-transparent text-slate-300 hover:bg-slate-800/70 hover:text-white'
-              }`}
+              className="flex items-center justify-center w-7 h-[20px] sm:h-[36px] sm:w-7 rounded-lg bg-slate-800/85 hover:bg-slate-700 text-slate-200 border border-slate-600/55 cursor-pointer shrink-0 transition-colors"
             >
-              {item.renderIcon(`w-4 h-4 sm:w-[17px] sm:h-[17px] shrink-0 ${item.active ? 'text-white' : item.accentClass}`)}
-              <span className="truncate leading-none">{item.label}</span>
-              {item.badge && (
-                <span className="absolute top-1 right-1 min-w-[14px] h-[14px] px-1 rounded-full bg-cyan-400 text-slate-950 font-mono-tabular text-[8.5px] font-bold flex items-center justify-center leading-none">
-                  {item.badge}
-                </span>
-              )}
+              <Minus className="w-3.5 h-3.5" />
             </button>
-          ))}
-        </div>
-
-        <div className="flex flex-col sm:flex-row items-center gap-1 shrink-0 pl-0.5">
-          <button
-            type="button"
-            title="Minimize bottom navbar"
-            aria-label="Minimize bottom navbar"
-            onClick={(e) => {
-              onHideNavbar();
-              blurOnDone(e);
-            }}
-            className="flex items-center justify-center w-8 h-[22px] sm:h-[42px] sm:w-8 rounded-lg bg-slate-800/85 hover:bg-slate-700 text-slate-200 border border-slate-600/55 cursor-pointer shrink-0 transition-colors"
-          >
-            <Minus className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            title="Close bottom navbar & clean view"
-            aria-label="Close bottom navbar"
-            onClick={(e) => {
-              onZenMode();
-              blurOnDone(e);
-            }}
-            className="flex items-center justify-center w-8 h-[22px] sm:h-[42px] sm:w-8 rounded-lg bg-rose-600/90 hover:bg-rose-500 text-white border border-rose-400 cursor-pointer shrink-0 transition-colors"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      </nav>
-    </div>
+            <button
+              type="button"
+              title="Close bottom navbar & clean view"
+              aria-label="Close bottom navbar"
+              onClick={(e) => {
+                onZenMode();
+                blurOnDone(e);
+              }}
+              className="flex items-center justify-center w-7 h-[20px] sm:h-[36px] sm:w-7 rounded-lg bg-rose-600/90 hover:bg-rose-500 text-white border border-rose-400 cursor-pointer shrink-0 transition-colors"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </nav>
+      </div>
+    </>
   );
 };

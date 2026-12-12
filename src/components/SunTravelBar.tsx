@@ -128,10 +128,15 @@ export const SunTravelBar: React.FC<SunTravelBarProps> = ({
   const clampedYear = Math.max(1950, Math.min(2050, curYear));
   const isPaused = snap.speedValue === '0';
   const isAnalemma = snap.speedValue === 'ana';
+  const isMoonAnalemma = snap.speedValue === 'moonAna';
   const isPlayingForward = !isPaused && snap.timeDir > 0;
   const isPlayingReverse = !isPaused && snap.timeDir < 0;
   const warpSliderVal = Math.round(ratioFromWarpSpeed(snap.timeSpeedMag) * 1000);
-  const speedBadge = formatTimeSpeedLabel(snap.timeSpeed, snap.timeDir, isAnalemma);
+  const speedBadge = formatTimeSpeedLabel(
+    snap.timeSpeed,
+    snap.timeDir,
+    isMoonAnalemma ? 'moon' : isAnalemma ? 'sun' : false
+  );
 
   return (
     <aside

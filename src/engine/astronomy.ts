@@ -203,7 +203,15 @@ export function ratioFromWarpSpeed(speedMag: number): number {
   return Math.log(clamped / MIN_WARP_SPS) / WARP_LOG_SPAN;
 }
 
-export function formatTimeSpeedLabel(sps: number, dir: 1 | -1 = 1, anaMode = false): string {
+export const OMEGA_MOON_REL_DEG_PER_DAY = 360.98564736629 - 13.176396;
+export const LUNAR_DAY_MS = 864e5 * (360 / OMEGA_MOON_REL_DEG_PER_DAY);
+
+export function formatTimeSpeedLabel(
+  sps: number,
+  dir: 1 | -1 = 1,
+  anaMode: boolean | 'sun' | 'moon' = false
+): string {
+  if (anaMode === 'moon') return dir < 0 ? '◀ −24h50m (Moon)' : '▶ +24h50m (Moon)';
   if (anaMode) return dir < 0 ? '◀ −1d/step (Ana)' : '▶ +1d/step (Ana)';
   if (sps === 0) return 'Paused';
   const abs = Math.abs(sps);

@@ -7,6 +7,8 @@ import {
   Bus,
   Cable,
   Camera,
+  ChevronDown,
+  ChevronUp,
   Compass,
   Flag,
   Globe,
@@ -42,6 +44,7 @@ interface RaceHudOverlayProps {
   onToggleFullscreen: () => void;
   onStartRace: (trackId?: RaceTrackId, subRouteId?: string) => void;
   onFastSwapOrbit?: (trackId: RaceTrackId, subRouteId?: string) => void;
+  onOpenContinentPicker?: () => void;
   onStopRace: () => void;
   onRestartRace: () => void;
   onSetSubRoute: (subRouteId: string) => void;
@@ -133,7 +136,7 @@ const AnalogSpeedometer: React.FC<{
 
   return (
     <div className="relative flex flex-col items-center select-none">
-      <svg viewBox="0 0 140 124" className="w-[132px] h-[114px] overflow-visible">
+      <svg viewBox="0 0 140 124" className="w-[104px] h-[90px] sm:w-[132px] sm:h-[114px] overflow-visible">
         <defs>
           <linearGradient id="speedArcGrad" x1="0%" y1="100%" x2="100%" y2="0%">
             <stop offset="0%" stopColor="#22d3ee" />
@@ -282,6 +285,7 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
   onToggleFullscreen,
   onStartRace,
   onFastSwapOrbit,
+  onOpenContinentPicker,
   onStopRace,
   onRestartRace,
   onSetSubRoute,
@@ -302,11 +306,15 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
     fact: string;
   } | null>(null);
   const [hudMinimized, setHudMinimized] = useState(false);
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [speedPanelMinimized, setSpeedPanelMinimized] = useState(false);
   const [speedPanelClosed, setSpeedPanelClosed] = useState(false);
   const [eclipseMinimized, setEclipseMinimized] = useState(false);
+  const [eclipseClosed, setEclipseClosed] = useState(false);
+  const [factMinimized, setFactMinimized] = useState(false);
   const [finishMinimized, setFinishMinimized] = useState(false);
   const [bottomMinimized, setBottomMinimized] = useState(false);
+  const [bottomClosed, setBottomClosed] = useState(false);
   const lastFactTitleRef = useRef<string | null>(null);
 
   // Track touch/virtual driving inputs
@@ -321,11 +329,16 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
   useEffect(() => {
     if (!race.active) {
       setFactToast(null);
+      setFactMinimized(false);
       setHudMinimized(false);
+      setMobileMoreOpen(false);
       setSpeedPanelMinimized(false);
       setSpeedPanelClosed(false);
+      setEclipseMinimized(false);
+      setEclipseClosed(false);
       setFinishMinimized(false);
       setBottomMinimized(false);
+      setBottomClosed(false);
       lastFactTitleRef.current = null;
       touchStateRef.current = { left: false, right: false, gas: false, boost: false };
       onVirtualControls(0, 0, false);
@@ -435,40 +448,54 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
           </div>
         ) : (
         <div
-          className="pointer-events-auto bg-[#060b16]/94 border border-slate-600/45 rounded-xl px-2.5 py-1.5 shadow-2xl flex flex-wrap items-center justify-between gap-2 text-slate-100"
+          className="pointer-events-auto bg-[#060b16]/94 border border-slate-600/45 rounded-xl px-2 py-1.5 sm:px-2.5 shadow-2xl flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 text-slate-100"
           onPointerDown={(e) => e.stopPropagation()}
         >
           {/* Left: Track Title, Sub-route Selector & Standings */}
-          <div className="flex items-center gap-2 min-w-0">
-            <div className="w-7 h-7 rounded-lg bg-slate-800/90 border border-slate-600/60 flex items-center justify-center shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+            <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-slate-800/90 border border-slate-600/60 flex items-center justify-center shrink-0">
               {trackIcon(race.trackId)}
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <span className="text-xs sm:text-sm font-bold truncate max-w-[180px] sm:max-w-[230px]">
+                <span className="text-[11px] sm:text-sm font-bold truncate max-w-[125px] sm:max-w-[230px]">
                   {race.trackName}
                 </span>
-                <span className="font-mono-tabular text-xs font-bold text-amber-300 shrink-0">
+                <span className="font-mono-tabular text-[11px] sm:text-xs font-bold text-amber-300 shrink-0">
                   {formatOrdinal(race.rank)}/{race.totalRacers}
                 </span>
               </div>
-              <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+              <div className={`${mobileMoreOpen ? 'flex' : 'hidden'} sm:flex items-center gap-1.5 mt-0.5 flex-wrap`}>
                 {race.subRoutes.length > 1 ? (
-                  <select
-                    aria-label="Select race route"
-                    value={race.subRouteId}
-                    onChange={(e) => {
-                      onSetSubRoute(e.target.value);
-                      e.currentTarget.blur();
-                    }}
-                    className="bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-[10.5px] text-slate-200 max-w-[175px] sm:max-w-[220px] truncate cursor-pointer"
-                  >
-                    {race.subRoutes.map((sr) => (
-                      <option key={sr.id} value={sr.id}>
-                        {sr.label}
-                      </option>
-                    ))}
-                  </select>
+                  <>
+                    <select
+                      aria-label="Select race route"
+                      value={race.subRouteId}
+                      onChange={(e) => {
+                        onSetSubRoute(e.target.value);
+                        e.currentTarget.blur();
+                      }}
+                      className="bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-[10.5px] text-slate-200 max-w-[175px] sm:max-w-[220px] truncate cursor-pointer"
+                    >
+                      {race.subRoutes.map((sr) => (
+                        <option key={sr.id} value={sr.id}>
+                          {sr.label}
+                        </option>
+                      ))}
+                    </select>
+                    {race.trackId === 'continent-circle' && onOpenContinentPicker && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          onOpenContinentPicker();
+                          blurAfterClick(e);
+                        }}
+                        className="px-1.5 py-0.5 rounded bg-emerald-950/75 hover:bg-emerald-900 border border-emerald-500/50 text-[10px] font-semibold text-emerald-200 cursor-pointer"
+                      >
+                        Choose Continent
+                      </button>
+                    )}
+                  </>
                 ) : (
                   <span className="text-[10.5px] text-slate-400 truncate">
                     {race.realRecordLabel}
@@ -481,9 +508,9 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
             </div>
           </div>
 
-          {/* Center: Compact Next Station + Timer + Record (Speed & Distance saved inside unified left gauge card) */}
-          <div className="flex items-center gap-2.5 sm:gap-3 flex-wrap">
-            <div className="bg-slate-900/90 border border-slate-700/70 rounded-lg px-2 py-1">
+          {/* Center: Compact Next Station + Timer + Record */}
+          <div className="flex items-center gap-2 sm:gap-3">
+            <div className="hidden sm:block bg-slate-900/90 border border-slate-700/70 rounded-lg px-2 py-1">
               <div className="text-[9px] uppercase tracking-wider text-slate-400">
                 Next ({race.checkpointsPassed}/{race.totalCheckpoints})
               </div>
@@ -497,16 +524,16 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2">
               <div>
-                <div className="text-[9px] uppercase tracking-wider text-slate-400">
+                <div className="hidden sm:block text-[9px] uppercase tracking-wider text-slate-400">
                   Time
                 </div>
-                <div className="font-mono-tabular text-sm font-bold text-white leading-tight">
+                <div className="font-mono-tabular text-xs sm:text-sm font-bold text-white leading-tight">
                   {formatRaceTime(race.elapsedSec)}
                 </div>
               </div>
-              <div>
+              <div className="hidden sm:block">
                 <div className="text-[9px] uppercase tracking-wider text-slate-400">
                   {race.bestTimeSec !== null ? 'Record' : '1-Day Goal'}
                 </div>
@@ -519,12 +546,12 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
             </div>
           </div>
 
-          {/* Right: Always-Clear View Buttons (10 km, Chase, Wide, Moon, Cockpit, Plane) + Controls */}
+          {/* Right: Always-Clear View Buttons + Controls */}
           <div className="flex items-center gap-1 flex-wrap">
             <div
               role="group"
               aria-label="Race camera views"
-              className="flex items-center flex-wrap gap-0.5 bg-slate-900 border border-slate-700/80 rounded-lg p-0.5"
+              className={`${mobileMoreOpen ? 'flex' : 'hidden'} sm:flex items-center overflow-x-auto max-w-[calc(100vw-32px)] sm:max-w-none gap-0.5 bg-slate-900 border border-slate-700/80 rounded-lg p-0.5`}
             >
               <span className="hidden sm:inline-flex items-center gap-1 px-1.5 text-[10px] font-semibold text-slate-400">
                 <Camera className="w-3 h-3 text-amber-300" />
@@ -565,6 +592,49 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
                 Meters
               </button>
             )}
+
+            {bottomClosed && (
+              <button
+                type="button"
+                title="Reopen Driving Controls"
+                onClick={(e) => {
+                  setBottomClosed(false);
+                  setBottomMinimized(false);
+                  blurAfterClick(e);
+                }}
+                className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-emerald-400/50 text-[10.5px] font-semibold text-emerald-200 cursor-pointer"
+              >
+                Drive
+              </button>
+            )}
+
+            {eclipseClosed && race.isEclipseChase && (
+              <button
+                type="button"
+                title="Reopen Eclipse Phases"
+                onClick={(e) => {
+                  setEclipseClosed(false);
+                  setEclipseMinimized(false);
+                  blurAfterClick(e);
+                }}
+                className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-purple-400/50 text-[10.5px] font-semibold text-purple-200 cursor-pointer"
+              >
+                Eclipse
+              </button>
+            )}
+
+            <button
+              type="button"
+              title={mobileMoreOpen ? 'Hide extra race tools' : 'Views, Routes & Settings'}
+              onClick={(e) => {
+                setMobileMoreOpen((p) => !p);
+                blurAfterClick(e);
+              }}
+              className="sm:hidden inline-flex items-center gap-0.5 px-1.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600/70 text-[10px] font-semibold text-amber-200 cursor-pointer"
+            >
+              {mobileMoreOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+              <span>Views</span>
+            </button>
 
             <button
               type="button"
@@ -654,7 +724,7 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
                 onSetSteerAssist(e.target.value === 'on');
                 e.currentTarget.blur();
               }}
-              className={`bg-slate-900 border rounded-lg px-1.5 py-1 text-[10.5px] font-semibold cursor-pointer ${
+              className={`${mobileMoreOpen ? 'inline-flex' : 'hidden'} sm:inline-flex bg-slate-900 border rounded-lg px-1.5 py-1 text-[10.5px] font-semibold cursor-pointer ${
                 race.steerAssist
                   ? 'border-emerald-400/60 text-emerald-200'
                   : 'border-slate-600/80 text-slate-300'
@@ -671,7 +741,7 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
                 onSetDifficulty(e.target.value as RaceDifficulty);
                 e.currentTarget.blur();
               }}
-              className="bg-slate-900 border border-slate-600/80 rounded-lg px-1.5 py-1 text-[10.5px] font-semibold text-slate-200 cursor-pointer"
+              className={`${mobileMoreOpen ? 'inline-flex' : 'hidden'} sm:inline-flex bg-slate-900 border border-slate-600/80 rounded-lg px-1.5 py-1 text-[10.5px] font-semibold text-slate-200 cursor-pointer`}
             >
               <option value="chill">Chill</option>
               <option value="standard">Standard 60s</option>
@@ -709,7 +779,7 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
 
         {/* Playful Geography Awareness, Fast Orbit Switcher & Eclipse/Analemma Readout */}
         {!hudMinimized && (
-        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+        <div className={`${mobileMoreOpen ? 'flex' : 'hidden'} sm:flex flex-wrap items-center justify-between gap-2 px-1`}>
           <div
             className="pointer-events-auto bg-[#060b16]/88 border border-slate-700/70 rounded-lg px-2.5 py-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] shadow-lg"
             onPointerDown={(e) => e.stopPropagation()}
@@ -722,9 +792,11 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
                 Sun Year: {race.analemmaDateLabel} · {race.analemmaUtcLabel}
               </span>
             )}
-            {race.isUnderside && (
-              <span className="font-mono-tabular text-purple-300 font-semibold">
-                Seabed {race.curAltM.toLocaleString('en-US')} m
+            {(race.isUnderside || race.isSeabedSection) && (
+              <span className="font-mono-tabular text-cyan-300 font-semibold">
+                {race.isSeabedSection
+                  ? `Seabed ${race.curAltM.toLocaleString('en-US')} m · Road ${(race.seabedRoadAltM ?? race.curAltM + 1000).toLocaleString('en-US')} m (+1 km)`
+                  : `Seabed ${race.curAltM.toLocaleString('en-US')} m`}
               </span>
             )}
             {race.visibleContinents.map((c) => (
@@ -783,10 +855,10 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
         )}
 
         {/* Solar Eclipse Live Phases Telemetry Panel */}
-        {!hudMinimized && race.isEclipseChase && (
+        {!hudMinimized && race.isEclipseChase && !eclipseClosed && (
           <div
             className={`pointer-events-auto self-end bg-[#070a18]/94 border border-purple-400/55 rounded-xl shadow-2xl text-slate-100 ${
-              eclipseMinimized ? 'px-2.5 py-1.5 w-auto' : 'px-3 py-2 max-w-sm w-full'
+              eclipseMinimized ? 'px-2.5 py-1.5 w-auto' : 'px-3 py-2 max-w-xs sm:max-w-sm w-full'
             }`}
             onPointerDown={(e) => e.stopPropagation()}
           >
@@ -799,17 +871,32 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
                     : race.eclipseTitle || 'Solar Eclipse Chase'}
                 </span>
               </div>
-              <button
-                type="button"
-                title={eclipseMinimized ? 'Expand Eclipse Phases' : 'Minimize Eclipse Phases'}
-                onClick={(e) => {
-                  setEclipseMinimized((p) => !p);
-                  blurAfterClick(e);
-                }}
-                className="p-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600/60 text-slate-200 cursor-pointer shrink-0"
-              >
-                {eclipseMinimized ? <Maximize2 className="w-3 h-3" /> : <Minus className="w-3 h-3" />}
-              </button>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  title={eclipseMinimized ? 'Expand Eclipse Phases' : 'Minimize Eclipse Phases'}
+                  aria-label={eclipseMinimized ? 'Expand Eclipse Phases' : 'Minimize Eclipse Phases'}
+                  onClick={(e) => {
+                    setEclipseMinimized((p) => !p);
+                    blurAfterClick(e);
+                  }}
+                  className="p-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600/60 text-slate-200 cursor-pointer shrink-0"
+                >
+                  {eclipseMinimized ? <Maximize2 className="w-3 h-3" /> : <Minus className="w-3 h-3" />}
+                </button>
+                <button
+                  type="button"
+                  title="Close Eclipse Phases"
+                  aria-label="Close Eclipse Phases"
+                  onClick={(e) => {
+                    setEclipseClosed(true);
+                    blurAfterClick(e);
+                  }}
+                  className="p-1 rounded bg-rose-600/90 hover:bg-rose-500 border border-rose-400 text-white cursor-pointer shrink-0"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
             </div>
 
             {!eclipseMinimized && (
@@ -854,28 +941,48 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
           </div>
         )}
 
-        {/* Station Geography Fact Toast with X Dismiss */}
+        {/* Station Geography Fact Toast with _ Minimize & X Dismiss */}
         {!hudMinimized && factToast && race.phase === 'racing' && (
           <div
-            className="pointer-events-auto relative mx-auto max-w-xl bg-[#071020]/94 border border-cyan-400/55 rounded-xl pl-3.5 pr-8 py-2 shadow-2xl text-center"
+            className={`pointer-events-auto relative mx-auto bg-[#071020]/94 border border-cyan-400/55 rounded-xl px-3 py-1.5 shadow-2xl ${
+              factMinimized ? 'w-auto' : 'max-w-lg w-full'
+            }`}
             onPointerDown={(e) => e.stopPropagation()}
           >
-            <button
-              type="button"
-              aria-label="Dismiss station popup"
-              title="Close popup"
-              onClick={(e) => {
-                setFactToast(null);
-                blurAfterClick(e);
-              }}
-              className="absolute top-1.5 right-1.5 p-1 rounded-md bg-rose-600/85 hover:bg-rose-500 border border-rose-400/70 text-white cursor-pointer"
-            >
-              <X className="w-3 h-3" />
-            </button>
-            <div className="text-[11px] font-bold uppercase tracking-wider text-cyan-300">
-              Station Reached · {factToast.title}
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-[10.5px] font-bold uppercase tracking-wider text-cyan-300 truncate">
+                Station · {factToast.title}
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  aria-label={factMinimized ? 'Expand station popup' : 'Minimize station popup'}
+                  title={factMinimized ? 'Expand station popup' : 'Minimize station popup'}
+                  onClick={(e) => {
+                    setFactMinimized((p) => !p);
+                    blurAfterClick(e);
+                  }}
+                  className="p-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600/60 text-slate-200 cursor-pointer"
+                >
+                  {factMinimized ? <Maximize2 className="w-3 h-3 text-cyan-300" /> : <Minus className="w-3 h-3" />}
+                </button>
+                <button
+                  type="button"
+                  aria-label="Dismiss station popup"
+                  title="Close popup"
+                  onClick={(e) => {
+                    setFactToast(null);
+                    blurAfterClick(e);
+                  }}
+                  className="p-0.5 rounded bg-rose-600/85 hover:bg-rose-500 border border-rose-400/70 text-white cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
             </div>
-            <div className="text-xs text-slate-100 mt-0.5">{factToast.fact}</div>
+            {!factMinimized && (
+              <div className="text-[11px] sm:text-xs text-slate-100 mt-0.5 text-left">{factToast.fact}</div>
+            )}
           </div>
         )}
       </div>
@@ -883,8 +990,8 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
       {/* Left-Half Race Cockpit Panel: Speedometer + Distance unified in ONE compact div + _ Minimize & X Close */}
       {!speedPanelClosed && (
       <div
-        className={`pointer-events-auto fixed left-2.5 sm:left-4 top-[132px] sm:top-1/2 sm:-translate-y-1/2 z-30 bg-[#060b16]/94 border border-slate-600/55 rounded-2xl shadow-2xl text-slate-100 flex flex-col gap-1.5 ${
-          speedPanelMinimized ? 'w-auto p-1.5' : 'w-[170px] sm:w-[186px] p-2'
+        className={`pointer-events-auto fixed left-2 sm:left-4 bottom-[152px] sm:bottom-auto sm:top-1/2 sm:-translate-y-1/2 z-30 bg-[#060b16]/94 border border-slate-600/55 rounded-2xl shadow-2xl text-slate-100 flex flex-col gap-1.5 ${
+          speedPanelMinimized ? 'w-auto p-1.5' : 'w-[144px] sm:w-[186px] p-1.5 sm:p-2'
         }`}
         onPointerDown={(e) => e.stopPropagation()}
       >
@@ -1169,7 +1276,13 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
                       <button
                         key={m.id}
                         type="button"
-                        onClick={() => onStartRace(m.id, m.defaultSubRouteId)}
+                        onClick={() => {
+                          if (m.id === 'continent-circle' && onOpenContinentPicker) {
+                            onOpenContinentPicker();
+                          } else {
+                            onStartRace(m.id, m.defaultSubRouteId);
+                          }
+                        }}
                         className={`px-2 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer text-center ${
                           race.trackId === m.id
                             ? 'bg-amber-500/20 border-amber-400 text-amber-200'
@@ -1223,15 +1336,15 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
       </div>
 
       {/* Bottom Race Progress Track + Touch / Mouse Driving Controls */}
-      {!hudMinimized && (
+      {!hudMinimized && !bottomClosed && (
       <div
-        className={`max-w-5xl w-full mx-auto flex flex-col gap-2 ${
-          isFullscreen ? 'mb-1' : 'mb-16 sm:mb-20'
+        className={`max-w-5xl w-full mx-auto flex flex-col gap-1.5 sm:gap-2 ${
+          isFullscreen ? 'mb-1' : 'mb-14 sm:mb-20'
         }`}
       >
         {bottomMinimized ? (
           <div
-            className="pointer-events-auto self-end inline-flex items-center gap-2 bg-[#060b16]/88 border border-slate-700/70 rounded-lg px-2.5 py-1 text-[11px] text-slate-200 shadow-lg"
+            className="pointer-events-auto self-end inline-flex items-center gap-1.5 bg-[#060b16]/88 border border-slate-700/70 rounded-lg px-2 py-1 text-[11px] text-slate-200 shadow-lg"
             onPointerDown={(e) => e.stopPropagation()}
           >
             <span className="font-mono-tabular text-amber-300 font-semibold">
@@ -1250,12 +1363,24 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
               <Maximize2 className="w-3 h-3" />
               <span>Controls</span>
             </button>
+            <button
+              type="button"
+              title="Close driving controls"
+              aria-label="Close driving controls"
+              onClick={(e) => {
+                setBottomClosed(true);
+                blurAfterClick(e);
+              }}
+              className="p-0.5 rounded bg-rose-600/90 hover:bg-rose-500 border border-rose-400 text-white cursor-pointer"
+            >
+              <X className="w-3 h-3" />
+            </button>
           </div>
         ) : (
         <>
         {/* Mini Live Linear Track Progress Bar showing You & 3 NPC Racers */}
         <div
-          className="pointer-events-auto bg-[#060b16]/88 border border-slate-700/70 rounded-lg px-3 py-1.5 flex items-center gap-2"
+          className="pointer-events-auto bg-[#060b16]/88 border border-slate-700/70 rounded-lg px-2.5 sm:px-3 py-1.5 flex items-center gap-2"
           onPointerDown={(e) => e.stopPropagation()}
         >
           <div className="relative flex-1 h-2 bg-slate-800 rounded-md overflow-visible">
@@ -1288,9 +1413,21 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
               setBottomMinimized(true);
               blurAfterClick(e);
             }}
-            className="p-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600/60 text-slate-300 cursor-pointer shrink-0"
+            className="p-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600/60 text-slate-300 cursor-pointer shrink-0"
           >
             <Minus className="w-3 h-3" />
+          </button>
+          <button
+            type="button"
+            title="Close bottom controls"
+            aria-label="Close bottom controls"
+            onClick={(e) => {
+              setBottomClosed(true);
+              blurAfterClick(e);
+            }}
+            className="p-1 rounded bg-rose-600/90 hover:bg-rose-500 border border-rose-400 text-white cursor-pointer shrink-0"
+          >
+            <X className="w-3 h-3" />
           </button>
         </div>
 

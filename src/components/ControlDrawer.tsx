@@ -155,6 +155,13 @@ interface ControlDrawerProps {
   onSeason: (s: 'mar' | 'jun' | 'sep' | 'dec') => void;
   onStartRide: (mode: Exclude<RideSpeedMode, null>) => void;
   onStopRide: () => void;
+  onAnalemmaPreset: (opts?: {
+    target?: 'sun' | 'moon' | 'both';
+    viewPreset?: 'top' | 'oblique' | 'groundUp' | 'horizon' | 'fromEurope' | 'foregroundSpin';
+    heightKey?: 'ground' | '1km' | '10km' | '50km' | '400km' | 'space';
+    clearDistractions?: boolean;
+  }) => void;
+  onViewConstellationHemisphere: (hemi: 'north' | 'south') => void;
   onToggleFlightHud: () => void;
   onToggleYachtHud: () => void;
   onToggleWeatherPanel: () => void;
@@ -314,6 +321,8 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
   onSeason,
   onStartRide,
   onStopRide,
+  onAnalemmaPreset,
+  onViewConstellationHemisphere,
   onToggleFlightHud,
   onToggleYachtHud,
   onToggleWeatherPanel,
@@ -571,7 +580,7 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
           }`}
         >
           <Sun className="w-3 h-3 shrink-0" />
-          Sky &amp; Time
+          Sun &amp; Sky
         </button>
         <button
           type="button"
@@ -1021,6 +1030,8 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                   ['terminatorLine', 'Terminator line'],
                   ['seasonalSnow', 'Seasonal Snow'],
                   ['sunTrack', 'Sun Analemma'],
+                  ['moonTrack', 'Moon Analemma'],
+                  ['constellations', 'Constellations (N & S)'],
                   ['secondSunCusp', '2nd Sun Cusp'],
                   ['coffeeCup', 'Cup Caustic'],
                 ] as Array<[keyof LayerToggles, string]>
@@ -1035,6 +1046,92 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                   <span className="truncate">{lbl}</span>
                 </label>
               ))}
+            </div>
+
+            <div className="pt-2 border-t border-slate-700/40 space-y-1.5">
+              <div className="text-[10px] font-semibold text-indigo-200 uppercase tracking-wider">
+                Celestial Night Sky Presets
+              </div>
+              <div className="grid grid-cols-2 gap-1">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    onViewConstellationHemisphere('north');
+                    blurOnDone(e);
+                  }}
+                  className="py-1.5 px-2 rounded border border-indigo-400/50 bg-indigo-950/60 hover:bg-indigo-900/70 text-indigo-100 text-[10.5px] font-semibold cursor-pointer text-left"
+                >
+                  ★ Northern Night Sky
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    onViewConstellationHemisphere('south');
+                    blurOnDone(e);
+                  }}
+                  className="py-1.5 px-2 rounded border border-sky-400/50 bg-sky-950/60 hover:bg-sky-900/70 text-sky-100 text-[10.5px] font-semibold cursor-pointer text-left"
+                >
+                  ★ Southern Night Sky
+                </button>
+              </div>
+            </div>
+
+            <div className="pt-2 border-t border-slate-700/40 space-y-1.5">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[10px] font-semibold text-amber-200 uppercase tracking-wider">
+                  Clean Analemma &amp; Tilt
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onSelectBottomTab('analemma')}
+                  className="text-[10px] text-amber-300 hover:underline cursor-pointer"
+                >
+                  Open Tab →
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-1">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    onAnalemmaPreset({ target: 'sun', viewPreset: 'oblique', clearDistractions: true });
+                    blurOnDone(e);
+                  }}
+                  className="py-1.5 px-2 rounded border border-amber-400/60 bg-amber-500/20 hover:bg-amber-500/30 text-amber-100 text-[10.5px] font-semibold cursor-pointer"
+                >
+                  ☀ Sun Analemma
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    onAnalemmaPreset({ target: 'moon', viewPreset: 'oblique', clearDistractions: true });
+                    blurOnDone(e);
+                  }}
+                  className="py-1.5 px-2 rounded border border-sky-400/60 bg-sky-500/20 hover:bg-sky-500/30 text-sky-100 text-[10.5px] font-semibold cursor-pointer"
+                >
+                  ☾ Moon Analemma
+                </button>
+              </div>
+              <div className="grid grid-cols-3 gap-1">
+                {(
+                  [
+                    ['top', 'Top'],
+                    ['oblique', '45°'],
+                    ['groundUp', 'Up ↑'],
+                    ['horizon', 'Edge'],
+                    ['fromEurope', 'From Europe'],
+                    ['foregroundSpin', 'Spin Earth ⟳'],
+                  ] as const
+                ).map(([vp, lbl]) => (
+                  <button
+                    key={vp}
+                    type="button"
+                    onClick={() => onAnalemmaPreset({ viewPreset: vp, clearDistractions: true })}
+                    className="py-1 rounded border border-slate-700/60 bg-slate-900/80 hover:border-amber-400 text-slate-200 text-[10px] cursor-pointer"
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
         </div>
@@ -1427,13 +1524,14 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                 Zen
               </button>
             </div>
-            <div className="grid grid-cols-5 gap-1">
+            <div className="grid grid-cols-3 sm:grid-cols-6 gap-1">
               {(
                 [
                   ['views', 'Views'],
                   ['inspect', 'Inspect'],
                   ['layers', 'Layers'],
-                  ['sky', 'Sky'],
+                  ['sky', 'Sun & Sky'],
+                  ['analemma', 'Analemma'],
                   ['move', 'Move'],
                 ] as const
               ).map(([tab, lbl]) => (
@@ -1679,6 +1777,7 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                   ['sunMoon', 'Sun & moon'],
                   ['seasonalSnow', 'Seasonal snow'],
                   ['sunTrack', 'Sun year track'],
+                  ['constellations', 'Constellations'],
                   ['magDots', 'Magnetic dots'],
                   ['magLines', 'Magnetic lines'],
                   ['magRings', 'Ring magnets'],

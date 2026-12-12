@@ -56,6 +56,7 @@ import {
   HMOON,
   HSUN,
   lonLatToPlaneXY,
+  LUNAR_DAY_MS,
   M_PER_UNIT,
   MAX_WARP_SPS,
   MERC_W,
@@ -63,6 +64,8 @@ import {
   MOON_RADIUS,
   morphNormal,
   morphPos,
+  normLon,
+  OMEGA_MOON_REL_DEG_PER_DAY,
   phaseName,
   PLANE_W,
   RAD_DEG,
@@ -74,6 +77,7 @@ import {
 } from './astronomy';
 import { createAuroraSystem, AuroraSystem, getAuroraLatRange } from './aurora';
 import { createBathymetryFlowSystem, BathymetryFlowSystem } from './bathymetryFlow';
+import { createConstellationSystem, ConstellationSystem } from './constellations';
 import { createDisasterSystem, DisasterSystem } from './disasters';
 import { createFlightSystem, FlightSystem } from './flightRoutes';
 import { buildHistoricalMapTexture } from './historicalMaps';
@@ -597,10 +601,16 @@ export class EarthEngine {
   private sunPin: THREE.Line;
   private moonPin: THREE.Line;
   private smGroup: THREE.Object3D[];
+  private celestialPivot: THREE.Group;
 
   private trackG: THREE.Group;
   private anaL: THREE.Line;
   private anaG: THREE.Line;
+
+  private moonTrackG: THREE.Group;
+  private moonAnaL: THREE.Line;
+  private moonAnaG: THREE.Line;
+  private moonAnaDots: THREE.Points;
 
   // 2nd Sun Caustic Cusp inside main 3D scene
   private cuspGroup: THREE.Group;
@@ -633,6 +643,8 @@ export class EarthEngine {
   private issSystem: IssSystem;
   private weatherSystem: WeatherSystem;
   private disasterSystem: DisasterSystem;
+  private constellationSystem: ConstellationSystem;
+  private constellationLabelEls: Map<string, HTMLDivElement> = new Map();
   private skyDome: THREE.Mesh;
   private skyUniforms: {
     uSunDir: { value: THREE.Vector3 };
@@ -688,6 +700,8 @@ export class EarthEngine {
   private flipAnimT = 1;
   private flipAxis: FlipAxis = 'x';
   private lastAnaKey = '';
+  private lastMoonAnaAnchorMs = 0;
+  private lastMoonAnaPhaseMs = -1;
   private lastSunDayKey = '';
   private lastSunDayMin = -20;
   private lastSunDayMax = 45;
@@ -707,6 +721,7 @@ export class EarthEngine {
   private pitch = 0;
   private eyeMorphBearingRad: number | null = null;
   private lastUndersideState = false;
+  private camRollDeg = 0;
   private goal: CameraGoal | null = null;
   private ride: RideSpeedMode = null;
   private simT = Date.now();
@@ -715,7 +730,12 @@ export class EarthEngine {
   private timeDir: 1 | -1 = 1;
   private speedValue = '1';
   private anaMode = false;
+  private moonAnaMode = false;
   private anaAcc = 0;
+  private analemmaForegroundLock = false;
+  private analemmaEarthSpinDeg = 0;
+  private analemmaEarthSpinAuto = false;
+  private lastLockCamAzDeg = 0;
   private wireframeColor = DEFAULT_WIREFRAME_COLOR;
   private activePresetLabel = 'Mt. Everest · NW Lighthouse';
   private activeEclipseId: string | null = null;
@@ -750,6 +770,8 @@ export class EarthEngine {
     legend: true,
     seasonalSnow: true,
     sunTrack: true,
+    moonTrack: false,
+    constellations: false,
     coffeeCup: false,
     secondSunCusp: false,
     altitudeSlice: true,
@@ -757,6 +779,7 @@ export class EarthEngine {
     wireframe: true,
     navRig: true,
   };
+  private analemmaTiltUnlocked = false;
   private autoMeshLod = false;
   private lastAutoLodMs = 0;
 
@@ -766,6 +789,8 @@ export class EarthEngine {
   private activeTouches: Map<number, { x: number; y: number }> = new Map();
   private prevPinchDist: number | null = null;
   private prevPinchMid: [number, number] | null = null;
+  private prevPinchAngle: number | null = null;
+  private pinchTwistAccum = 0;
   private hadMultiTouch = false;
   private lookYawVel = 0;
   private lookPitchVel = 0;
@@ -926,11 +951,13 @@ export class EarthEngine {
     this.controls.minDistance = 8;
     this.controls.maxDistance = 90000;
     this.controls.rotateSpeed = 0.78;
-    this.controls.panSpeed = 0.92;
+    this.controls.panSpeed = 0.95;
     this.controls.zoomSpeed = 1.25;
+    this.controls.screenSpacePanning = false;
+    // Intuitive Google Maps mobile controls: 1-finger pan on flat terrain (rotate on globe); 2-finger pinch/tilt/twist handled natively
     this.controls.touches = {
-      ONE: THREE.TOUCH.ROTATE,
-      TWO: THREE.TOUCH.DOLLY_PAN,
+      ONE: THREE.TOUCH.PAN,
+      TWO: THREE.TOUCH.DOLLY_ROTATE,
     };
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.085;
@@ -1102,16 +1129,19 @@ export class EarthEngine {
       return l;
     };
 
+    this.celestialPivot = new THREE.Group();
+    this.disk.add(this.celestialPivot);
+
     this.sunRing = mkLine(129, 0xffcc55);
     this.moonRing = mkLine(129, 0x99aacc);
     this.sunPin = mkLine(2, 0xffcc55);
     this.moonPin = mkLine(2, 0x99aacc);
     this.smGroup = [this.sun, this.moon, this.sunRing, this.moonRing, this.sunPin, this.moonPin];
-    this.smGroup.forEach((o) => this.disk.add(o));
+    this.smGroup.forEach((o) => this.celestialPivot.add(o));
 
     // Sun yearly track (tropics + analemma)
     this.trackG = new THREE.Group();
-    this.disk.add(this.trackG);
+    this.celestialPivot.add(this.trackG);
     for (const [lat, col] of [
       [23.44, 0xffa040],
       [0, 0xffffff],
@@ -1128,6 +1158,41 @@ export class EarthEngine {
     (this.anaL.material as THREE.LineBasicMaterial).opacity = 0.85;
     (this.anaG.material as THREE.LineBasicMaterial).opacity = 0.65;
     this.trackG.add(this.anaL, this.anaG);
+
+    // Lunar monthly track (standstill tropics + Lunar Figure-8 Analemma + 28 daily markers)
+    this.moonTrackG = new THREE.Group();
+    this.moonTrackG.visible = false;
+    this.celestialPivot.add(this.moonTrackG);
+    for (const [lat, col] of [
+      [28.5, 0x818cf8],
+      [0, 0x94a3b8],
+      [-28.5, 0x38bdf8],
+    ] as Array<[number, number]>) {
+      const l = mkLine(129, col);
+      this.setRing(l, ((90 - lat) / 180) * DISK_RAD, HMOON);
+      (l.material as THREE.LineBasicMaterial).opacity = 0.28;
+      this.moonTrackG.add(l);
+    }
+    this.moonAnaL = mkLine(181, 0x93c5fd);
+    this.moonAnaG = mkLine(181, 0x38bdf8);
+    (this.moonAnaG.material as THREE.LineBasicMaterial).depthTest = false;
+    (this.moonAnaL.material as THREE.LineBasicMaterial).opacity = 0.92;
+    (this.moonAnaG.material as THREE.LineBasicMaterial).opacity = 0.6;
+    const moonDotGeo = new THREE.BufferGeometry();
+    moonDotGeo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(28 * 3), 3));
+    this.moonAnaDots = new THREE.Points(
+      moonDotGeo,
+      new THREE.PointsMaterial({
+        size: 13,
+        map: createGlowTexture('rgba(186,230,253,1)'),
+        blending: THREE.AdditiveBlending,
+        transparent: true,
+        opacity: 0.92,
+        depthWrite: false,
+      })
+    );
+    this.moonAnaDots.frustumCulled = false;
+    this.moonTrackG.add(this.moonAnaL, this.moonAnaG, this.moonAnaDots);
 
     // Far space scene for Globe mode
     this.farScene = new THREE.Scene();
@@ -1164,7 +1229,8 @@ export class EarthEngine {
       stGeo,
       new THREE.PointsMaterial({ color: 0xffffff, size: 1.6, sizeAttenuation: false, transparent: true })
     );
-    this.farG.add(this.stars, this.sunFar);
+    this.constellationSystem = createConstellationSystem(1.44e7);
+    this.farG.add(this.stars, this.sunFar, this.constellationSystem.group);
 
     // 2nd Sun Caustic Cusp group inside main 3D disk
     this.cuspGroup = new THREE.Group();
@@ -1387,6 +1453,14 @@ export class EarthEngine {
     };
     this.controls.addEventListener('start', onControlStart);
 
+    const isOrbitTouchActive = () => {
+      const inFlight = this.flightSystem.getStateSnapshot((lon, lat) => this.hAt(lon, lat)).cockpitView;
+      const inBow = this.yachtSystem.getStateSnapshot().bowView;
+      const inIss = this.issSystem.getSnapshot(this.simT).cockpitView;
+      const inRace = this.raceSystem.isActive() && !this.raceSystem.isPaused();
+      return !(this.eyeView || this.localGroundState.active || inFlight || inBow || inIss || inRace);
+    };
+
     const onPointerDown = (e: PointerEvent) => {
       if (e.pointerType === 'touch') {
         this.lookYawVel = 0;
@@ -1398,6 +1472,8 @@ export class EarthEngine {
           this.lastPointerPos = [e.clientX, e.clientY];
           this.prevPinchDist = null;
           this.prevPinchMid = null;
+          this.prevPinchAngle = null;
+          this.pinchTwistAccum = 0;
         } else {
           this.hadMultiTouch = true;
           this.pointerDownPos = null;
@@ -1405,6 +1481,14 @@ export class EarthEngine {
           const pts = Array.from(this.activeTouches.values());
           this.prevPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
           this.prevPinchMid = [(pts[0].x + pts[1].x) * 0.5, (pts[0].y + pts[1].y) * 0.5];
+          this.prevPinchAngle = Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x);
+          this.pinchTwistAccum = 0;
+          if (isOrbitTouchActive()) {
+            // Pause OrbitControls during 2-finger gesture so vertical tilt & pinch never fight or spin Earth
+            this.controls.enabled = false;
+            this.goal = null;
+            if (this.ride) this.stopRide();
+          }
         }
         return;
       }
@@ -1422,6 +1506,12 @@ export class EarthEngine {
         if (this.activeTouches.size < 2) {
           this.prevPinchDist = null;
           this.prevPinchMid = null;
+          this.prevPinchAngle = null;
+          this.pinchTwistAccum = 0;
+          if (isOrbitTouchActive()) {
+            this.controls.enabled = true;
+            this.controls.update();
+          }
         }
         if (this.activeTouches.size === 1) {
           const rem = Array.from(this.activeTouches.values())[0];
@@ -1528,12 +1618,69 @@ export class EarthEngine {
         const inRace = this.raceSystem.isActive() && !this.raceSystem.isPaused();
         const firstPerson = this.eyeView || this.localGroundState.active || inFlight || inBow || inIss || inRace;
 
-        // 2-finger pinch zoom & 2-finger walk/elevation glide when OrbitControls is off
+        // 2-finger Google Maps gestures: Pinch = Zoom, Vertical Drag = Tilt (phi only, never spins), Twist = Rotate
         if (this.activeTouches.size >= 2) {
-          if (!firstPerson) return;
           const pts = Array.from(this.activeTouches.values());
           const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
           const mid: [number, number] = [(pts[0].x + pts[1].x) * 0.5, (pts[0].y + pts[1].y) * 0.5];
+          const angle = Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x);
+
+          if (!firstPerson) {
+            this.goal = null;
+            if (this.ride) this.stopRide();
+            this._v3.copy(this.camera.position).sub(this.controls.target);
+            this._sph.setFromVector3(this._v3);
+
+            if (this.prevPinchDist !== null && dist > 12 && this.prevPinchDist > 12) {
+              const scale = THREE.MathUtils.clamp(this.prevPinchDist / dist, 0.72, 1.4);
+              this._sph.radius = THREE.MathUtils.clamp(
+                this._sph.radius * scale,
+                this.controls.minDistance,
+                this.controls.maxDistance
+              );
+            }
+
+            let absMdy = 0;
+            if (this.prevPinchMid !== null) {
+              const mdy = mid[1] - this.prevPinchMid[1];
+              absMdy = Math.abs(mdy);
+              // Swipe 2 fingers UP -> tilt toward horizon/sky (+phi); swipe DOWN -> top-down (-phi). Theta untouched!
+              const minPhi = 0.015;
+              const maxPhi =
+                this.gm > 0.5 || this.analemmaTiltUnlocked ? Math.PI * 0.95 : Math.PI * 0.482;
+              this._sph.phi = THREE.MathUtils.clamp(this._sph.phi - mdy * 0.0052, minPhi, maxPhi);
+            }
+
+            if (this.prevPinchAngle !== null) {
+              const dAngle = Math.atan2(
+                Math.sin(angle - this.prevPinchAngle),
+                Math.cos(angle - this.prevPinchAngle)
+              );
+              this.pinchTwistAccum += dAngle;
+              // Deadband ensures pure pinch or vertical tilt never rotates azimuth accidentally
+              if (
+                Math.abs(this.pinchTwistAccum) > 0.08 &&
+                Math.abs(dAngle) * Math.max(40, dist * 0.45) > absMdy * 0.55
+              ) {
+                this._sph.theta += dAngle;
+              }
+            }
+
+            this._v3.setFromSpherical(this._sph);
+            this.camera.position.copy(this.controls.target).add(this._v3);
+            if (this.gm <= 0.5) {
+              const minY = this.analemmaTiltUnlocked
+                ? 1.8
+                : Math.max(1.5, this.controls.target.y + 1.0);
+              if (this.camera.position.y < minY) this.camera.position.y = minY;
+            }
+            this.camera.lookAt(this.controls.target);
+
+            this.prevPinchDist = dist;
+            this.prevPinchMid = mid;
+            this.prevPinchAngle = angle;
+            return;
+          }
 
           if (this.prevPinchDist !== null && dist > 10 && this.prevPinchDist > 10) {
             const zoomDelta = this.prevPinchDist - dist;
@@ -1585,6 +1732,7 @@ export class EarthEngine {
 
           this.prevPinchDist = dist;
           this.prevPinchMid = mid;
+          this.prevPinchAngle = angle;
           return;
         }
 
@@ -1787,11 +1935,11 @@ export class EarthEngine {
       this.emitSnapshot();
     };
 
-    dom.addEventListener('pointerdown', onPointerDown);
-    dom.addEventListener('pointerup', onPointerUp);
-    dom.addEventListener('pointercancel', onPointerUp);
+    dom.addEventListener('pointerdown', onPointerDown, true);
+    dom.addEventListener('pointerup', onPointerUp, true);
+    dom.addEventListener('pointercancel', onPointerUp, true);
     dom.addEventListener('contextmenu', onContextMenu);
-    dom.addEventListener('pointermove', onPointerMove);
+    dom.addEventListener('pointermove', onPointerMove, true);
     dom.addEventListener('wheel', onWheel, { passive: true });
     dom.addEventListener('webglcontextlost', onContextLost);
     dom.addEventListener('webglcontextrestored', onContextRestored);
@@ -1803,11 +1951,11 @@ export class EarthEngine {
 
     this.cleanupFns.push(() => {
       this.controls.removeEventListener('start', onControlStart);
-      dom.removeEventListener('pointerdown', onPointerDown);
-      dom.removeEventListener('pointerup', onPointerUp);
-      dom.removeEventListener('pointercancel', onPointerUp);
+      dom.removeEventListener('pointerdown', onPointerDown, true);
+      dom.removeEventListener('pointerup', onPointerUp, true);
+      dom.removeEventListener('pointercancel', onPointerUp, true);
       dom.removeEventListener('contextmenu', onContextMenu);
-      dom.removeEventListener('pointermove', onPointerMove);
+      dom.removeEventListener('pointermove', onPointerMove, true);
       dom.removeEventListener('wheel', onWheel);
       dom.removeEventListener('webglcontextlost', onContextLost);
       dom.removeEventListener('webglcontextrestored', onContextRestored);
@@ -3071,14 +3219,21 @@ export class EarthEngine {
   }
 
   /* ---------- Gamified World Geography Race Mode ---------- */
-  private syncRaceFlatOceans(turningOn: boolean) {
-    if (turningOn) {
+  private syncRaceOceanRelief() {
+    const mode: 'flat' | 'relief' | null = this.raceSystem.needsFlatOceans()
+      ? 'flat'
+      : this.raceSystem.needsReliefOceans()
+        ? 'relief'
+        : null;
+
+    if (mode !== null) {
       if (this.prevFlatOceansBeforeRace === null) {
         this.prevFlatOceansBeforeRace = this.layers.flatOceans;
       }
-      if (!this.layers.flatOceans) {
-        this.layers.flatOceans = true;
-        this.uniforms.uFlatOcean.value = 1;
+      const targetFlat = mode === 'flat';
+      if (this.layers.flatOceans !== targetFlat) {
+        this.layers.flatOceans = targetFlat;
+        this.uniforms.uFlatOcean.value = targetFlat ? 1 : 0;
         this.refreshLabels();
         this.applyObserver();
         this.rebuildRulerGeometry();
@@ -3201,7 +3356,7 @@ export class EarthEngine {
     this.goal = null;
 
     this.raceSystem.startRace(trackId, subRouteId);
-    this.syncRaceFlatOceans(this.raceSystem.needsFlatOceans());
+    this.syncRaceOceanRelief();
     if (this.raceSystem.needsUndersideFlip()) {
       this.syncRaceUndersideFlip(true);
     } else {
@@ -3234,7 +3389,7 @@ export class EarthEngine {
     this.goal = null;
 
     this.raceSystem.swapOrbitFast(trackId, subRouteId);
-    this.syncRaceFlatOceans(this.raceSystem.needsFlatOceans());
+    this.syncRaceOceanRelief();
     if (this.raceSystem.needsUndersideFlip()) {
       this.syncRaceUndersideFlip(true);
     } else {
@@ -3267,7 +3422,7 @@ export class EarthEngine {
     this.eyeView = false;
     this.eyeZoom = 0;
     this.npcHintEl.style.display = 'none';
-    this.syncRaceFlatOceans(false);
+    this.syncRaceOceanRelief();
     this.syncRaceUndersideFlip(false);
     this.syncRaceCelestialLayers(null);
     this.camera.up.set(0, 1, 0);
@@ -3305,7 +3460,7 @@ export class EarthEngine {
   public setRaceSubRoute(subRouteId: string) {
     this.raceSystem.setSubRoute(subRouteId);
     if (this.raceSystem.isActive()) {
-      this.syncRaceFlatOceans(this.raceSystem.needsFlatOceans());
+      this.syncRaceOceanRelief();
       this.syncRaceUndersideFlip(this.raceSystem.needsUndersideFlip());
       const celSync = this.raceSystem.getCelestialSyncTimeMs();
       this.syncRaceCelestialLayers(celSync?.kind ?? null);
@@ -3379,7 +3534,12 @@ export class EarthEngine {
     this.obs.u = THREE.MathUtils.clamp((px / DISK_RAD + 1) / 2, 0, 1);
     this.obs.v = THREE.MathUtils.clamp((py / DISK_RAD + 1) / 2, 0, 1);
     this.obs.bonus = 0;
-    this.obs.agl = rSnap.trackId === 'iss-orbit' ? 400000 : rSnap.isPlaneRace ? 1000 : 0;
+    this.obs.agl =
+      rSnap.trackId === 'iss-orbit'
+        ? 400000
+        : rSnap.isPlaneRace || rSnap.isSeabedSection
+          ? 1000
+          : 0;
     this.eyeView = true;
     this.controls.enabled = false;
     this.goal = null;
@@ -4315,6 +4475,167 @@ export class EarthEngine {
     return { geoNorth, geoEast, surfUp };
   }
 
+  private getTrueCompassBasis(latDeg: number, lonDeg: number, gKVal = this.gK) {
+    this.disk.updateMatrixWorld();
+    const sObs = ((90 - latDeg) / 180) * DISK_RAD;
+    const surfUp = morphNormal(sObs, lonDeg, gKVal)
+      .multiplyScalar(this.getSideSign())
+      .transformDirection(this.disk.matrixWorld)
+      .normalize();
+    const lonRad = lonDeg * RAD_DEG;
+    const th = gKVal * sObs;
+    const geoNorth = new THREE.Vector3(
+      -Math.cos(th) * Math.sin(lonRad),
+      Math.sin(th),
+      -Math.cos(th) * Math.cos(lonRad)
+    ).transformDirection(this.disk.matrixWorld);
+    geoNorth.addScaledVector(surfUp, -geoNorth.dot(surfUp));
+    if (geoNorth.lengthSq() < 1e-6) geoNorth.set(0, 0, -1);
+    else geoNorth.normalize();
+    const geoEast = new THREE.Vector3(Math.cos(lonRad), 0, -Math.sin(lonRad)).transformDirection(
+      this.disk.matrixWorld
+    );
+    geoEast.addScaledVector(surfUp, -geoEast.dot(surfUp));
+    geoEast.addScaledVector(geoNorth, -geoEast.dot(geoNorth));
+    if (geoEast.lengthSq() < 1e-6) geoEast.crossVectors(geoNorth, surfUp);
+    geoEast.normalize();
+    return { geoNorth, geoEast, surfUp };
+  }
+
+  private cardinalFromDeg(deg: number): string {
+    const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+    const idx = Math.round((((deg % 360) + 360) % 360) / 45) % 8;
+    return dirs[idx];
+  }
+
+  private computeOrientationTelemetry() {
+    let focusLat = 0;
+    let focusLon = 0;
+    let headingDeg = 0;
+    let pitchDeg = 0;
+    let rollDeg = this.camRollDeg;
+    let altM = 0;
+
+    if (this.localGroundState.active && this.localStage.getPack()) {
+      const g = this.obsGeo();
+      focusLat = g.lat;
+      focusLon = g.lon;
+      headingDeg = (((-this.yaw / RAD_DEG) % 360) + 360) % 360;
+      pitchDeg = THREE.MathUtils.clamp(this.pitch / RAD_DEG, -90, 90);
+      rollDeg = this.camRollDeg;
+      const groundM = this.localStage.sampleGroundMetersAtXZ(this.localPosX, this.localPosZ);
+      altM = Math.round(groundM + this.localEyeAglM);
+    } else if (this.eyeView) {
+      const g = this.obsGeo();
+      focusLat = g.lat;
+      focusLon = g.lon;
+      const { geoNorth, geoEast, surfUp } = this.getTrueCompassBasis(focusLat, focusLon, this.gK);
+      const lookDir = this.getEyeLookDirWorld();
+      const dN = lookDir.dot(geoNorth);
+      const dE = lookDir.dot(geoEast);
+      const dU = THREE.MathUtils.clamp(lookDir.dot(surfUp), -1, 1);
+      if (Math.hypot(dN, dE) > 0.12) {
+        headingDeg = ((Math.atan2(dE, dN) / RAD_DEG) + 360) % 360;
+      } else {
+        const camUp = new THREE.Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion).normalize();
+        if (dU > 0) camUp.negate();
+        const uN = camUp.dot(geoNorth);
+        const uE = camUp.dot(geoEast);
+        headingDeg =
+          Math.hypot(uN, uE) > 1e-4
+            ? ((Math.atan2(uE, uN) / RAD_DEG) + 360) % 360
+            : (((-this.yaw / RAD_DEG) % 360) + 360) % 360;
+      }
+      pitchDeg = Math.asin(dU) / RAD_DEG;
+      rollDeg = this.camRollDeg;
+      altM = Math.round(
+        this.obs.ground + this.obs.agl + this.obs.bonus + Math.max(0, this.eyeZoom - 18) * 1200
+      );
+    } else {
+      const raceSnap = this.raceSystem.getSnapshot();
+      this.disk.updateMatrixWorld();
+      if (raceSnap.active) {
+        const pGeo = this.raceSystem.getPlayerLatLon();
+        focusLat = pGeo.lat;
+        focusLon = pGeo.lon;
+      } else {
+        const lc = this.disk.worldToLocal(this._v3c.copy(this.controls.target));
+        if (this.gm > 0.5) {
+          const gvX = lc.x;
+          const gvY = lc.y - this.gY;
+          const gvZ = lc.z;
+          const gvLen = Math.hypot(gvX, gvY, gvZ);
+          if (gvLen > 1e-2) {
+            focusLat = Math.asin(THREE.MathUtils.clamp(gvY / gvLen, -1, 1)) / RAD_DEG;
+            focusLon = Math.atan2(gvX, gvZ) / RAD_DEG;
+          } else {
+            const camLc = this.disk.worldToLocal(this._v3d.copy(this.camera.position));
+            const cvY = camLc.y - this.gY;
+            const cvLen = Math.hypot(camLc.x, cvY, camLc.z) || 1;
+            focusLat = Math.asin(THREE.MathUtils.clamp(cvY / cvLen, -1, 1)) / RAD_DEG;
+            focusLon = Math.atan2(camLc.x, camLc.z) / RAD_DEG;
+          }
+        } else {
+          const lr = Math.hypot(lc.x, lc.z);
+          const rr = Math.min(1, lr / DISK_RAD);
+          focusLat = 90 - 180 * rr;
+          focusLon = lr < 4 ? 0 : Math.atan2(lc.x, lc.z) / RAD_DEG;
+        }
+      }
+
+      const { geoNorth, geoEast, surfUp } = this.getTrueCompassBasis(focusLat, focusLon, this.gK);
+      const lookDir = this.captureCurrentLookDirWorld();
+      const dN = lookDir.dot(geoNorth);
+      const dE = lookDir.dot(geoEast);
+      const dU = THREE.MathUtils.clamp(lookDir.dot(surfUp), -1, 1);
+
+      if (Math.hypot(dN, dE) > 0.12) {
+        headingDeg = ((Math.atan2(dE, dN) / RAD_DEG) + 360) % 360;
+      } else {
+        const camUp = new THREE.Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion).normalize();
+        if (dU > 0) camUp.negate();
+        const uN = camUp.dot(geoNorth);
+        const uE = camUp.dot(geoEast);
+        headingDeg =
+          Math.hypot(uN, uE) > 1e-4
+            ? ((Math.atan2(uE, uN) / RAD_DEG) + 360) % 360
+            : this.getCamRotDeg();
+      }
+      pitchDeg = Math.asin(dU) / RAD_DEG;
+
+      if (Math.abs(dU) < 0.96) {
+        const horizRight = new THREE.Vector3().crossVectors(lookDir, surfUp);
+        if (horizRight.lengthSq() > 1e-6) {
+          horizRight.normalize();
+          const horizUp = new THREE.Vector3().crossVectors(horizRight, lookDir).normalize();
+          const camUp = new THREE.Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion).normalize();
+          rollDeg = Math.atan2(camUp.dot(horizRight), camUp.dot(horizUp)) / RAD_DEG;
+        }
+      }
+
+      if (this.gm > 0.5) {
+        const globeCenter = new THREE.Vector3(0, this.gY, 0).applyMatrix4(this.disk.matrixWorld);
+        const rGlobe = DISK_RAD / Math.PI;
+        altM = Math.round((this.camera.position.distanceTo(globeCenter) - rGlobe) * M_PER_UNIT);
+      } else {
+        const camLocalY = this.disk.worldToLocal(this._v3d.copy(this.camera.position)).y;
+        altM = Math.round(Math.abs(camLocalY) * M_PER_UNIT);
+      }
+    }
+
+    const normalizedHeading = ((headingDeg % 360) + 360) % 360;
+    return {
+      compassDeg: -normalizedHeading,
+      compassHeadingDeg: Math.round(normalizedHeading) % 360,
+      compassCardinal: this.cardinalFromDeg(normalizedHeading),
+      compassFocusLat: focusLat,
+      compassFocusLon: focusLon,
+      gyroPitchDeg: Math.round(THREE.MathUtils.clamp(pitchDeg, -90, 90) * 10) / 10,
+      gyroRollDeg: Math.round(THREE.MathUtils.clamp(rollDeg, -180, 180) * 10) / 10,
+      gyroCamAltM: altM,
+    };
+  }
+
   private captureCurrentLookDirWorld(): THREE.Vector3 {
     if (this.localGroundState.active) {
       const g = this.obsGeo();
@@ -4372,6 +4693,11 @@ export class EarthEngine {
 
     if (next) {
       this.animateFlipTo(0);
+      this.analemmaForegroundLock = false;
+      this.analemmaEarthSpinAuto = false;
+      this.analemmaEarthSpinDeg = 0;
+      this.disk.rotation.y = 0;
+      this.celestialPivot.rotation.y = 0;
     }
     this.stopRide();
 
@@ -4487,6 +4813,415 @@ export class EarthEngine {
       .addScaledVector(horiz, -Math.cos(elevRad) * dist)
       .addScaledVector(surfUp, Math.sin(elevRad) * dist);
     this.goal = { pos: tgtWorld.clone().add(camOffset), tgt: tgtWorld, n: 0 };
+  }
+
+  public setCameraHeadingDeg(deg: number) {
+    const targetDeg = ((deg % 360) + 360) % 360;
+    this.goal = null;
+    if (this.ride) this.stopRide();
+
+    if (this.localGroundState.active) {
+      this.yaw = -targetDeg * RAD_DEG;
+      this.emitSnapshot();
+      return;
+    }
+
+    const telem = this.computeOrientationTelemetry();
+    const { geoNorth, geoEast, surfUp } = this.getTrueCompassBasis(
+      telem.compassFocusLat,
+      telem.compassFocusLon,
+      this.gK
+    );
+    const hRad = targetDeg * RAD_DEG;
+    const pRad = THREE.MathUtils.clamp(telem.gyroPitchDeg, -88, 84) * RAD_DEG;
+    const cosP = Math.cos(pRad);
+    const desiredLook = new THREE.Vector3()
+      .addScaledVector(geoNorth, Math.cos(hRad) * cosP)
+      .addScaledVector(geoEast, Math.sin(hRad) * cosP)
+      .addScaledVector(surfUp, Math.sin(pRad))
+      .normalize();
+
+    if (this.eyeView) {
+      this.eyeMorphBearingRad = null;
+      this.syncEyeYawPitchFromWorldDir(desiredLook, this.gK);
+      this.emitSnapshot();
+      return;
+    }
+
+    const dist = THREE.MathUtils.clamp(
+      this.camera.position.distanceTo(this.controls.target),
+      16,
+      18000
+    );
+    if (telem.gyroPitchDeg > -4) {
+      this.controls.target.copy(this.camera.position).addScaledVector(desiredLook, dist);
+    } else {
+      this.camera.position.copy(this.controls.target).addScaledVector(desiredLook, -dist);
+    }
+    this.controls.update();
+    this.emitSnapshot();
+  }
+
+  public setCameraTiltDeg(pitchDeg: number) {
+    const clampedPitch = THREE.MathUtils.clamp(pitchDeg, -89.5, 85);
+    this.goal = null;
+    if (this.ride) this.stopRide();
+
+    if (this.localGroundState.active) {
+      this.pitch = THREE.MathUtils.clamp(clampedPitch * RAD_DEG, -1.46, 1.25);
+      this.emitSnapshot();
+      return;
+    }
+    if (this.eyeView) {
+      this.eyeMorphBearingRad = null;
+      this.pitch = THREE.MathUtils.clamp(clampedPitch * RAD_DEG, -1.52, 1.52);
+      this.emitSnapshot();
+      return;
+    }
+
+    const telem = this.computeOrientationTelemetry();
+    const { geoNorth, geoEast, surfUp } = this.getTrueCompassBasis(
+      telem.compassFocusLat,
+      telem.compassFocusLon,
+      this.gK
+    );
+    const hRad = telem.compassHeadingDeg * RAD_DEG;
+    const pRad = clampedPitch * RAD_DEG;
+    const cosP = Math.cos(pRad);
+    const desiredLook = new THREE.Vector3()
+      .addScaledVector(geoNorth, Math.cos(hRad) * cosP)
+      .addScaledVector(geoEast, Math.sin(hRad) * cosP)
+      .addScaledVector(surfUp, Math.sin(pRad))
+      .normalize();
+
+    const dist = THREE.MathUtils.clamp(
+      this.camera.position.distanceTo(this.controls.target),
+      20,
+      18000
+    );
+
+    if (clampedPitch > -4) {
+      this.analemmaTiltUnlocked = true;
+      if (this.gm <= 0.5 && this.camera.position.y < 12) {
+        this.camera.position.y = 12;
+      }
+      this.controls.target.copy(this.camera.position).addScaledVector(desiredLook, dist);
+    } else {
+      if (this.gm <= 0.5 && this.controls.target.y > 40) {
+        this.controls.target.y = 2;
+      } else if (this.gm > 0.5) {
+        const tgtLen = this.controls.target.distanceTo(new THREE.Vector3(0, this.gY, 0));
+        const rGlobe = DISK_RAD / Math.PI;
+        if (tgtLen > rGlobe + 45) {
+          this.controls.target.copy(this.getNpcWorldPos());
+        }
+      }
+      this.camera.position.copy(this.controls.target).addScaledVector(desiredLook, -dist);
+    }
+    this.controls.update();
+    this.emitSnapshot();
+  }
+
+  public stepCameraTiltDeg(deltaDeg: number) {
+    const telem = this.computeOrientationTelemetry();
+    this.setCameraTiltDeg(telem.gyroPitchDeg + deltaDeg);
+  }
+
+  public setCameraRollDeg(rollDeg: number) {
+    this.camRollDeg = THREE.MathUtils.clamp(rollDeg, -180, 180);
+    this.emitSnapshot();
+  }
+
+  public moveAnalemmaToLon(targetLonDeg: number, targetKind?: 'sun' | 'moon') {
+    const kind = targetKind ?? (!this.layers.sunTrack && this.layers.moonTrack ? 'moon' : 'sun');
+    const rateDegPerHr = kind === 'moon' ? OMEGA_MOON_REL_DEG_PER_DAY / 24 : 360.98564736629 / 24;
+    for (let iter = 0; iter < 2; iter++) {
+      const q = astro(this.simT);
+      const curLon = kind === 'moon' ? q.mLon : q.sLon;
+      const dLon = normLon(targetLonDeg - curLon);
+      this.simT -= (dLon / rateDegPerHr) * 36e5;
+    }
+    this.lastAnaKey = '';
+    this.lastMoonAnaPhaseMs = -1;
+    this.emitSnapshot();
+  }
+
+  public stepAnalemmaLon(deltaDeg: number, targetKind?: 'sun' | 'moon') {
+    const kind = targetKind ?? (!this.layers.sunTrack && this.layers.moonTrack ? 'moon' : 'sun');
+    const q = astro(this.simT);
+    const curLon = kind === 'moon' ? q.mLon : q.sLon;
+    this.moveAnalemmaToLon(normLon(curLon + deltaDeg), kind);
+  }
+
+  public setAnalemmaForegroundLock(enabled: boolean) {
+    this.analemmaForegroundLock = enabled;
+    if (enabled) {
+      if (this.gTarget) this.toggleGlobe(false);
+      this.animateFlipTo(0);
+      this.analemmaTiltUnlocked = true;
+      this.controls.enabled = true;
+    } else {
+      this.analemmaEarthSpinAuto = false;
+      this.analemmaEarthSpinDeg = 0;
+      this.disk.rotation.y = 0;
+      this.celestialPivot.rotation.y = 0;
+    }
+    this.emitSnapshot();
+  }
+
+  public setAnalemmaEarthSpinDeg(deg: number) {
+    if (this.gTarget) this.toggleGlobe(false);
+    this.animateFlipTo(0);
+    this.analemmaTiltUnlocked = true;
+    this.analemmaForegroundLock = true;
+    this.analemmaEarthSpinDeg = ((deg % 360) + 360) % 360;
+    this.emitSnapshot();
+  }
+
+  public setAnalemmaEarthSpinAuto(enabled: boolean) {
+    if (enabled) {
+      if (this.gTarget) this.toggleGlobe(false);
+      this.animateFlipTo(0);
+      this.analemmaTiltUnlocked = true;
+      this.analemmaForegroundLock = true;
+    }
+    this.analemmaEarthSpinAuto = enabled;
+    this.emitSnapshot();
+  }
+
+  public activateAnalemmaCleanPreset(opts?: {
+    target?: 'sun' | 'moon' | 'both';
+    viewPreset?: 'top' | 'oblique' | 'groundUp' | 'horizon' | 'fromEurope' | 'foregroundSpin';
+    heightKey?: 'ground' | '1km' | '10km' | '50km' | '400km' | 'space';
+    clearDistractions?: boolean;
+  }) {
+    if (this.localGroundState.active) this.exitLocalGroundExplorer(true);
+    if (this.flightSystem.getStateSnapshot((lon, lat) => this.hAt(lon, lat)).cockpitView) {
+      this.toggleFlightCockpitView(false);
+    }
+    if (this.yachtSystem.getStateSnapshot().bowView) {
+      this.toggleYachtBowView(false);
+    }
+    if (this.issSystem.getSnapshot(this.simT).cockpitView) {
+      this.toggleIssCockpitView(false);
+    }
+    if (this.eyeView) this.toggleEyeView(false, true);
+    this.stopRide();
+    this.animateFlipTo(0);
+    if (this.gTarget) this.toggleGlobe(false);
+
+    if (opts?.clearDistractions !== false) {
+      this.setMagnetismEnabled(false);
+      this.layers.magDots = false;
+      this.layers.magLines = false;
+      this.layers.magRings = false;
+      this.layers.aurora = false;
+      this.layers.weatherClouds = false;
+      this.layers.flightRoutes = false;
+      this.layers.yachtRoutes = false;
+      this.layers.issOrbit = false;
+      this.layers.subseaCables = false;
+      this.layers.disasters = false;
+      this.weatherSystem.setVisible(false);
+      this.flightSystem.setVisible(false);
+      this.yachtSystem.setVisible(false);
+      this.issSystem.setActive(false);
+      this.cableSystem.setVisible(false);
+      this.disasterSystem.setVisible(false);
+      this.auroraSystem.setVisible(false);
+      if (this.cernActive) this.setCernActive(false);
+      this.setMode('terrain');
+    }
+
+    if (opts?.target === 'moon') {
+      this.layers.sunTrack = false;
+      this.layers.moonTrack = true;
+      this.moonAnaMode = true;
+      this.anaMode = false;
+      this.speed = 0;
+      this.speedValue = 'moonAna';
+    } else if (opts?.target === 'both') {
+      this.layers.sunTrack = true;
+      this.layers.moonTrack = true;
+    } else if (opts?.target === 'sun') {
+      this.layers.sunTrack = true;
+      this.layers.moonTrack = false;
+    } else if (!this.layers.sunTrack && !this.layers.moonTrack) {
+      this.layers.sunTrack = true;
+    }
+
+    this.layers.sunMoon = true;
+    this.analemmaTiltUnlocked = true;
+    this.controls.enabled = true;
+
+    const useMoonBody =
+      opts?.target === 'moon' || (!this.layers.sunTrack && this.layers.moonTrack);
+    const bodyKind: 'sun' | 'moon' = useMoonBody ? 'moon' : 'sun';
+    const bodyHeight = useMoonBody ? HMOON : HSUN;
+    const labelPrefix =
+      opts?.target === 'both'
+        ? 'Sun & Moon Analemma'
+        : useMoonBody
+          ? 'Moon Analemma (24h50m)'
+          : 'Sun Analemma';
+
+    const vp = opts?.viewPreset;
+    const hk = opts?.heightKey;
+
+    if (vp === 'fromEurope') {
+      this.analemmaForegroundLock = false;
+      this.analemmaEarthSpinAuto = false;
+      this.analemmaEarthSpinDeg = 0;
+      this.disk.rotation.y = 0;
+      this.celestialPivot.rotation.y = 0;
+      this.moveAnalemmaToLon(14, bodyKind);
+      const camPos = gpos(12, 50, 26, new THREE.Vector3());
+      const tgtPos = gpos(14, 6, bodyHeight * 0.72, new THREE.Vector3());
+      this.goal = { pos: camPos, tgt: tgtPos, n: 0 };
+      this.activePresetLabel = `${labelPrefix} · From Europe ↑`;
+      this.emitSnapshot();
+      return;
+    }
+
+    const a = astro(this.simT);
+    const bodyLat = useMoonBody ? a.mLat : a.sLat;
+    const bodyLon = useMoonBody ? a.mLon : a.sLon;
+    const bodyPt = new THREE.Vector3();
+    gpos(bodyLon, bodyLat, bodyHeight, bodyPt);
+    const bodyRad = Math.max(120, Math.hypot(bodyPt.x, bodyPt.z));
+    const bodyOut = new THREE.Vector3(bodyPt.x, 0, bodyPt.z);
+    if (bodyOut.lengthSq() < 1) bodyOut.set(0, 0, 1);
+    bodyOut.normalize();
+
+    if (vp === 'foregroundSpin') {
+      this.analemmaForegroundLock = true;
+      this.analemmaEarthSpinAuto = true;
+      const camAzRad = Math.atan2(bodyPt.x, bodyPt.z);
+      this.lastLockCamAzDeg = camAzRad / RAD_DEG;
+      this.goal = {
+        pos: bodyOut.clone().multiplyScalar(1260).add(new THREE.Vector3(0, 540, 0)),
+        tgt: bodyOut.clone().multiplyScalar(180).add(new THREE.Vector3(0, bodyHeight * 0.48, 0)),
+        n: 0,
+      };
+      this.activePresetLabel = `${labelPrefix} · Earth Spins Beneath ⟳`;
+      this.emitSnapshot();
+      return;
+    }
+
+    if (vp === 'top') {
+      this.goal = {
+        pos: new THREE.Vector3(0, 1980, 95),
+        tgt: new THREE.Vector3(0, 15, 0),
+        n: 0,
+      };
+      this.activePresetLabel = `${labelPrefix} · Top-Down View`;
+    } else if (vp === 'oblique') {
+      this.goal = {
+        pos: bodyOut.clone().multiplyScalar(1180).add(new THREE.Vector3(0, 920, 0)),
+        tgt: new THREE.Vector3(0, bodyHeight * 0.45, 0),
+        n: 0,
+      };
+      this.activePresetLabel = `${labelPrefix} · 45° Tilt View`;
+    } else if (vp === 'groundUp') {
+      const camAnchor = bodyOut.clone().multiplyScalar(bodyRad * 1.18);
+      camAnchor.y = 14;
+      const skyTgt = bodyPt.clone();
+      skyTgt.y = bodyHeight * 0.78;
+      this.goal = { pos: camAnchor, tgt: skyTgt, n: 0 };
+      this.activePresetLabel = `${labelPrefix} · Ground Look Up ↑`;
+    } else if (vp === 'horizon') {
+      this.goal = {
+        pos: bodyOut.clone().multiplyScalar(1780).add(new THREE.Vector3(0, 70, 0)),
+        tgt: new THREE.Vector3(0, bodyHeight * 0.52, 0),
+        n: 0,
+      };
+      this.activePresetLabel = `${labelPrefix} · Horizon Edge`;
+    } else if (hk) {
+      const heightMap: Record<NonNullable<typeof hk>, { camY: number; tgtY: number; distR: number; lbl: string }> = {
+        ground: { camY: 8, tgtY: bodyHeight * 0.72, distR: bodyRad * 0.88, lbl: '0 m Ground Look Up' },
+        '1km': { camY: 32, tgtY: bodyHeight * 0.62, distR: bodyRad * 0.98, lbl: '1 km Sky Altitude' },
+        '10km': { camY: 140, tgtY: bodyHeight * 0.5, distR: bodyRad * 1.18, lbl: '10 km Cruise Height' },
+        '50km': { camY: 360, tgtY: bodyHeight * 0.4, distR: 980, lbl: '50 km Stratosphere' },
+        '400km': { camY: 780, tgtY: bodyHeight * 0.25, distR: 1350, lbl: '400 km ISS Altitude' },
+        space: { camY: 1650, tgtY: 10, distR: 1650, lbl: 'Space Overview' },
+      };
+      const cfg = heightMap[hk];
+      this.goal = {
+        pos: bodyOut.clone().multiplyScalar(cfg.distR).add(new THREE.Vector3(0, cfg.camY, 0)),
+        tgt: new THREE.Vector3(bodyPt.x * 0.35, cfg.tgtY, bodyPt.z * 0.35),
+        n: 0,
+      };
+      this.activePresetLabel = `${labelPrefix} · ${cfg.lbl}`;
+    } else {
+      this.goal = {
+        pos: bodyOut.clone().multiplyScalar(1200).add(new THREE.Vector3(0, 980, 0)),
+        tgt: new THREE.Vector3(0, bodyHeight * 0.42, 0),
+        n: 0,
+      };
+      this.activePresetLabel = `${labelPrefix} · Clean Terrain & Speed`;
+    }
+    this.emitSnapshot();
+  }
+
+  public viewConstellationHemisphere(hemi: 'north' | 'south') {
+    if (this.localGroundState.active) this.exitLocalGroundExplorer(true);
+    if (this.flightSystem.getStateSnapshot((lon, lat) => this.hAt(lon, lat)).cockpitView) {
+      this.toggleFlightCockpitView(false);
+    }
+    if (this.yachtSystem.getStateSnapshot().bowView) {
+      this.toggleYachtBowView(false);
+    }
+    if (this.issSystem.getSnapshot(this.simT).cockpitView) {
+      this.toggleIssCockpitView(false);
+    }
+    this.stopRide();
+    this.animateFlipTo(0);
+    if (this.mode === 'magneticOnly') this.setMode('terrain');
+    this.layers.dayNight = true;
+    this.uniforms.uDN.value = 1;
+    this.layers.sunMoon = true;
+    this.layers.constellations = true;
+    this.layers.weatherClouds = false;
+    this.weatherSystem.setVisible(false);
+    this.analemmaTiltUnlocked = true;
+
+    const a = astro(this.simT);
+    const nightLon = ((((a.sLon + 180) % 360) + 540) % 360) - 180;
+    const obsLat = hemi === 'north' ? 50 : -44;
+
+    if (hemi === 'south' && !this.gTarget) {
+      this.toggleGlobe(true);
+    }
+    this.setObserver(nightLon, obsLat, 1000);
+    if (!this.eyeView) {
+      this.toggleEyeView(true, true);
+    }
+    this.eyeZoom = 22;
+    this.camera.fov = 68;
+    this.camera.updateProjectionMatrix();
+
+    // Point camera cleanly into Northern (Polaris/Big Dipper) or Southern (Crux/Carina) night sky
+    const targetAz = hemi === 'north' ? 0 : 180;
+    const lookDir = this.skyDir(targetAz, 38);
+    if (this.gTarget) {
+      const basis = this.getGeoCompassBasis(obsLat, nightLon, Math.PI / DISK_RAD);
+      const ca = Math.cos(38 * RAD_DEG);
+      const azRad = targetAz * RAD_DEG;
+      lookDir
+        .copy(basis.geoNorth)
+        .multiplyScalar(Math.cos(azRad) * ca)
+        .addScaledVector(basis.geoEast, Math.sin(azRad) * ca)
+        .addScaledVector(basis.surfUp, Math.sin(38 * RAD_DEG))
+        .normalize();
+    }
+    this.syncEyeYawPitchFromWorldDir(lookDir);
+    this.pitch = 38 * RAD_DEG;
+    this.eyeMorphBearingRad = hemi === 'north' ? 0 : Math.PI;
+    this.activePresetLabel =
+      hemi === 'north'
+        ? 'Northern Night Sky · Polaris & Big Dipper'
+        : 'Southern Night Sky · Crux & Alpha Centauri';
+    this.emitSnapshot();
   }
 
   public setGlobeBodyView(which: 'moon' | 'sun') {
@@ -4979,7 +5714,8 @@ export class EarthEngine {
   public setSpeed(val: string) {
     this.speedValue = val;
     this.anaMode = val === 'ana';
-    if (this.anaMode) {
+    this.moonAnaMode = val === 'moonAna';
+    if (this.anaMode || this.moonAnaMode) {
       this.speed = 0;
     } else {
       const n = Number(val);
@@ -4998,6 +5734,7 @@ export class EarthEngine {
 
   public setTimeWarpSpeed(speedMag: number, dir?: 1 | -1) {
     this.anaMode = false;
+    this.moonAnaMode = false;
     if (dir !== undefined) this.timeDir = dir;
     this.speedMag = THREE.MathUtils.clamp(Math.abs(speedMag), 1, MAX_WARP_SPS);
     this.speed = this.timeDir * this.speedMag;
@@ -5008,6 +5745,7 @@ export class EarthEngine {
   public setTimePlayback(action: 'play' | 'pause' | 'reverse') {
     if (action === 'pause') {
       this.anaMode = false;
+      this.moonAnaMode = false;
       this.speed = 0;
       this.speedValue = '0';
       this.emitSnapshot();
@@ -5017,6 +5755,8 @@ export class EarthEngine {
       this.timeDir = 1;
       if (this.anaMode) {
         this.speedValue = 'ana';
+      } else if (this.moonAnaMode) {
+        this.speedValue = 'moonAna';
       } else {
         this.speedMag = Math.max(1, this.speedMag);
         this.speed = this.speedMag;
@@ -5029,6 +5769,8 @@ export class EarthEngine {
     this.timeDir = -1;
     if (this.anaMode) {
       this.speedValue = 'ana';
+    } else if (this.moonAnaMode) {
+      this.speedValue = 'moonAna';
     } else {
       if (this.speedMag < 3600) this.speedMag = 3600;
       this.speed = -this.speedMag;
@@ -5050,6 +5792,7 @@ export class EarthEngine {
     const tod = ((this.simT % 864e5) + 864e5) % 864e5;
     this.simT = Date.UTC(yr, m, d) + tod;
     this.anaMode = false;
+    this.moonAnaMode = false;
     this.emitSnapshot();
   }
 
@@ -5060,6 +5803,7 @@ export class EarthEngine {
     const tod = ((this.simT % 864e5) + 864e5) % 864e5;
     this.simT = Date.UTC(THREE.MathUtils.clamp(yr, 1800, 2200), mo - 1, dy) + tod;
     this.anaMode = false;
+    this.moonAnaMode = false;
     this.emitSnapshot();
   }
 
@@ -5456,6 +6200,7 @@ export class EarthEngine {
   private setSimDate(m: number, d: number, h: number) {
     this.simT = Date.UTC(new Date(this.simT).getUTCFullYear(), m, d, h);
     this.anaMode = false;
+    this.moonAnaMode = false;
   }
 
   public startRide(mode: Exclude<RideSpeedMode, null>) {
@@ -6260,6 +7005,45 @@ export class EarthEngine {
     g.needsUpdate = true;
   }
 
+  private updateMoonAnalemma() {
+    const phaseMod = ((this.simT % LUNAR_DAY_MS) + LUNAR_DAY_MS) % LUNAR_DAY_MS;
+    const rawDiff = Math.abs(phaseMod - this.lastMoonAnaPhaseMs);
+    const phaseDiff = Math.min(rawDiff, LUNAR_DAY_MS - rawDiff);
+    if (
+      this.lastMoonAnaPhaseMs >= 0 &&
+      phaseDiff < 45000 &&
+      Math.abs(this.simT - this.lastMoonAnaAnchorMs) < 26 * LUNAR_DAY_MS
+    ) {
+      return;
+    }
+    this.lastMoonAnaPhaseMs = phaseMod;
+    this.lastMoonAnaAnchorMs = this.simT;
+
+    const aPos = this.moonAnaL.geometry.attributes.position as THREE.BufferAttribute;
+    const gPos = this.moonAnaG.geometry.attributes.position as THREE.BufferAttribute;
+    const dPos = this.moonAnaDots.geometry.attributes.position as THREE.BufferAttribute;
+    const p = this._v3;
+    const TROPICAL_MONTH_DAYS = 27.321582;
+
+    for (let i = 0; i <= 180; i++) {
+      const dFrac = (i / 180) * TROPICAL_MONTH_DAYS;
+      const q = astro(this.simT + dFrac * 864e5);
+      const anaLon = normLon(q.mLon + OMEGA_MOON_REL_DEG_PER_DAY * dFrac);
+      gpos(anaLon, q.mLat, HMOON, p);
+      aPos.setXYZ(i, p.x, p.y, p.z);
+      gPos.setXYZ(i, p.x, 3.5, p.z);
+    }
+    aPos.needsUpdate = true;
+    gPos.needsUpdate = true;
+
+    for (let k = 0; k < 28; k++) {
+      const q = astro(this.simT + k * LUNAR_DAY_MS);
+      gpos(q.mLon, q.mLat, HMOON, p);
+      dPos.setXYZ(k, p.x, p.y, p.z);
+    }
+    dPos.needsUpdate = true;
+  }
+
   private startLoop() {
     const tick = () => {
       if (this.disposed) return;
@@ -6279,6 +7063,12 @@ export class EarthEngine {
         while (this.anaAcc > anaStepSec) {
           this.simT += 864e5 * this.timeDir;
           this.anaAcc -= anaStepSec;
+        }
+      } else if (this.moonAnaMode) {
+        this.anaAcc += dt;
+        while (this.anaAcc > 0.14) {
+          this.simT += LUNAR_DAY_MS * this.timeDir;
+          this.anaAcc -= 0.14;
         }
       } else {
         this.simT += dt * 1000 * this.speed;
@@ -6385,6 +7175,10 @@ export class EarthEngine {
           this.camera.position.y + lookY * 90,
           this.camera.position.z + lookZ * 90
         );
+        if (Math.abs(this.camRollDeg) > 0.05) {
+          this.camera.rotateZ(-this.camRollDeg * RAD_DEG);
+          this.camera.updateMatrixWorld();
+        }
 
         const aLocal = astro(this.simT);
         const gLocal = this.obsGeo();
@@ -6509,7 +7303,8 @@ export class EarthEngine {
         (isMagOnly || this.layers.magRings) && this.gm < 0.001;
 
       this.rim.visible = this.gm < 0.001;
-      this.controls.maxPolarAngle = this.gm > 0.5 ? Math.PI : Math.PI * 0.482;
+      this.controls.maxPolarAngle =
+        this.gm > 0.5 || this.analemmaTiltUnlocked ? Math.PI * 0.96 : Math.PI * 0.482;
       this.controls.minDistance = 8;
       this.controls.maxDistance = 90000;
 
@@ -6521,6 +7316,25 @@ export class EarthEngine {
       const flipRad = this.flipDeg * RAD_DEG;
       this.disk.rotation.x = this.flipAxis === 'x' ? flipRad : 0;
       this.disk.rotation.z = this.flipAxis === 'z' ? flipRad : 0;
+      if (this.analemmaEarthSpinAuto && this.gm < 0.001 && !raceActive) {
+        this.analemmaEarthSpinDeg = (this.analemmaEarthSpinDeg + 14 * dt) % 360;
+      }
+      const useSpin = this.gm < 0.001 && Math.abs(this.flipDeg) < 1 && !raceActive;
+      this.disk.rotation.y = useSpin ? this.analemmaEarthSpinDeg * RAD_DEG : 0;
+      let pivotRelDeg = 0;
+      if (useSpin && this.analemmaForegroundLock) {
+        const qNow = astro(this.simT);
+        const useMoonAnchor = !this.layers.sunTrack && this.layers.moonTrack;
+        const anchorLon = useMoonAnchor ? qNow.mLon : qNow.sLon;
+        const camR = Math.hypot(this.camera.position.x, this.camera.position.z);
+        if (camR >= 22) {
+          this.lastLockCamAzDeg = Math.atan2(this.camera.position.x, this.camera.position.z) / RAD_DEG;
+        }
+        pivotRelDeg = this.lastLockCamAzDeg - this.analemmaEarthSpinDeg - anchorLon;
+      } else if (useSpin && Math.abs(this.analemmaEarthSpinDeg) > 0.01) {
+        pivotRelDeg = -this.analemmaEarthSpinDeg;
+      }
+      this.celestialPivot.rotation.y = pivotRelDeg * RAD_DEG;
       const underside = this.isUnderside(this.flipDeg);
       this.uniforms.uUnderside.value = underside ? 1 : 0;
       if (underside !== this.lastUndersideState) {
@@ -6790,7 +7604,12 @@ export class EarthEngine {
         }
       } else if (!this.eyeView) {
         this.camera.up.set(0, 1, 0);
-        this.controls.screenSpacePanning = this.gm > 0.5;
+        const onGlobe = this.gm > 0.5;
+        this.controls.screenSpacePanning = onGlobe;
+        const desiredTouchOne = onGlobe ? THREE.TOUCH.ROTATE : THREE.TOUCH.PAN;
+        if (this.controls.touches.ONE !== desiredTouchOne) {
+          this.controls.touches.ONE = desiredTouchOne;
+        }
         if (this.goal) {
           const lerpAlpha = 1 - Math.exp(-4.2 * dt);
           this.camera.position.lerp(this.goal.pos, lerpAlpha);
@@ -6798,10 +7617,12 @@ export class EarthEngine {
           if (++this.goal.n > 110) this.goal = null;
         }
         this.controls.update();
-        // Fixed ground floor in flat disk mode so zooming or sliding left/right never dips below the disk to expose seabed
-        if (this.gm <= 0.5) {
+        // Fixed ground floor in flat disk mode (relaxed when Analemma skyward tilt is unlocked)
+        if (!onGlobe) {
           if (this.controls.target.y < -4) this.controls.target.y = -4;
-          const minCamY = Math.max(1.5, this.controls.target.y + 1.0);
+          const minCamY = this.analemmaTiltUnlocked
+            ? 1.8
+            : Math.max(1.5, this.controls.target.y + 1.0);
           if (this.camera.position.y < minCamY) {
             this.camera.position.y = minCamY;
           }
@@ -7086,9 +7907,12 @@ export class EarthEngine {
       this.uniforms.uSnow.value = this.layers.seasonalSnow && !isMagOnly ? 1 : 0;
       this.trackG.visible = this.layers.sunTrack && !isMagOnly && this.gm < 0.001;
       if (this.trackG.visible) this.updateAnalemma();
+      this.moonTrackG.visible = this.layers.moonTrack && !isMagOnly && this.gm < 0.001;
+      if (this.moonTrackG.visible) this.updateMoonAnalemma();
 
-      this.uniforms.uSun.value.set(a.sLat * RAD_DEG, a.sLon * RAD_DEG);
-      this.uniforms.uMoon.value.set(a.mLat * RAD_DEG, a.mLon * RAD_DEG);
+      const shaderLonOff = this.gm < 0.001 ? pivotRelDeg : 0;
+      this.uniforms.uSun.value.set(a.sLat * RAD_DEG, (a.sLon + shaderLonOff) * RAD_DEG);
+      this.uniforms.uMoon.value.set(a.mLat * RAD_DEG, (a.mLon + shaderLonOff) * RAD_DEG);
       this.uniforms.uMoonK.value = a.k;
 
       const showSM = this.layers.sunMoon && !isMagOnly;
@@ -7117,10 +7941,8 @@ export class EarthEngine {
 
       if (this.ride && !this.eyeView) {
         this.disk.updateMatrixWorld();
-        const sw = this._v3.copy(this._sunPos).applyMatrix4(this.disk.matrixWorld);
-        const gw = this._v3b
-          .set(this._sunPos.x, 0, this._sunPos.z)
-          .applyMatrix4(this.disk.matrixWorld);
+        const sw = this.sun.getWorldPosition(this._v3);
+        const gw = new THREE.Vector3(sw.x, 0, sw.z);
         const cw = this._v3c.set(0, 0, 0).applyMatrix4(this.disk.matrixWorld);
         const out = gw.clone().sub(cw);
         out.y = 0;
@@ -7200,6 +8022,12 @@ export class EarthEngine {
           focusLat = 90 - 180 * rr;
           focusLon = Math.atan2(lc.x, lc.z) / RAD_DEG;
         }
+      }
+
+      // Apply manual camera roll bank angle before label projection & rendering
+      if (Math.abs(this.camRollDeg) > 0.05 && !(raceActive && !racePaused)) {
+        this.camera.rotateZ(-this.camRollDeg * RAD_DEG);
+        this.camera.updateMatrixWorld();
       }
 
       // Project 3D map labels with cached DOM updates so hidden/static labels trigger zero layout recalcs
@@ -7591,7 +8419,7 @@ export class EarthEngine {
         morphNormal(sObs, skyLon, this.gK, this.skyUniforms.uUp.value)
           .transformDirection(this.disk.matrixWorld)
           .normalize();
-        const sunWorld = this._v3.copy(this._sunPos).applyMatrix4(this.disk.matrixWorld);
+        const sunWorld = this.sun.getWorldPosition(this._v3);
         this.skyUniforms.uSunDir.value.copy(sunWorld).sub(this.camera.position).normalize();
         this.skyUniforms.uDayFactor.value = dayFactor;
         const fogCurve = THREE.MathUtils.smoothstep(dayFactor, 0.25, 0.85);
@@ -7604,12 +8432,67 @@ export class EarthEngine {
         this.sceneFog.density = 0;
       }
 
-      if (this.gm <= 1e-4 && this.eyeView && dayFactor < 0.78) {
+      if (this.layers.constellations) {
+        this.skyUniforms.uOpacity.value = Math.min(skyOp, dayFactor < 0.72 ? 0.55 : skyOp);
+      }
+
+      this.constellationSystem.setSiderealRotation(this.simT);
+      this.constellationSystem.setVisible(this.layers.constellations);
+      if (this.layers.constellations || (this.gm <= 1e-4 && this.eyeView && dayFactor < 0.78)) {
         const starsMat = this.stars.material as THREE.PointsMaterial;
         this.farG.visible = true;
         this.stars.visible = true;
-        this.sunFar.visible = false;
-        starsMat.opacity = THREE.MathUtils.clamp((0.78 - dayFactor) / 0.55, 0, 0.95);
+        if (this.gm <= 1e-4) this.sunFar.visible = false;
+        starsMat.opacity = this.layers.constellations
+          ? Math.max(0.72, THREE.MathUtils.clamp((0.88 - dayFactor) / 0.5, 0.35, 0.95))
+          : THREE.MathUtils.clamp((0.78 - dayFactor) / 0.55, 0, 0.95);
+      }
+
+      // Project constellation labels when Constellation Sky layer is enabled
+      if (this.layers.constellations && this.farG.visible && !underside) {
+        this.constellationSystem.group.updateMatrixWorld();
+        for (const anchor of this.constellationSystem.anchors) {
+          let el = this.constellationLabelEls.get(anchor.id);
+          if (!el) {
+            el = document.createElement('div');
+            el.className = 'map-label';
+            el.style.color =
+              anchor.hemisphere === 'north'
+                ? '#7dd3fc'
+                : anchor.hemisphere === 'south'
+                  ? '#fcd34d'
+                  : '#6ee7b7';
+            el.style.borderColor =
+              anchor.hemisphere === 'north'
+                ? 'rgba(56,189,248,0.4)'
+                : anchor.hemisphere === 'south'
+                  ? 'rgba(245,158,11,0.4)'
+                  : 'rgba(52,211,153,0.4)';
+            el.style.background = 'rgba(4,9,22,0.68)';
+            el.style.fontSize = '10px';
+            el.style.pointerEvents = 'none';
+            el.textContent = anchor.shortLabel;
+            this.labelLayer.appendChild(el);
+            this.constellationLabelEls.set(anchor.id, el);
+          }
+          this._v3.copy(anchor.localPos).applyMatrix4(this.constellationSystem.group.matrixWorld);
+          this._v3.project(this.farCam);
+          const vis =
+            this._v3.z < 1 && Math.abs(this._v3.x) < 0.98 && Math.abs(this._v3.y) < 0.96;
+          this.syncLabelDom(
+            el,
+            vis,
+            (this._v3.x * 0.5 + 0.5) * window.innerWidth,
+            (-this._v3.y * 0.5 + 0.5) * window.innerHeight,
+            'translate(-50%,-50%)',
+            0.88,
+            '12'
+          );
+        }
+      } else {
+        for (const el of this.constellationLabelEls.values()) {
+          this.syncLabelDom(el, false, 0, 0, 'translate(-50%,-50%)', 0.88, '');
+        }
       }
 
       // Gently boost orbital Sun Track visibility at 30,000+ km
@@ -7790,15 +8673,7 @@ export class EarthEngine {
     const mx = this.lastSunDayMax;
     const underside = this.isUnderside(this.flipDeg);
 
-    // Compass
-    this.camera.getWorldDirection(this._v3);
-    const camAz = Math.atan2(this._v3.x, -this._v3.z);
-    const tp = this.eyeView
-      ? this.leuchtturm.group.position.clone().applyMatrix4(this.disk.matrixWorld)
-      : this.controls.target.clone();
-    const pAz = Math.hypot(tp.x, tp.z) < 15 ? camAz : Math.atan2(-tp.x, tp.z);
-    const lc = this.disk.worldToLocal(tp.clone());
-    const rr = Math.min(1, Math.hypot(lc.x, lc.z) / DISK_RAD);
+    const telem = this.computeOrientationTelemetry();
 
     const rulerStats = this.computeRulerStats();
     const auroraRange = getAuroraLatRange(this.auroraSystem.getIntensity());
@@ -7830,7 +8705,11 @@ export class EarthEngine {
       wasdTarget: this.wasdTarget,
       ride: this.ride,
       speedValue: this.speedValue,
-      timeSpeed: this.anaMode ? 86400 * this.timeDir : this.speed,
+      timeSpeed: this.moonAnaMode
+        ? Math.round(LUNAR_DAY_MS / 1000) * this.timeDir
+        : this.anaMode
+          ? 86400 * this.timeDir
+          : this.speed,
       timeSpeedMag: this.speedMag,
       timeDir: this.timeDir,
       simTimeMs: this.simT,
@@ -7872,16 +8751,26 @@ export class EarthEngine {
       obsMoonAz: M.az,
       dataMin: this.stats.min,
       dataMax: this.stats.max,
-      compassDeg: (pAz - camAz) / RAD_DEG,
-      compassHeading: `${(90 - 180 * rr).toFixed(1)}° ${(Math.atan2(lc.x, lc.z) / RAD_DEG).toFixed(1)}°`,
+      compassDeg: telem.compassDeg,
+      compassHeading: `${telem.compassFocusLat.toFixed(1)}° ${telem.compassFocusLon.toFixed(1)}°`,
       compassEastLabel: underside ? 'W' : 'E',
       compassWestLabel: underside ? 'E' : 'W',
+      compassHeadingDeg: telem.compassHeadingDeg,
+      compassCardinal: telem.compassCardinal,
+      compassFocusLat: telem.compassFocusLat,
+      compassFocusLon: telem.compassFocusLon,
+      gyroPitchDeg: telem.gyroPitchDeg,
+      gyroRollDeg: telem.gyroRollDeg,
+      gyroCamAltM: telem.gyroCamAltM,
       camDist: this.localGroundState.active
         ? Math.round(this.localEyeAglM)
         : this.eyeView
           ? Math.round(this.eyeZoom)
           : Math.round(this.camera.position.distanceTo(this.controls.target)),
       camRotDeg: Math.round(this.getCamRotDeg()),
+      analemmaForegroundLock: this.analemmaForegroundLock,
+      analemmaEarthSpinDeg: Math.round(this.analemmaEarthSpinDeg),
+      analemmaEarthSpinAuto: this.analemmaEarthSpinAuto,
       activePresetLabel: this.activePresetLabel,
       activeEclipseId: this.activeEclipseId,
       layers: { ...this.layers },
@@ -7931,6 +8820,11 @@ export class EarthEngine {
       el.remove();
     }
     this.localLabelEls.clear();
+    for (const el of this.constellationLabelEls.values()) {
+      el.remove();
+    }
+    this.constellationLabelEls.clear();
+    this.constellationSystem.dispose();
     this.cuspLabelEl.remove();
     this.cernLabelEl.remove();
     this.npcHintEl.remove();

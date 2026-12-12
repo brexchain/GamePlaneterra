@@ -437,6 +437,8 @@ export interface LayerToggles {
   legend: boolean;
   seasonalSnow: boolean;
   sunTrack: boolean;
+  moonTrack: boolean;
+  constellations: boolean;
   coffeeCup: boolean;
   secondSunCusp: boolean;
   altitudeSlice: boolean;
@@ -529,6 +531,8 @@ export interface RaceSnapshot {
   curLat: number;
   curLon: number;
   curAltM: number;
+  isSeabedSection?: boolean;
+  seabedRoadAltM?: number;
   headingDeg: number;
   currentRegionLabel: string;
   nearbyContinentHint: string;
@@ -622,10 +626,20 @@ export interface EngineSnapshot {
   dataMax: number;
   compassDeg: number;
   compassHeading: string;
+  compassHeadingDeg: number;
+  compassCardinal: string;
+  compassFocusLat: number;
+  compassFocusLon: number;
   compassEastLabel: string;
   compassWestLabel: string;
+  gyroPitchDeg: number;
+  gyroRollDeg: number;
+  gyroCamAltM: number;
   camDist: number;
   camRotDeg: number;
+  analemmaForegroundLock: boolean;
+  analemmaEarthSpinDeg: number;
+  analemmaEarthSpinAuto: boolean;
   activePresetLabel: string;
   activeEclipseId: string | null;
   layers: LayerToggles;

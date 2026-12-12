@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ScanLine } from 'lucide-react';
+import { Maximize2, Minus, ScanLine } from 'lucide-react';
 import { LIDAR_ARCHAEOLOGY_SITES } from '../data/lidarSites';
 import { fetchNasaLidarTileScan, NasaLidarTileResult } from '../engine/nasaLidarScan';
 
@@ -20,6 +20,7 @@ export const NasaLidarScanCard: React.FC<NasaLidarScanCardProps> = ({
   const [scan, setScan] = useState<NasaLidarTileResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [minimized, setMinimized] = useState(false);
 
   const activeSite = LIDAR_ARCHAEOLOGY_SITES.find(
     (s) => Math.hypot(s.lat - obsLat, s.lon - obsLon) < 0.45
@@ -76,17 +77,30 @@ export const NasaLidarScanCard: React.FC<NasaLidarScanCardProps> = ({
   return (
     <div className="p-2.5 rounded-lg bg-slate-950/85 border border-teal-400/40 space-y-2">
       <div className="flex items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-teal-200">
+        <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-teal-200 truncate">
           <ScanLine className="w-3.5 h-3.5 text-teal-400 shrink-0" />
           NASA DEM Super X-Ray Scan
         </span>
-        {scan && (
-          <span className="text-[10px] font-mono-tabular text-teal-300/90">
-            z{scan.z}/{scan.tileX}/{scan.tileY}
-          </span>
-        )}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {scan && (
+            <span className="text-[10px] font-mono-tabular text-teal-300/90">
+              z{scan.z}/{scan.tileX}/{scan.tileY}
+            </span>
+          )}
+          <button
+            type="button"
+            title={minimized ? 'Expand NASA LiDAR Scan' : 'Minimize NASA LiDAR Scan'}
+            aria-label={minimized ? 'Expand NASA LiDAR Scan' : 'Minimize NASA LiDAR Scan'}
+            onClick={() => setMinimized((p) => !p)}
+            className="p-1 rounded bg-slate-800/90 hover:bg-slate-700 border border-slate-600/60 text-slate-200 cursor-pointer"
+          >
+            {minimized ? <Maximize2 className="w-3 h-3 text-teal-300" /> : <Minus className="w-3 h-3" />}
+          </button>
+        </div>
       </div>
 
+      {!minimized && (
+        <>
       {/* High-res z=11 real bare-earth Local Relief Model tile */}
       <div className="relative w-full aspect-[4/3] rounded-md overflow-hidden border border-teal-500/35 bg-[#030812]">
         <canvas
@@ -171,6 +185,8 @@ export const NasaLidarScanCard: React.FC<NasaLidarScanCardProps> = ({
           })}
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 };

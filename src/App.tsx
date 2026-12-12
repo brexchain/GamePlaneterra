@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CernLhcCard } from './components/CernLhcCard';
 import { CompassAndLegend } from './components/CompassAndLegend';
+import { ContinentPickerModal } from './components/ContinentPickerModal';
 import { ContextMenu } from './components/ContextMenu';
 import { ControlDrawer } from './components/ControlDrawer';
 import { DisasterDetailCard } from './components/DisasterDetailCard';
@@ -109,8 +110,18 @@ const INITIAL_SNAPSHOT: EngineSnapshot = {
   compassHeading: '28.0° 86.9°',
   compassEastLabel: 'E',
   compassWestLabel: 'W',
+  compassHeadingDeg: 0,
+  compassCardinal: 'N',
+  compassFocusLat: 27.9881,
+  compassFocusLon: 86.925,
+  gyroPitchDeg: -45,
+  gyroRollDeg: 0,
+  gyroCamAltM: 550000,
   camDist: 28,
   camRotDeg: 0,
+  analemmaForegroundLock: false,
+  analemmaEarthSpinDeg: 0,
+  analemmaEarthSpinAuto: false,
   activePresetLabel: 'Mt. Everest · NW Lighthouse',
   activeEclipseId: null,
   layers: {
@@ -142,6 +153,8 @@ const INITIAL_SNAPSHOT: EngineSnapshot = {
     legend: true,
     seasonalSnow: true,
     sunTrack: true,
+    moonTrack: false,
+    constellations: false,
     coffeeCup: false,
     secondSunCusp: false,
     altitudeSlice: true,
@@ -353,6 +366,7 @@ export default function App() {
   const [contextMenu, setContextMenu] = useState<ContextMenuState>(INITIAL_CONTEXT_MENU);
   const [cupSun, setCupSun] = useState({ az: 180, alt: 30 });
   const [impressumOpen, setImpressumOpen] = useState(false);
+  const [continentPickerOpen, setContinentPickerOpen] = useState(false);
   const [gpsBusy, setGpsBusy] = useState(false);
   const [gpsError, setGpsError] = useState<string | null>(null);
   const [nativeFullscreen, setNativeFullscreen] = useState(false);
@@ -827,6 +841,8 @@ export default function App() {
         onSeason={(s) => engineRef.current?.setSeason(s)}
         onStartRide={(m) => engineRef.current?.startRide(m)}
         onStopRide={() => engineRef.current?.stopRide()}
+        onAnalemmaPreset={(opts) => engineRef.current?.activateAnalemmaCleanPreset(opts)}
+        onViewConstellationHemisphere={(h) => engineRef.current?.viewConstellationHemisphere(h)}
         onToggleFlightHud={toggleFlightHud}
         onToggleYachtHud={toggleYachtHud}
         onToggleWeatherPanel={toggleWeatherPanel}
@@ -1021,6 +1037,16 @@ export default function App() {
         onNow={() => engineRef.current?.setNow()}
         onDayOfYear={(d) => engineRef.current?.setDayOfYear(d)}
         onSeason={(s) => engineRef.current?.setSeason(s)}
+        onAnalemmaPreset={(opts) => engineRef.current?.activateAnalemmaCleanPreset(opts)}
+        onSetAnalemmaStepSpeed={(kind) => {
+          engineRef.current?.stopRide();
+          engineRef.current?.setSpeed(kind);
+        }}
+        onMoveAnalemmaLon={(lon, kind) => engineRef.current?.moveAnalemmaToLon(lon, kind)}
+        onSetAnalemmaForegroundLock={(en) => engineRef.current?.setAnalemmaForegroundLock(en)}
+        onSetAnalemmaEarthSpinDeg={(deg) => engineRef.current?.setAnalemmaEarthSpinDeg(deg)}
+        onSetAnalemmaEarthSpinAuto={(en) => engineRef.current?.setAnalemmaEarthSpinAuto(en)}
+        onViewConstellationHemisphere={(h) => engineRef.current?.viewConstellationHemisphere(h)}
         onNudgeWasd={(code, fast) => engineRef.current?.nudgeWasd(code, fast)}
         onVirtualKey={(code, down) => engineRef.current?.setVirtualKey(code, down)}
         onSetZoomDistance={(d) => engineRef.current?.setCameraZoomDistance(d)}
@@ -1039,6 +1065,7 @@ export default function App() {
         onToggleFullscreen={handleToggleFullscreen}
         onStartRace={handleStartRace}
         onFastSwapOrbit={handleFastSwapOrbit}
+        onOpenContinentPicker={() => setContinentPickerOpen(true)}
         onStopRace={handleStopRace}
         onSetRaceCameraMode={(m) => engineRef.current?.setRaceCameraMode(m)}
         onSetRaceDifficulty={(d) => engineRef.current?.setRaceDifficulty(d)}
@@ -1216,7 +1243,7 @@ export default function App() {
         />
       )}
 
-      {/* Compass, Dynamic Legend & Cup Caustic */}
+      {/* Compass, Gyroscope, Dynamic Legend & Cup Caustic */}
       {!snap.race.active && !isFullscreen && (
         <CompassAndLegend
           snap={snap}
@@ -1225,6 +1252,12 @@ export default function App() {
           getMinimapCanvas={() => engineRef.current?.getMinimapCanvas() ?? null}
           onCloseCoffeeCup={() => engineRef.current?.setLayer('coffeeCup', false)}
           onCloseLegend={() => engineRef.current?.setLayer('legend', false)}
+          onSetCameraHeading={(deg) => engineRef.current?.setCameraHeadingDeg(deg)}
+          onSetCameraTilt={(deg) => engineRef.current?.setCameraTiltDeg(deg)}
+          onStepCameraTilt={(delta) => engineRef.current?.stepCameraTiltDeg(delta)}
+          onSetCameraRoll={(roll) => engineRef.current?.setCameraRollDeg(roll)}
+          onToggleFlip={() => engineRef.current?.toggleFlip()}
+          onSetFlipAxis={(ax) => engineRef.current?.setFlipAxis(ax)}
         />
       )}
 
@@ -1246,6 +1279,7 @@ export default function App() {
         onToggleFullscreen={handleToggleFullscreen}
         onStartRace={handleStartRace}
         onFastSwapOrbit={handleFastSwapOrbit}
+        onOpenContinentPicker={() => setContinentPickerOpen(true)}
         onStopRace={handleStopRace}
         onRestartRace={() => engineRef.current?.restartRace()}
         onSetSubRoute={(id) => engineRef.current?.setRaceSubRoute(id)}
@@ -1331,6 +1365,8 @@ export default function App() {
         onSetTimeWarpSpeed={(mag) => engineRef.current?.setTimeWarpSpeed(mag)}
         onJumpYears={(y) => engineRef.current?.jumpYears(y)}
         onNow={() => engineRef.current?.setNow()}
+        onAnalemmaPreset={(opts) => engineRef.current?.activateAnalemmaCleanPreset(opts)}
+        onViewConstellationHemisphere={(h) => engineRef.current?.viewConstellationHemisphere(h)}
         onToggleFlip={() => engineRef.current?.toggleFlip()}
         onToggleGlobe={() => engineRef.current?.toggleGlobe()}
         onToggleMainBar={toggleMainBar}
@@ -1354,6 +1390,7 @@ export default function App() {
         onToggleFullscreen={handleToggleFullscreen}
         onZenMode={enterZenMode}
         onStartRace={handleStartRace}
+        onOpenContinentPicker={() => setContinentPickerOpen(true)}
         onStopRace={handleStopRace}
         onSetRaceCameraMode={(m) => engineRef.current?.setRaceCameraMode(m)}
         onSetRaceDifficulty={(d) => engineRef.current?.setRaceDifficulty(d)}
@@ -1386,6 +1423,20 @@ export default function App() {
 
       {/* Offline Connectivity Banner */}
       <OfflineIndicator />
+
+      {/* Continent Selector Modal ("Which continent would you like to explore?") */}
+      <ContinentPickerModal
+        open={continentPickerOpen}
+        race={snap.race}
+        onClose={() => setContinentPickerOpen(false)}
+        onSelectContinent={(tId, sId) => {
+          if (snap.race.active) {
+            handleFastSwapOrbit(tId, sId);
+          } else {
+            handleStartRace(tId, sId);
+          }
+        }}
+      />
 
       {/* Impressum, Data Sources & Credentials Modal */}
       <ImpressumModal open={impressumOpen} onClose={() => setImpressumOpen(false)} />

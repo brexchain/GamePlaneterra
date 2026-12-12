@@ -49,6 +49,8 @@ export interface RaceTrackSpec {
   isUnderside?: boolean;
   isBusTour?: boolean;
   isPlaneRace?: boolean;
+  hasSeabedRelief?: boolean;
+  waypointSeabedBlend?: number[];
   analemmaUtcHour?: number;
   isEclipseChase?: boolean;
   eclipseUtcMs?: number;
@@ -315,221 +317,237 @@ interface ContinentStationDef {
   name: string;
   region: string;
   fact: string;
+  depthMode?: 'seabed' | 'ground';
 }
+
+const AUSTRALIA_STATIONS: ContinentStationDef[] = [
+  {
+    lon: 151.35,
+    lat: -33.85,
+    name: 'Sydney & Tasman Gate',
+    region: 'New South Wales',
+    fact: 'Starting off Sydney Harbour — to the east across the Tasman Sea lies New Zealand!',
+  },
+  {
+    lon: 153.6,
+    lat: -26.5,
+    name: 'Coral Sea & Fraser Coast',
+    region: 'Queensland',
+    fact: 'K’gari (Fraser Island) is the world’s largest sand island along Australia’s subtropical east coast.',
+  },
+  {
+    lon: 146.9,
+    lat: -16.8,
+    name: 'Great Barrier Reef',
+    region: 'Tropical Coral Sea',
+    fact: 'Earth’s largest living coral reef system stretches over 2,300 km along Queensland!',
+  },
+  {
+    lon: 142.5,
+    lat: -10.4,
+    name: 'Cape York & Torres Strait',
+    region: 'Northern Tip of Australia',
+    fact: 'Only ~150 km across the shallow Torres Strait sits Papua New Guinea to the north.',
+  },
+  {
+    lon: 138.0,
+    lat: -13.6,
+    name: 'Gulf of Carpentaria',
+    region: 'Northern Tropics',
+    fact: 'Famous for sweeping Morning Glory roll clouds formed over this vast shallow tropical gulf.',
+  },
+  {
+    lon: 130.7,
+    lat: -12.3,
+    name: 'Darwin & Timor Sea',
+    region: 'Northern Territory',
+    fact: 'Australia’s tropical northern capital faces the Indonesian archipelago across the Timor Sea.',
+  },
+  {
+    lon: 122.0,
+    lat: -17.9,
+    name: 'Broome & Kimberley Shelf',
+    region: 'NW Australia',
+    fact: 'Macro-tidal turquoise coast bordering the ancient red ironstones of the Kimberley plateau.',
+  },
+  {
+    lon: 113.9,
+    lat: -21.9,
+    name: 'Ningaloo Reef & NW Cape',
+    region: 'Indian Ocean Coast',
+    fact: 'Western Australia’s Ningaloo fringing reef meets deep Indian Ocean currents just offshore.',
+  },
+  {
+    lon: 115.5,
+    lat: -32.0,
+    name: 'Perth & Rottnest Channel',
+    region: 'Western Australia',
+    fact: 'Australia’s sunlit Indian Ocean metropolis, linked by subsea fiber cables to Singapore & Europe.',
+  },
+  {
+    lon: 115.05,
+    lat: -34.45,
+    name: 'Cape Leeuwin',
+    region: 'SW Corner of Australia',
+    fact: 'Where the Indian Ocean and Southern Ocean meet in the Roaring Forties swells.',
+  },
+  {
+    lon: 129.0,
+    lat: -32.0,
+    name: 'Great Australian Bight',
+    region: 'Nullarbor Limestone Cliffs',
+    fact: 'Continuous 100 m limestone sea cliffs border the treeless Nullarbor Plain to the north.',
+  },
+  {
+    lon: 138.3,
+    lat: -35.2,
+    name: 'Adelaide & Kangaroo Island',
+    region: 'South Australia',
+    fact: 'Gulf St Vincent & Spencer Gulf frame South Australia’s coastal plains and Flinders Ranges.',
+  },
+  {
+    lon: 144.8,
+    lat: -38.7,
+    name: 'Bass Strait & Melbourne Reach',
+    region: 'Victoria',
+    fact: 'Shallow shelf sea separating mainland Australia from mountainous Tasmania.',
+  },
+  {
+    lon: 147.4,
+    lat: -43.4,
+    name: 'South East Cape (Tasmania)',
+    region: 'Tasmania · Roaring 40s',
+    fact: 'Looking south across the Southern Ocean sits East Antarctica’s Adélie Coast (~2,600 km)!',
+  },
+  {
+    lon: 151.35,
+    lat: -33.85,
+    name: 'Sydney Harbour Finish',
+    region: 'Australia Circumnavigated',
+    fact: 'Full continental loop complete around all of mainland Australia & Tasmania!',
+  },
+];
 
 const CONTINENT_CIRCLE_DEFS: Array<{
   id: string;
+  continentName: string;
   label: string;
   subtitle: string;
   roadColor: string;
   accentColor: string;
   targetSec: number;
+  closedLoop?: boolean;
+  hasSeabedRelief?: boolean;
   stations: ContinentStationDef[];
 }> = [
   {
     id: 'australia-circle',
+    continentName: 'Australia',
     label: 'Australia · Full Island Continent Loop',
     subtitle: 'Great Barrier Reef · Darwin · Perth · Bight · Tasmania',
     roadColor: '#f59e0b',
     accentColor: '#38bdf8',
     targetSec: 60,
-    stations: [
-      {
-        lon: 151.35,
-        lat: -33.85,
-        name: 'Sydney & Tasman Gate',
-        region: 'New South Wales',
-        fact: 'Starting off Sydney Harbour — to the east across the Tasman Sea lies New Zealand!',
-      },
-      {
-        lon: 153.6,
-        lat: -26.5,
-        name: 'Coral Sea & Fraser Coast',
-        region: 'Queensland',
-        fact: 'K’gari (Fraser Island) is the world’s largest sand island along Australia’s subtropical east coast.',
-      },
-      {
-        lon: 146.9,
-        lat: -16.8,
-        name: 'Great Barrier Reef',
-        region: 'Tropical Coral Sea',
-        fact: 'Earth’s largest living coral reef system stretches over 2,300 km along Queensland!',
-      },
-      {
-        lon: 142.5,
-        lat: -10.4,
-        name: 'Cape York & Torres Strait',
-        region: 'Northern Tip of Australia',
-        fact: 'Only ~150 km across the shallow Torres Strait sits Papua New Guinea to the north.',
-      },
-      {
-        lon: 138.0,
-        lat: -13.6,
-        name: 'Gulf of Carpentaria',
-        region: 'Northern Tropics',
-        fact: 'Famous for sweeping Morning Glory roll clouds formed over this vast shallow tropical gulf.',
-      },
-      {
-        lon: 130.7,
-        lat: -12.3,
-        name: 'Darwin & Timor Sea',
-        region: 'Northern Territory',
-        fact: 'Australia’s tropical northern capital faces the Indonesian archipelago across the Timor Sea.',
-      },
-      {
-        lon: 122.0,
-        lat: -17.9,
-        name: 'Broome & Kimberley Shelf',
-        region: 'NW Australia',
-        fact: 'Macro-tidal turquoise coast bordering the ancient red ironstones of the Kimberley plateau.',
-      },
-      {
-        lon: 113.9,
-        lat: -21.9,
-        name: 'Ningaloo Reef & NW Cape',
-        region: 'Indian Ocean Coast',
-        fact: 'Western Australia’s Ningaloo fringing reef meets deep Indian Ocean currents just offshore.',
-      },
-      {
-        lon: 115.5,
-        lat: -32.0,
-        name: 'Perth & Rottnest Channel',
-        region: 'Western Australia',
-        fact: 'Australia’s sunlit Indian Ocean metropolis, linked by subsea fiber cables to Singapore & Europe.',
-      },
-      {
-        lon: 115.05,
-        lat: -34.45,
-        name: 'Cape Leeuwin',
-        region: 'SW Corner of Australia',
-        fact: 'Where the Indian Ocean and Southern Ocean meet in the Roaring Forties swells.',
-      },
-      {
-        lon: 129.0,
-        lat: -32.0,
-        name: 'Great Australian Bight',
-        region: 'Nullarbor Limestone Cliffs',
-        fact: 'Continuous 100 m limestone sea cliffs border the treeless Nullarbor Plain to the north.',
-      },
-      {
-        lon: 138.3,
-        lat: -35.2,
-        name: 'Adelaide & Kangaroo Island',
-        region: 'South Australia',
-        fact: 'Gulf St Vincent & Spencer Gulf frame South Australia’s coastal plains and Flinders Ranges.',
-      },
-      {
-        lon: 144.8,
-        lat: -38.7,
-        name: 'Bass Strait & Melbourne Reach',
-        region: 'Victoria',
-        fact: 'Shallow shelf sea separating mainland Australia from mountainous Tasmania.',
-      },
-      {
-        lon: 147.4,
-        lat: -43.4,
-        name: 'South East Cape (Tasmania)',
-        region: 'Tasmania · Roaring 40s',
-        fact: 'Looking south across the Southern Ocean sits East Antarctica’s Adélie Coast (~2,600 km)!',
-      },
-      {
-        lon: 151.35,
-        lat: -33.85,
-        name: 'Sydney Harbour Finish',
-        region: 'Australia Circumnavigated',
-        fact: 'Full continental loop complete around all of mainland Australia & Tasmania!',
-      },
-    ],
+    stations: AUSTRALIA_STATIONS,
   },
   {
     id: 'new-zealand-circle',
-    label: 'New Zealand · Te Ika-a-Māui & Te Waipounamu',
-    subtitle: 'Auckland · Cape Reinga · Milford Sound · Stewart Is · Cook Strait',
-    roadColor: '#34d399',
-    accentColor: '#bae6fd',
-    targetSec: 52,
+    continentName: 'New Zealand · Zealandia & Australia',
+    label: 'Zealandia Seabed (-3,000 m) → NZ Circle → Australia',
+    subtitle: '+1 km Ocean Road over Zealandia Relief · Circle NZ · Cross Tasman · Ground-Level Australia',
+    roadColor: '#22d3ee',
+    accentColor: '#fde047',
+    targetSec: 64,
+    closedLoop: false,
+    hasSeabedRelief: true,
     stations: [
       {
-        lon: 174.9,
-        lat: -36.8,
-        name: 'Auckland & Hauraki Gulf',
-        region: 'North Island (East)',
-        fact: 'City of Sails nestled between Pacific & Tasman harbors on a 53-volcano volcanic field.',
+        lon: 179.4,
+        lat: -36.5,
+        name: 'Hikurangi Trench & Zealandia Rim (-3,000 m)',
+        region: 'Zealandia Deep Seabed · +1 km Road',
+        fact: 'Starting at ~3,000 m seabed depth elevated +1 km above the floor so you see both the sunken Zealandia relief below & North Island rising above!',
+        depthMode: 'seabed',
       },
       {
-        lon: 172.6,
-        lat: -34.35,
-        name: 'Cape Reinga (Te Rerenga Wairua)',
-        region: 'Northernmost Tip',
-        fact: 'Watch the Tasman Sea and South Pacific Ocean collide in swirling white currents off the cape!',
+        lon: 179.0,
+        lat: -42.6,
+        name: 'Chatham Rise & Eastern Zealandia Shelf',
+        region: 'Submerged Zealandia Plateau',
+        fact: '94% of the Zealandia continent lies submerged 1,000–3,500 m underwater — follow its glowing submarine ridge east of New Zealand.',
+        depthMode: 'seabed',
       },
       {
-        lon: 173.6,
-        lat: -39.1,
-        name: 'Taranaki Tasman Coast',
-        region: 'North Island (West)',
-        fact: 'Snow-capped volcanic cone of Mount Taranaki rises 2,518 m straight beside the Tasman Sea.',
+        lon: 173.4,
+        lat: -47.2,
+        name: 'Bounty Trough & Campbell Plateau East',
+        region: 'Deep Southern Zealandia (-2,800 m)',
+        fact: 'Looking west across the ocean slope rise Otago’s hills & Stewart Island above sea level.',
+        depthMode: 'seabed',
       },
       {
-        lon: 172.7,
-        lat: -40.5,
-        name: 'Farewell Spit & Abel Tasman',
-        region: 'Top of South Island',
-        fact: 'Sweeping 26 km sandspit sheltering Golden Bay at the northwest corner of the South Island.',
+        lon: 165.8,
+        lat: -48.1,
+        name: 'Solander Trough & Stewart Deep',
+        region: '48°S Sub-Antarctic Seabed',
+        fact: 'Deep oceanic floor south of Rakiura (Stewart Island) where Tasman swells meet the Southern Ocean.',
+        depthMode: 'seabed',
       },
       {
-        lon: 167.7,
-        lat: -44.6,
-        name: 'Milford Sound & Southern Alps',
-        region: 'Fiordland',
-        fact: 'Glacial fjords drop sheer beneath Aoraki / Mount Cook & the snow-crowned Southern Alps.',
+        lon: 164.5,
+        lat: -44.2,
+        name: 'Fiordland Dropoff & Puysegur Trench',
+        region: 'SW South Island Relief (-3,400 m)',
+        fact: 'Glacial Milford Sound & Aoraki / Mount Cook (3,724 m) tower over the steep Puysegur subduction trench just offshore!',
+        depthMode: 'seabed',
       },
       {
-        lon: 167.8,
-        lat: -47.25,
-        name: 'Stewart Island (Rakiura)',
-        region: 'Foveaux Strait · 47°S',
-        fact: 'One of Earth’s southernmost forested islands — look south toward Antarctica’s Ross Sea!',
+        lon: 168.4,
+        lat: -39.5,
+        name: 'Challenger Plateau & Taranaki Deep',
+        region: 'NW Zealandia Shelf',
+        fact: 'Broad submerged shelf facing volcanic Mount Taranaki & Cook Strait dividing North and South Islands.',
+        depthMode: 'seabed',
       },
       {
-        lon: 170.7,
-        lat: -45.9,
-        name: 'Otago Peninsula & Dunedin',
-        region: 'South Island (East)',
-        fact: 'Royal Albatross breeding headland facing the cool Southland Current.',
+        lon: 171.8,
+        lat: -33.1,
+        name: 'Three Kings Ridge (North of Cape Reinga)',
+        region: 'Northern NZ Seabed Circle',
+        fact: 'NZ seabed circumnavigation complete! Watch Tasman & Pacific waters swirl off Cape Reinga before heading west.',
+        depthMode: 'seabed',
       },
       {
-        lon: 173.1,
-        lat: -43.8,
-        name: 'Banks Peninsula & Kaikōura Rim',
-        region: 'Canterbury Coast',
-        fact: 'Deep Hikurangi–Kermadec trench waters brush right up to the steep Kaikōura coast.',
+        lon: 163.2,
+        lat: -34.1,
+        name: 'Lord Howe Rise & Tasman Abyssal Plain',
+        region: 'Tasman Seafloor Corridor (-4,000 m)',
+        fact: 'Cruising +1 km above the deep Tasman Seafloor along ancient continental rift valleys toward Australia.',
+        depthMode: 'seabed',
       },
       {
-        lon: 174.8,
-        lat: -41.4,
-        name: 'Cook Strait & Wellington',
-        region: 'Strait Between Islands',
-        fact: 'Funneling roaring Pacific winds through the 22 km strait dividing North & South Islands.',
+        lon: 155.2,
+        lat: -34.0,
+        name: 'Australian Continental Slope Rise',
+        region: 'Ascending to Ground Level',
+        fact: 'Climbing smoothly out of the 3,500 m Tasman basin up Sydney’s continental shelf toward ground level!',
+        depthMode: 'seabed',
       },
-      {
-        lon: 178.65,
-        lat: -37.7,
-        name: 'East Cape (First Sunrise)',
-        region: 'Easternmost Mainland',
-        fact: 'Just west of the International Date Line — among the first places on Earth to greet dawn!',
-      },
-      {
-        lon: 174.9,
-        lat: -36.8,
-        name: 'Auckland Hauraki Finish',
-        region: 'New Zealand Loop Complete',
-        fact: 'You circled both North Island & South Island across Tasman & Pacific waters!',
-      },
+      ...AUSTRALIA_STATIONS.map((st, idx) =>
+        idx === 0
+          ? {
+              ...st,
+              name: 'Sydney Harbour · Ground Transition',
+              fact: 'Onto ground level in Sydney! Now make the full coastal circle around mainland Australia & Tasmania.',
+              depthMode: 'ground' as const,
+            }
+          : { ...st, depthMode: 'ground' as const }
+      ),
     ],
   },
   {
     id: 'greenland-circle',
+    continentName: 'Greenland',
     label: 'Greenland · High Arctic Ice-Cap Perimeter',
     subtitle: 'Nuuk · Disko Bay · Thule · Cape Morris Jesup · Scoresby Sund · Cape Farewell',
     roadColor: '#38bdf8',
@@ -617,6 +635,7 @@ const CONTINENT_CIRCLE_DEFS: Array<{
   },
   {
     id: 'africa-circle',
+    continentName: 'Africa',
     label: 'Africa · Full Continental Coast Circuit',
     subtitle: 'Gibraltar · Dakar · Cape of Good Hope · Mombasa · Suez · Alexandria',
     roadColor: '#fb923c',
@@ -697,6 +716,7 @@ const CONTINENT_CIRCLE_DEFS: Array<{
   },
   {
     id: 'south-america-circle',
+    continentName: 'South America',
     label: 'South America · Panama to Cape Horn Circuit',
     subtitle: 'Caribbean · Amazon Delta · Rio · Cape Horn · Andes Pacific Trench',
     roadColor: '#a855f7',
@@ -777,6 +797,7 @@ const CONTINENT_CIRCLE_DEFS: Array<{
   },
   {
     id: 'europe-circle',
+    continentName: 'Europe',
     label: 'Europe · Iberia, North Cape & Mediterranean Rim',
     subtitle: 'Lisbon · Channel · Norway Fjords · North Cape · Baltic · Venice · Gibraltar',
     roadColor: '#ec4899',
@@ -848,6 +869,317 @@ const CONTINENT_CIRCLE_DEFS: Array<{
       },
     ],
   },
+  {
+    id: 'asia-circle',
+    continentName: 'Asia',
+    label: 'Asia · Arabia & India to Japan, Kamchatka & Arctic',
+    subtitle: 'Suez · Mumbai · Singapore · Tokyo · Kamchatka · Cape Chelyuskin · Caspian',
+    roadColor: '#f43f5e',
+    accentColor: '#fde047',
+    targetSec: 66,
+    stations: [
+      {
+        lon: 32.6,
+        lat: 29.9,
+        name: 'Suez & Sinai Red Sea Gate',
+        region: 'SW Asia Gateway',
+        fact: 'Hinge connecting Asia and Africa between the Mediterranean and the Indian Ocean.',
+      },
+      {
+        lon: 43.4,
+        lat: 12.6,
+        name: 'Bab-el-Mandeb & Aden',
+        region: 'Arabian Peninsula South',
+        fact: 'Narrow Red Sea bottleneck carrying both global tanker traffic and Europe–Asia fiber trunks.',
+      },
+      {
+        lon: 59.8,
+        lat: 22.5,
+        name: 'Muscat & Arabian Sea Shelf',
+        region: 'Oman Rim',
+        fact: 'Al Hajar mountain ridges drop sharply into the deep Gulf of Oman.',
+      },
+      {
+        lon: 72.8,
+        lat: 18.9,
+        name: 'Mumbai & Western Ghats',
+        region: 'Western India',
+        fact: 'Major Indian Ocean landing hub backed by the lush Western Ghats escarpment.',
+      },
+      {
+        lon: 77.5,
+        lat: 8.1,
+        name: 'Kanyakumari (Cape Comorin)',
+        region: 'Southern Tip of India',
+        fact: 'Where the Arabian Sea, Indian Ocean, and Bay of Bengal converge off Sri Lanka.',
+      },
+      {
+        lon: 89.0,
+        lat: 21.8,
+        name: 'Sundarbans & Ganges Delta',
+        region: 'Bay of Bengal',
+        fact: 'Earth’s largest river delta fed directly by Himalayan glaciers — Mount Everest lies 650 km north!',
+      },
+      {
+        lon: 103.8,
+        lat: 1.3,
+        name: 'Singapore & Malacca Strait',
+        region: 'SE Asia Equatorial Tip',
+        fact: 'Mainland Asia’s southernmost corridor nearly brushes the Equator at 1.3°N.',
+      },
+      {
+        lon: 114.2,
+        lat: 22.3,
+        name: 'Hong Kong & Pearl River',
+        region: 'South China Coast',
+        fact: 'Steep granite peaks frame one of the Pacific Rim’s deepest natural harbors.',
+      },
+      {
+        lon: 121.8,
+        lat: 31.2,
+        name: 'Shanghai & Yangtze Estuary',
+        region: 'East China Sea',
+        fact: 'Outflow of Asia’s longest river (6,300 km) crossing from the Tibetan Plateau.',
+      },
+      {
+        lon: 139.8,
+        lat: 35.5,
+        name: 'Tokyo Bay & Honshu Pacific Rim',
+        region: 'Japan Trench Horizon',
+        fact: 'Mount Fuji’s volcanic cone rises just west of the 8,000 m+ Izu–Japan subduction trenches.',
+      },
+      {
+        lon: 160.0,
+        lat: 53.0,
+        name: 'Kamchatka Volcano Chain',
+        region: 'NW Pacific Ring of Fire',
+        fact: 'Klyuchevskaya Sopka leads over 150 volcanoes along the Kuril–Kamchatka deep trench.',
+      },
+      {
+        lon: 170.5,
+        lat: 65.8,
+        name: 'Chukchi Peninsula & Bering Gate',
+        region: 'NE Tip of Asia',
+        fact: 'Look east across the 85 km Bering Strait — Alaska & North America stand right in view!',
+      },
+      {
+        lon: 138.0,
+        lat: 73.0,
+        name: 'Laptev Sea & Lena Delta',
+        region: 'Arctic Siberia',
+        fact: 'Vast tundra river delta opening onto the Siberian Arctic continental shelf.',
+      },
+      {
+        lon: 104.3,
+        lat: 77.7,
+        name: 'Cape Chelyuskin (77.7°N)',
+        region: 'Northernmost Mainland Eurasia',
+        fact: 'Northernmost point on continental Asia, closer to the North Pole center than to Tokyo!',
+      },
+      {
+        lon: 64.0,
+        lat: 70.0,
+        name: 'Kara Gate & Polar Urals',
+        region: 'Asia–Europe Divide',
+        fact: 'Tracing southward down the Ural–Caspian boundary dividing Europe & Asia.',
+      },
+      {
+        lon: 51.5,
+        lat: 45.5,
+        name: 'Caspian Sea & Caucasus Gate',
+        region: 'Eurasian Steppe Basin',
+        fact: 'Earth’s largest inland salt lake lies 28 m below sea level along Asia’s western border.',
+      },
+      {
+        lon: 35.8,
+        lat: 34.5,
+        name: 'Anatolia & Levantine Coast',
+        region: 'Eastern Mediterranean',
+        fact: 'Returning south along the Levant back to the Sinai Peninsula & Suez Canal.',
+      },
+      {
+        lon: 32.6,
+        lat: 29.9,
+        name: 'Suez Loop Finish',
+        region: 'Asia Circumnavigated',
+        fact: 'Full continental loop around all 44.5 million km² of Asia — from 1°N Singapore to 78°N Arctic!',
+      },
+    ],
+  },
+  {
+    id: 'north-america-circle',
+    continentName: 'North America',
+    label: 'North America · Panama, Arctic NW Passage & Pacific',
+    subtitle: 'Panama · Gulf · New York · Newfoundland · NW Passage · Alaska · Baja',
+    roadColor: '#38bdf8',
+    accentColor: '#fbbf24',
+    targetSec: 64,
+    stations: [
+      {
+        lon: -79.9,
+        lat: 9.4,
+        name: 'Colón & Panama Caribbean Gate',
+        region: 'Central America Isthmus',
+        fact: 'Atlantic entrance of the Panama Canal linking the Caribbean to the Pacific Ocean.',
+      },
+      {
+        lon: -86.8,
+        lat: 21.1,
+        name: 'Yucatán Channel & Cancún',
+        region: 'Gulf of Mexico Rim',
+        fact: 'Site of the buried Chicxulub crater rim between Mexico and Cuba.',
+      },
+      {
+        lon: -90.0,
+        lat: 29.0,
+        name: 'Mississippi Delta & New Orleans',
+        region: 'North Gulf Coast',
+        fact: 'Draining 31 US states & Canadian provinces into the warm Loop Current.',
+      },
+      {
+        lon: -80.1,
+        lat: 25.7,
+        name: 'Miami & Florida Straits',
+        region: 'Gulf Stream Jet',
+        fact: 'Warm Gulf Stream waters race north here toward Europe at over 8 km/h!',
+      },
+      {
+        lon: -74.0,
+        lat: 40.6,
+        name: 'New York Harbor & Atlantic Bight',
+        region: 'US East Coast',
+        fact: 'Historic Atlantic gateway & densest North Atlantic subsea cable landing corridor.',
+      },
+      {
+        lon: -52.7,
+        lat: 47.6,
+        name: 'St. John’s & Grand Banks',
+        region: 'Newfoundland',
+        fact: 'Easternmost North America headland where Labrador icebergs meet the Gulf Stream.',
+      },
+      {
+        lon: -64.5,
+        lat: 60.4,
+        name: 'Hudson Strait & Labrador Sea',
+        region: 'Sub-Arctic Canada',
+        fact: 'Look northeast across Davis Strait toward Greenland’s granite fjords!',
+      },
+      {
+        lon: -94.8,
+        lat: 74.7,
+        name: 'Parry Channel · Northwest Passage',
+        region: '74.7°N Canadian High Arctic',
+        fact: 'Thread through the polar Arctic archipelago above continental Canada.',
+      },
+      {
+        lon: -133.0,
+        lat: 69.5,
+        name: 'Beaufort Sea & Mackenzie Delta',
+        region: 'Western Arctic',
+        fact: 'North America’s largest Arctic river delta bordering permanent polar sea ice.',
+      },
+      {
+        lon: -156.8,
+        lat: 71.3,
+        name: 'Point Barrow (Utqiaġvik)',
+        region: 'Northernmost US · 71.3°N',
+        fact: 'Watch the Sun skim the horizon during 80+ days of polar Midnight Sun!',
+      },
+      {
+        lon: -166.5,
+        lat: 65.6,
+        name: 'Bering Strait (Alaska Gate)',
+        region: 'North America–Asia Strait',
+        fact: 'Across the narrow strait west stands Siberia — rounding Alaska into the North Pacific!',
+      },
+      {
+        lon: -150.0,
+        lat: 59.8,
+        name: 'Kenai Fjords & Gulf of Alaska',
+        region: 'Aleutian Subduction Arc',
+        fact: 'Glacier-carved peaks drop directly into the storm-fed Gulf of Alaska.',
+      },
+      {
+        lon: -123.2,
+        lat: 49.2,
+        name: 'Vancouver Island & Cascadia',
+        region: 'Pacific Northwest',
+        fact: 'Coastal temperate rainforests bordered by snow-capped Cascade volcanoes.',
+      },
+      {
+        lon: -122.5,
+        lat: 37.8,
+        name: 'San Francisco Golden Gate',
+        region: 'California Coast',
+        fact: 'San Andreas fault corridor where Pacific plates grind northwest toward Alaska.',
+      },
+      {
+        lon: -110.0,
+        lat: 22.9,
+        name: 'Cabo San Lucas (Baja Tip)',
+        region: 'Baja California, Mexico',
+        fact: 'Dramatic desert granite peninsula separating the Gulf of California from the Pacific.',
+      },
+      {
+        lon: -79.5,
+        lat: 8.9,
+        name: 'Panama Pacific Approach',
+        region: 'Isthmus Finish',
+        fact: 'Crossing north past the Panama Canal locks closes the full North American perimeter!',
+      },
+      {
+        lon: -79.9,
+        lat: 9.4,
+        name: 'Colón Caribbean Finish',
+        region: 'North America Complete',
+        fact: 'You circled the entire North American continent from Panama to 75°N Arctic & back!',
+      },
+    ],
+  },
+];
+
+export interface ContinentRaceChoice {
+  id: string;
+  trackId: RaceTrackId;
+  subRouteId: string;
+  continentName: string;
+  title: string;
+  subtitle: string;
+  lengthKm: number;
+  highlightNote: string;
+  accentColor: string;
+  hasSeabedRelief?: boolean;
+}
+
+export const CONTINENT_RACE_CHOICES: ContinentRaceChoice[] = [
+  ...CONTINENT_CIRCLE_DEFS.map((d) => {
+    const km = computePolylineKm(d.stations.map((s) => [s.lon, s.lat]));
+    return {
+      id: d.id,
+      trackId: 'continent-circle' as RaceTrackId,
+      subRouteId: d.id,
+      continentName: d.continentName,
+      title: d.label,
+      subtitle: d.subtitle,
+      lengthKm: km,
+      highlightNote: d.hasSeabedRelief
+        ? 'Starts -3,000 m Zealandia Seabed (+1 km elev) · Australia Ground'
+        : `${d.targetSec}s · ${Math.round(km / 24).toLocaleString('en-US')} km/h (24h)`,
+      accentColor: d.roadColor,
+      hasSeabedRelief: d.hasSeabedRelief,
+    };
+  }),
+  {
+    id: 'antarctica-665',
+    trackId: 'antarctica-circle',
+    subRouteId: 'antarctica-665',
+    continentName: 'Antarctica',
+    title: 'Antarctica · Southern Ice Wall Circuit (-66.5°S)',
+    subtitle: 'Full polar perimeter loop · Weddell Sea · Ross Ice Shelf · Adélie Coast',
+    lengthKm: 15962,
+    highlightNote: '60s · 665 km/h (24h) · Outer Ice Rim',
+    accentColor: '#f472b6',
+  },
 ];
 
 function buildContinentCircleSpec(subRouteId: string): RaceTrackSpec {
@@ -856,17 +1188,23 @@ function buildContinentCircleSpec(subRouteId: string): RaceTrackSpec {
     CONTINENT_CIRCLE_DEFS[0];
 
   const waypoints: Array<[number, number]> = [];
+  const waypointSeabedBlend: number[] = [];
   for (let i = 0; i < def.stations.length - 1; i++) {
     const a = def.stations[i];
     const b = def.stations[i + 1];
+    const aSea = a.depthMode === 'seabed' ? 1 : 0;
+    const bSea = b.depthMode === 'seabed' ? 1 : 0;
     const distSeg = haversineKm(a.lat, a.lon, b.lat, b.lon);
     const sub = Math.max(6, Math.min(18, Math.round(distSeg / 180)));
     for (let s = 0; s < sub; s++) {
-      waypoints.push(interpolateLonLat(a.lon, a.lat, b.lon, b.lat, s / sub));
+      const f = s / sub;
+      waypoints.push(interpolateLonLat(a.lon, a.lat, b.lon, b.lat, f));
+      waypointSeabedBlend.push(aSea + (bSea - aSea) * f);
     }
   }
   const last = def.stations[def.stations.length - 1];
   waypoints.push([last.lon, last.lat]);
+  waypointSeabedBlend.push(last.depthMode === 'seabed' ? 1 : 0);
 
   const totalKm = computePolylineKm(waypoints);
   const cumAtStation: number[] = [0];
@@ -904,14 +1242,19 @@ function buildContinentCircleSpec(subRouteId: string): RaceTrackSpec {
     });
 
   const dayRefSpeedKmh = Math.round(totalKm / 24);
-  const continentShort = def.label.split(' · ')[0];
   return {
     trackId: 'continent-circle',
-    trackName: `Circle ${continentShort}`,
+    trackName: def.hasSeabedRelief
+      ? 'Zealandia Seabed → Aus'
+      : `Circle ${def.continentName}`,
     subRouteId: def.id,
     subRouteLabel: def.label,
-    realRecordLabel: `Perimeter ${totalKm.toLocaleString('en-US')} km · ${dayRefSpeedKmh.toLocaleString('en-US')} km/h (24h)`,
-    dayRefLabel: `${totalKm.toLocaleString('en-US')} km Loop · 1 Day = ${dayRefSpeedKmh.toLocaleString('en-US')} km/h`,
+    realRecordLabel: def.hasSeabedRelief
+      ? `-3,000 m Zealandia (+1 km elev) → Australia Ground (${totalKm.toLocaleString('en-US')} km)`
+      : `Perimeter ${totalKm.toLocaleString('en-US')} km · ${dayRefSpeedKmh.toLocaleString('en-US')} km/h (24h)`,
+    dayRefLabel: def.hasSeabedRelief
+      ? 'NZ Seabed Relief (-3,000 m +1 km) → Australia Ground Loop'
+      : `${totalKm.toLocaleString('en-US')} km Loop · 1 Day = ${dayRefSpeedKmh.toLocaleString('en-US')} km/h`,
     targetTimeSec: def.targetSec,
     refSpeedKmh: dayRefSpeedKmh,
     roadColor: def.roadColor,
@@ -920,8 +1263,10 @@ function buildContinentCircleSpec(subRouteId: string): RaceTrackSpec {
     waypoints,
     checkpoints,
     totalKm,
-    isClosedLoop: true,
+    isClosedLoop: def.closedLoop ?? true,
     isCableHighway: true,
+    hasSeabedRelief: def.hasSeabedRelief,
+    waypointSeabedBlend: def.hasSeabedRelief ? waypointSeabedBlend : undefined,
   };
 }
 
@@ -2055,8 +2400,8 @@ export const RACE_TRACK_METAS: RaceTrackMeta[] = [
     title: 'Circle the Continent',
     shortLabel: 'Continents Loop',
     subtitle:
-      'Circle Australia, New Zealand, Greenland, Africa, South America & Europe along coastal & telecom corridors!',
-    surfaceNote: 'Australia · New Zealand · Greenland · Africa · S. America · Europe',
+      'Choose any continent: Asia, Africa, Europe, North/South America, Australia, Greenland or Zealandia Seabed → NZ & Australia!',
+    surfaceNote: 'Asia · Africa · Europe · Americas · Aus · Zealandia -3,000 m · Greenland',
     defaultSubRouteId: 'australia-circle',
     subRoutes: CONTINENT_CIRCLE_DEFS.map((d) => {
       const km = computePolylineKm(d.stations.map((s) => [s.lon, s.lat]));

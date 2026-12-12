@@ -1,7 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Maximize2, Minus, X } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronUp,
+  Compass,
+  Maximize2,
+  Minus,
+  RotateCcw,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
 import { DISK_RAD, formatSimUtc, lonLatToPlaneXY, RAD_DEG } from '../engine/astronomy';
-import { EngineSnapshot } from '../types/earth';
+import { EngineSnapshot, FlipAxis } from '../types/earth';
 
 interface CompassAndLegendProps {
   snap: EngineSnapshot;
@@ -10,6 +19,12 @@ interface CompassAndLegendProps {
   getMinimapCanvas: () => HTMLCanvasElement | null;
   onCloseCoffeeCup: () => void;
   onCloseLegend: () => void;
+  onSetCameraHeading: (deg: number) => void;
+  onSetCameraTilt: (pitchDeg: number) => void;
+  onStepCameraTilt: (deltaDeg: number) => void;
+  onSetCameraRoll: (rollDeg: number) => void;
+  onToggleFlip: () => void;
+  onSetFlipAxis: (axis: FlipAxis) => void;
 }
 
 const IR_PALETTE = [
@@ -20,19 +35,59 @@ const IR_PALETTE = [
   [0.5, 0.2, 0.9],
 ];
 
+const COMPASS_TICKS = Array.from({ length: 36 }, (_, i) => i * 10);
+const COMPASS_NUMBERS = [0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330];
+const PITCH_RUNGS = [-60, -45, -30, -15, 15, 30, 45, 60];
+const BANK_TICKS = [-60, -45, -30, -15, 0, 15, 30, 45, 60];
+
 const rgbStr = (c: number[]) => `rgb(${c.map((x) => Math.round(x * 255)).join(',')})`;
+
+function formatCompactLat(lat: number): string {
+  const dir = lat >= 0 ? 'N' : 'S';
+  return `${Math.abs(lat).toFixed(2)}°${dir}`;
+}
+
+function formatCompactLon(lon: number): string {
+  const norm = (((lon + 180) % 360) + 360) % 360 - 180;
+  const dir = norm >= 0 ? 'E' : 'W';
+  return `${Math.abs(norm).toFixed(2)}°${dir}`;
+}
+
+function formatGyroAltitude(altM: number): { value: string; unit: string } {
+  if (!Number.isFinite(altM)) return { value: '0', unit: 'm' };
+  const abs = Math.abs(altM);
+  const sign = altM < 0 ? '−' : '';
+  if (abs < 10000) {
+    return { value: `${sign}${Math.round(abs).toLocaleString('en-US')}`, unit: 'm' };
+  }
+  if (abs < 100000) {
+    return { value: `${sign}${(abs / 1000).toFixed(1)}`, unit: 'km' };
+  }
+  return { value: `${sign}${Math.round(abs / 1000).toLocaleString('en-US')}`, unit: 'km' };
+}
 
 export const CompassAndLegend: React.FC<CompassAndLegendProps> = ({
   snap,
   cupSun,
-  rightDockOpen = true,
   getMinimapCanvas,
   onCloseCoffeeCup,
   onCloseLegend,
+  onSetCameraHeading,
+  onSetCameraTilt,
+  onStepCameraTilt,
+  onSetCameraRoll,
+  onToggleFlip,
+  onSetFlipAxis,
 }) => {
   const cupCanvasRef = useRef<HTMLCanvasElement>(null);
   const [cupMinimized, setCupMinimized] = useState(false);
   const [legendMinimized, setLegendMinimized] = useState(false);
+  const [hudMinimized, setHudMinimized] = useState(false);
+  const [hudClosed, setHudClosed] = useState(false);
+  const [tiltOptionsOpen, setTiltOptionsOpen] = useState(false);
+
+  const compassDragRef = useRef<{ startX: number; startHeading: number; moved: boolean } | null>(null);
+  const gyroDragRef = useRef<{ startY: number; startPitch: number; moved: boolean } | null>(null);
 
   useEffect(() => {
     if (!snap.layers.coffeeCup) return;
@@ -182,32 +237,684 @@ export const CompassAndLegend: React.FC<CompassAndLegendProps> = ({
   ]);
 
   const obsAltRounded = Math.round(snap.obsAlt);
+  const headingStr = String(((Math.round(snap.compassHeadingDeg) % 360) + 360) % 360).padStart(3, '0');
+  const latInside = formatCompactLat(snap.compassFocusLat);
+  const lonInside = formatCompactLon(snap.compassFocusLon);
+  const altReadout = formatGyroAltitude(snap.gyroCamAltM);
+  const pitchShiftPx = Math.max(-34, Math.min(34, snap.gyroPitchDeg * 0.45));
+  const pitchSignStr = `${snap.gyroPitchDeg >= 0 ? '+' : '−'}${Math.abs(snap.gyroPitchDeg).toFixed(0)}°`;
+  const rollSignStr = `${snap.gyroRollDeg >= 0 ? '+' : '−'}${Math.abs(snap.gyroRollDeg).toFixed(0)}°`;
 
   return (
     <>
-      {/* Compact rotating 3D compass positioned cleanly clear of two-row header */}
-      <div
-        className="hidden sm:block fixed top-[96px] right-3 z-10 w-14 h-14 pointer-events-none select-none opacity-85"
-      >
-        <div
-          style={{ transform: `rotate(${snap.compassDeg}deg)` }}
-          className="relative w-full h-full rounded-full border border-sky-400/50 bg-[#0a101d]/68 shadow-lg"
+      {/* Calibrated Cockpit Compass (Degrees + Internal Lat/Lon) & Gyroscope (Horizon + Altitude + Tilt Options) */}
+      {hudClosed ? (
+        <button
+          type="button"
+          onClick={() => setHudClosed(false)}
+          onPointerDown={(e) => e.stopPropagation()}
+          className="fixed top-[84px] sm:top-[96px] right-2 sm:right-3 z-10 inline-flex items-center gap-1.5 rounded-lg bg-[#080d18]/90 hover:bg-[#0f172a] border border-sky-400/40 px-2.5 py-1.5 text-[11px] font-semibold text-sky-200 shadow-lg cursor-pointer pointer-events-auto"
+          title="Show Compass & Gyroscope"
         >
-          <span className="absolute left-1/2 top-0.5 -translate-x-1/2 font-bold text-[10px] text-rose-400">
-            N
+          <Compass className="w-3.5 h-3.5 text-amber-300" />
+          <span className="font-mono tabular-nums">{headingStr}°</span>
+          <span className="text-slate-400">·</span>
+          <span className="font-mono tabular-nums text-cyan-300">
+            {altReadout.value} {altReadout.unit}
           </span>
-          <span className="absolute right-1.5 top-1/2 -translate-y-1/2 font-bold text-[10px] text-slate-200">
-            {snap.compassEastLabel}
-          </span>
-          <span className="absolute left-1/2 bottom-0.5 -translate-x-1/2 font-bold text-[10px] text-slate-200">
-            S
-          </span>
-          <span className="absolute left-1.5 top-1/2 -translate-y-1/2 font-bold text-[10px] text-slate-200">
-            {snap.compassWestLabel}
-          </span>
+        </button>
+      ) : (
+        <div
+          className="fixed top-[84px] sm:top-[96px] right-2 sm:right-3 z-10 pointer-events-auto select-none"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          {hudMinimized ? (
+            <div className="flex items-center gap-2 rounded-xl bg-[#080d18]/92 backdrop-blur-md border border-slate-500/35 px-2.5 py-1.5 shadow-xl text-[11px]">
+              <button
+                type="button"
+                onClick={() => onSetCameraHeading(0)}
+                title="Click to snap North (000°)"
+                className="font-mono tabular-nums font-bold text-amber-300 hover:text-amber-200 cursor-pointer"
+              >
+                {headingStr}° {snap.compassCardinal}
+              </button>
+              <span className="text-slate-500">|</span>
+              <span className="font-mono tabular-nums text-sky-200 hidden sm:inline">
+                {latInside} {lonInside}
+              </span>
+              <span className="text-slate-500 hidden sm:inline">|</span>
+              <span className="font-mono tabular-nums text-cyan-300">
+                {altReadout.value} {altReadout.unit}
+              </span>
+              <span className="font-mono tabular-nums text-slate-300">P {pitchSignStr}</span>
+              <div className="flex items-center gap-1 ml-0.5">
+                <button
+                  type="button"
+                  title="Expand Compass & Gyroscope"
+                  aria-label="Expand Compass & Gyroscope"
+                  onClick={() => setHudMinimized(false)}
+                  className="p-1 rounded-md bg-slate-800/90 hover:bg-slate-700 border border-slate-600/60 text-slate-200 cursor-pointer"
+                >
+                  <Maximize2 className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  title="Close Compass & Gyroscope"
+                  aria-label="Close Compass & Gyroscope"
+                  onClick={() => setHudClosed(true)}
+                  className="p-1 rounded-md bg-rose-600/90 hover:bg-rose-500 border border-rose-400 text-white cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="w-[218px] sm:w-[252px] rounded-xl bg-[#070c16]/92 backdrop-blur-md border border-slate-500/35 shadow-2xl overflow-hidden">
+              {/* Top Instrument Strip Header */}
+              <div className="flex items-center justify-between px-2.5 py-1.5 border-b border-slate-700/60 bg-slate-950/60">
+                <div className="flex items-center gap-1.5 text-[10px] font-semibold tracking-wider uppercase text-slate-300">
+                  <Compass className="w-3 h-3 text-amber-300" />
+                  <span>Nav · Attitude</span>
+                </div>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    title="Toggle Gyroscope Tilt & Roll Options"
+                    onClick={() => setTiltOptionsOpen((prev) => !prev)}
+                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold border cursor-pointer transition-colors ${
+                      tiltOptionsOpen
+                        ? 'bg-sky-500/25 border-sky-400/70 text-sky-200'
+                        : 'bg-slate-800/85 hover:bg-slate-700 border-slate-600/60 text-slate-300'
+                    }`}
+                  >
+                    <SlidersHorizontal className="w-2.5 h-2.5" />
+                    <span>Tilt</span>
+                    {tiltOptionsOpen ? (
+                      <ChevronUp className="w-2.5 h-2.5" />
+                    ) : (
+                      <ChevronDown className="w-2.5 h-2.5" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    title="Minimize Compass & Gyroscope"
+                    aria-label="Minimize Compass & Gyroscope"
+                    onClick={() => setHudMinimized(true)}
+                    className="p-1 rounded bg-slate-800/85 hover:bg-slate-700 border border-slate-600/60 text-slate-200 cursor-pointer"
+                  >
+                    <Minus className="w-2.5 h-2.5" />
+                  </button>
+                  <button
+                    type="button"
+                    title="Close Compass & Gyroscope"
+                    aria-label="Close Compass & Gyroscope"
+                    onClick={() => setHudClosed(true)}
+                    className="p-1 rounded bg-rose-600/90 hover:bg-rose-500 border border-rose-400 text-white cursor-pointer"
+                  >
+                    <X className="w-2.5 h-2.5" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Dual Precision Dials: Calibrated Compass + Artificial Horizon Gyroscope */}
+              <div className="grid grid-cols-2 gap-1.5 p-2">
+                {/* 1. CALIBRATED COMPASS WITH DEGREE NUMBERS & INTERNAL LAT/LON */}
+                <div className="flex flex-col items-center">
+                  <div
+                    className="relative w-[96px] h-[96px] sm:w-[112px] sm:h-[112px] touch-none cursor-ew-resize"
+                    title="Drag horizontally to rotate heading · Double-click to snap North (000°)"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                      compassDragRef.current = {
+                        startX: e.clientX,
+                        startHeading: snap.compassHeadingDeg,
+                        moved: false,
+                      };
+                    }}
+                    onPointerMove={(e) => {
+                      const d = compassDragRef.current;
+                      if (!d) return;
+                      const dx = e.clientX - d.startX;
+                      if (Math.abs(dx) > 3) d.moved = true;
+                      if (d.moved) {
+                        onSetCameraHeading(d.startHeading + dx * 0.85);
+                      }
+                    }}
+                    onPointerUp={(e) => {
+                      const d = compassDragRef.current;
+                      compassDragRef.current = null;
+                      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                        e.currentTarget.releasePointerCapture(e.pointerId);
+                      }
+                      if (d && !d.moved && e.detail >= 2) {
+                        onSetCameraHeading(0);
+                      }
+                    }}
+                    onDoubleClick={() => onSetCameraHeading(0)}
+                  >
+                    <svg viewBox="0 0 120 120" className="w-full h-full overflow-visible">
+                      {/* Outer bezel ring */}
+                      <circle
+                        cx="60"
+                        cy="60"
+                        r="57"
+                        fill="#050912"
+                        stroke="rgba(56,189,248,0.42)"
+                        strokeWidth="1.2"
+                      />
+
+                      {/* Rotating 360° graduated ring with degree numbers */}
+                      <g transform={`rotate(${snap.compassDeg} 60 60)`}>
+                        {COMPASS_TICKS.map((deg) => {
+                          const isMajor = deg % 30 === 0;
+                          const tickColor =
+                            deg === 0
+                              ? '#fb7185'
+                              : isMajor
+                                ? '#7dd3fc'
+                                : 'rgba(148,163,184,0.45)';
+                          return (
+                            <line
+                              key={deg}
+                              x1="60"
+                              y1={isMajor ? 4 : 5.5}
+                              x2="60"
+                              y2={isMajor ? 9.5 : 8}
+                              stroke={tickColor}
+                              strokeWidth={deg === 0 ? 1.6 : isMajor ? 1.15 : 0.75}
+                              transform={`rotate(${deg} 60 60)`}
+                            />
+                          );
+                        })}
+
+                        {COMPASS_NUMBERS.map((deg) => {
+                          const cardinal =
+                            deg === 0
+                              ? 'N'
+                              : deg === 90
+                                ? 'E'
+                                : deg === 180
+                                  ? 'S'
+                                  : deg === 270
+                                    ? 'W'
+                                    : null;
+                          return (
+                            <g key={deg} transform={`rotate(${deg} 60 60)`}>
+                              <text
+                                x="60"
+                                y="15.8"
+                                textAnchor="middle"
+                                fontSize="6.1"
+                                fontWeight={deg % 90 === 0 ? '700' : '600'}
+                                fontFamily="JetBrains Mono, ui-monospace, monospace"
+                                fill={
+                                  deg === 0
+                                    ? '#fb7185'
+                                    : deg % 90 === 0
+                                      ? '#e0f2fe'
+                                      : '#94a3b8'
+                                }
+                              >
+                                {deg}
+                              </text>
+                              {cardinal && (
+                                <text
+                                  x="60"
+                                  y="23.4"
+                                  textAnchor="middle"
+                                  fontSize="6.8"
+                                  fontWeight="800"
+                                  fontFamily="Plus Jakarta Sans, system-ui, sans-serif"
+                                  fill={deg === 0 ? '#fda4af' : '#38bdf8'}
+                                >
+                                  {cardinal}
+                                </text>
+                              )}
+                            </g>
+                          );
+                        })}
+                      </g>
+
+                      {/* Inner stationary navigation core with Heading + Lat / Lon inside */}
+                      <circle
+                        cx="60"
+                        cy="60"
+                        r="31.5"
+                        fill="#080e1a"
+                        stroke="rgba(56,189,248,0.32)"
+                        strokeWidth="1"
+                      />
+                      <text
+                        x="60"
+                        y="49.5"
+                        textAnchor="middle"
+                        fontSize="10.2"
+                        fontWeight="700"
+                        fontFamily="JetBrains Mono, ui-monospace, monospace"
+                        fill="#fcd34d"
+                      >
+                        {headingStr}° {snap.compassCardinal}
+                      </text>
+                      <line
+                        x1="36"
+                        y1="54"
+                        x2="84"
+                        y2="54"
+                        stroke="rgba(148,163,184,0.22)"
+                        strokeWidth="0.7"
+                      />
+                      <text
+                        x="60"
+                        y="63.5"
+                        textAnchor="middle"
+                        fontSize="7.4"
+                        fontWeight="600"
+                        fontFamily="JetBrains Mono, ui-monospace, monospace"
+                        fill="#bae6fd"
+                      >
+                        {latInside}
+                      </text>
+                      <text
+                        x="60"
+                        y="73.2"
+                        textAnchor="middle"
+                        fontSize="7.4"
+                        fontWeight="600"
+                        fontFamily="JetBrains Mono, ui-monospace, monospace"
+                        fill="#6ee7b7"
+                      >
+                        {lonInside}
+                      </text>
+
+                      {/* Fixed top heading pointer triangle */}
+                      <polygon points="60,1 56.2,-4.5 63.8,-4.5" fill="#fbbf24" />
+                    </svg>
+                  </div>
+                  <div className="mt-1 flex items-center gap-1.5 text-[9.5px] font-semibold tracking-wide text-slate-400">
+                    <span>COMPASS</span>
+                    <button
+                      type="button"
+                      onClick={() => onSetCameraHeading(0)}
+                      className="px-1 py-0 rounded bg-slate-800 hover:bg-slate-700 text-rose-300 border border-slate-600/60 cursor-pointer"
+                      title="Reset Heading to North (000°)"
+                    >
+                      N 0°
+                    </button>
+                  </div>
+                </div>
+
+                {/* 2. GYROSCOPE (ARTIFICIAL HORIZON WITH ALTITUDE INSIDE) */}
+                <div className="flex flex-col items-center">
+                  <div
+                    className="relative w-[96px] h-[96px] sm:w-[112px] sm:h-[112px] touch-none cursor-ns-resize"
+                    title="Drag vertically to tilt camera pitch · Use Tilt button for sliders & roll"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                      gyroDragRef.current = {
+                        startY: e.clientY,
+                        startPitch: snap.gyroPitchDeg,
+                        moved: false,
+                      };
+                    }}
+                    onPointerMove={(e) => {
+                      const d = gyroDragRef.current;
+                      if (!d) return;
+                      const dy = e.clientY - d.startY;
+                      if (Math.abs(dy) > 3) d.moved = true;
+                      if (d.moved) {
+                        onSetCameraTilt(d.startPitch - dy * 0.65);
+                      }
+                    }}
+                    onPointerUp={(e) => {
+                      gyroDragRef.current = null;
+                      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                        e.currentTarget.releasePointerCapture(e.pointerId);
+                      }
+                    }}
+                  >
+                    <svg viewBox="0 0 120 120" className="w-full h-full overflow-visible">
+                      <defs>
+                        <clipPath id="gyro-inner-clip">
+                          <circle cx="60" cy="60" r="46" />
+                        </clipPath>
+                        <linearGradient id="gyro-sky-grad" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor="#082f49" />
+                          <stop offset="100%" stopColor="#0284c7" />
+                        </linearGradient>
+                        <linearGradient id="gyro-earth-grad" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor="#7c2d12" />
+                          <stop offset="45%" stopColor="#431407" />
+                          <stop offset="100%" stopColor="#1e1b18" />
+                        </linearGradient>
+                      </defs>
+
+                      {/* Outer instrument bezel & bank angle ticks */}
+                      <circle
+                        cx="60"
+                        cy="60"
+                        r="57"
+                        fill="#050912"
+                        stroke="rgba(56,189,248,0.42)"
+                        strokeWidth="1.2"
+                      />
+                      {BANK_TICKS.map((deg) => (
+                        <line
+                          key={deg}
+                          x1="60"
+                          y1={deg === 0 || deg % 30 === 0 ? 4 : 5.5}
+                          x2="60"
+                          y2={deg === 0 || deg % 30 === 0 ? 10.5 : 9}
+                          stroke={deg === 0 ? '#fbbf24' : 'rgba(203,213,225,0.65)'}
+                          strokeWidth={deg === 0 ? 1.7 : 1}
+                          transform={`rotate(${deg} 60 60)`}
+                        />
+                      ))}
+                      {/* Top bank index pointer */}
+                      <polygon points="60,1 56.5,-4.2 63.5,-4.2" fill="#fbbf24" />
+
+                      {/* Clipped Moving Artificial Horizon */}
+                      <g clipPath="url(#gyro-inner-clip)">
+                        <g
+                          transform={`translate(60 60) rotate(${-snap.gyroRollDeg}) translate(0 ${pitchShiftPx})`}
+                        >
+                          {/* Sky hemisphere */}
+                          <rect x="-110" y="-140" width="220" height="140" fill="url(#gyro-sky-grad)" />
+                          {/* Earth hemisphere */}
+                          <rect x="-110" y="0" width="220" height="140" fill="url(#gyro-earth-grad)" />
+                          {/* Crisp white/amber horizon reference line */}
+                          <line x1="-110" y1="0" x2="110" y2="0" stroke="#f8fafc" strokeWidth="1.35" />
+
+                          {/* Pitch ladder rungs every 15° */}
+                          {PITCH_RUNGS.map((deg) => {
+                            const yRung = -deg * 0.45;
+                            const halfW = deg % 30 === 0 ? 15 : 9;
+                            return (
+                              <g key={deg}>
+                                <line
+                                  x1={-halfW}
+                                  y1={yRung}
+                                  x2={halfW}
+                                  y2={yRung}
+                                  stroke="rgba(248,250,252,0.78)"
+                                  strokeWidth={deg % 30 === 0 ? 1.1 : 0.8}
+                                  strokeDasharray={deg < 0 ? '3 2' : undefined}
+                                />
+                                {deg % 30 === 0 && (
+                                  <text
+                                    x={halfW + 3}
+                                    y={yRung + 2.2}
+                                    fontSize="5.4"
+                                    fontFamily="JetBrains Mono, ui-monospace, monospace"
+                                    fill="rgba(226,232,240,0.9)"
+                                  >
+                                    {Math.abs(deg)}
+                                  </text>
+                                )}
+                              </g>
+                            );
+                          })}
+                        </g>
+
+                        {/* Bank indicator tick moving at top inside circle */}
+                        <polygon
+                          points="60,15.5 57.5,20.5 62.5,20.5"
+                          fill="#f8fafc"
+                          transform={`rotate(${-snap.gyroRollDeg} 60 60)`}
+                        />
+
+                        {/* Fixed aircraft pitch-roll reference wings */}
+                        <polyline
+                          points="36,60 51,60 55,64 60,60 65,64 69,60 84,60"
+                          fill="none"
+                          stroke="#fbbf24"
+                          strokeWidth="1.9"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                        <circle cx="60" cy="60" r="1.6" fill="#fbbf24" />
+
+                        {/* Internal Pitch & Roll micro-badges at upper edge inside gyroscope */}
+                        <rect
+                          x="26"
+                          y="22.5"
+                          width="68"
+                          height="10.5"
+                          rx="3"
+                          fill="rgba(5,9,18,0.72)"
+                        />
+                        <text
+                          x="44"
+                          y="29.8"
+                          textAnchor="middle"
+                          fontSize="6.4"
+                          fontWeight="700"
+                          fontFamily="JetBrains Mono, ui-monospace, monospace"
+                          fill="#e2e8f0"
+                        >
+                          P {pitchSignStr}
+                        </text>
+                        <text
+                          x="76"
+                          y="29.8"
+                          textAnchor="middle"
+                          fontSize="6.4"
+                          fontWeight="700"
+                          fontFamily="JetBrains Mono, ui-monospace, monospace"
+                          fill="#93c5fd"
+                        >
+                          R {rollSignStr}
+                        </text>
+
+                        {/* ALTITUDE NUMBERS INSIDE LOWER HEMISPHERE OF GYROSCOPE */}
+                        <rect
+                          x="23"
+                          y="76"
+                          width="74"
+                          height="23"
+                          rx="4"
+                          fill="rgba(5,9,18,0.82)"
+                          stroke="rgba(56,189,248,0.35)"
+                          strokeWidth="0.7"
+                        />
+                        <text
+                          x="60"
+                          y="84"
+                          textAnchor="middle"
+                          fontSize="5.4"
+                          fontWeight="700"
+                          letterSpacing="0.8"
+                          fontFamily="Plus Jakarta Sans, system-ui, sans-serif"
+                          fill="#38bdf8"
+                        >
+                          ALTITUDE
+                        </text>
+                        <text
+                          x="60"
+                          y="95"
+                          textAnchor="middle"
+                          fontSize="9.2"
+                          fontWeight="700"
+                          fontFamily="JetBrains Mono, ui-monospace, monospace"
+                          fill="#f8fafc"
+                        >
+                          {altReadout.value} {altReadout.unit}
+                        </text>
+                      </g>
+
+                      {/* Clean inner bezel ring */}
+                      <circle
+                        cx="60"
+                        cy="60"
+                        r="46"
+                        fill="none"
+                        stroke="rgba(148,163,184,0.45)"
+                        strokeWidth="1.1"
+                      />
+                    </svg>
+                  </div>
+
+                  {/* Direct Quick Tilt Step Buttons under Gyroscope */}
+                  <div className="mt-1 flex items-center gap-1 text-[9.5px] font-semibold tracking-wide text-slate-400">
+                    <span>GYRO</span>
+                    <button
+                      type="button"
+                      onClick={() => onStepCameraTilt(-10)}
+                      className="px-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600/60 cursor-pointer"
+                      title="Tilt camera down −10°"
+                    >
+                      −10°
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onStepCameraTilt(10)}
+                      className="px-1 rounded bg-slate-800 hover:bg-slate-700 text-sky-200 border border-slate-600/60 cursor-pointer"
+                      title="Tilt camera up +10°"
+                    >
+                      +10°
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Expandable Gyroscope Tilt, Horizon & Roll Options Drawer */}
+              {tiltOptionsOpen && (
+                <div className="px-2.5 pb-2.5 pt-1.5 border-t border-slate-700/60 bg-slate-950/75 space-y-2 text-[10.5px]">
+                  {/* Camera Pitch / Tilt Slider & Presets */}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-slate-300">
+                      <span className="font-semibold">Camera Tilt (Pitch)</span>
+                      <span className="font-mono tabular-nums text-amber-300 font-bold">
+                        {pitchSignStr}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={-89}
+                      max={80}
+                      step={1}
+                      value={Math.round(snap.gyroPitchDeg)}
+                      onChange={(e) => onSetCameraTilt(Number(e.target.value))}
+                      className="w-full h-1.5 accent-amber-400 cursor-pointer"
+                    />
+                    <div className="grid grid-cols-5 gap-1">
+                      {[
+                        { label: '−90°', title: 'Top-Down Nadir', val: -89 },
+                        { label: '−45°', title: '45° 3D Relief', val: -45 },
+                        { label: '−15°', title: 'Low Horizon', val: -15 },
+                        { label: '0°', title: 'Level Horizon', val: 0 },
+                        { label: '+30°', title: 'Skyward Tilt', val: 30 },
+                      ].map((p) => (
+                        <button
+                          key={p.label}
+                          type="button"
+                          title={p.title}
+                          onClick={() => onSetCameraTilt(p.val)}
+                          className={`py-0.5 rounded font-mono tabular-nums text-[10px] border cursor-pointer transition-colors ${
+                            Math.abs(snap.gyroPitchDeg - p.val) < 6
+                              ? 'bg-amber-500/25 border-amber-400 text-amber-200 font-bold'
+                              : 'bg-slate-800/90 hover:bg-slate-700 border-slate-700 text-slate-300'
+                          }`}
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Camera Bank / Roll Slider */}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-slate-300">
+                      <span className="font-semibold">Horizon Roll (Bank)</span>
+                      <div className="flex items-center gap-1">
+                        <span className="font-mono tabular-nums text-sky-300 font-bold">
+                          {rollSignStr}
+                        </span>
+                        {Math.abs(snap.gyroRollDeg) > 0.5 && (
+                          <button
+                            type="button"
+                            onClick={() => onSetCameraRoll(0)}
+                            title="Level Horizon (0°)"
+                            className="p-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 cursor-pointer"
+                          >
+                            <RotateCcw className="w-2.5 h-2.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <input
+                      type="range"
+                      min={-60}
+                      max={60}
+                      step={1}
+                      value={Math.round(Math.max(-60, Math.min(60, snap.gyroRollDeg)))}
+                      onChange={(e) => onSetCameraRoll(Number(e.target.value))}
+                      className="w-full h-1.5 accent-sky-400 cursor-pointer"
+                    />
+                    <div className="grid grid-cols-3 gap-1">
+                      <button
+                        type="button"
+                        onClick={() => onSetCameraRoll(-15)}
+                        className="py-0.5 rounded bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-slate-300 font-mono tabular-nums cursor-pointer"
+                      >
+                        Bank −15°
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onSetCameraRoll(0)}
+                        className="py-0.5 rounded bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-sky-200 font-semibold cursor-pointer"
+                      >
+                        Level 0°
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onSetCameraRoll(15)}
+                        className="py-0.5 rounded bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-slate-300 font-mono tabular-nums cursor-pointer"
+                      >
+                        Bank +15°
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Flat Disk Underside Flip Option (when in Flat Disk Mode) */}
+                  {!snap.globeMode && (
+                    <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-slate-800">
+                      <button
+                        type="button"
+                        onClick={onToggleFlip}
+                        className={`flex-1 py-1 rounded border text-[10px] font-semibold cursor-pointer transition-colors ${
+                          snap.flipped
+                            ? 'bg-cyan-500/25 border-cyan-400 text-cyan-200'
+                            : 'bg-slate-800/90 hover:bg-slate-700 border-slate-700 text-slate-300'
+                        }`}
+                      >
+                        {snap.flipped ? 'Seabed Underside (180°)' : 'Flip Plate 180°'}
+                      </button>
+                      <div className="flex items-center rounded border border-slate-700 overflow-hidden">
+                        {(['x', 'z'] as const).map((ax) => (
+                          <button
+                            key={ax}
+                            type="button"
+                            onClick={() => onSetFlipAxis(ax)}
+                            className={`px-2 py-1 text-[10px] font-mono uppercase cursor-pointer ${
+                              snap.flipAxis === ax
+                                ? 'bg-sky-500/30 text-sky-200 font-bold'
+                                : 'bg-slate-900 text-slate-400 hover:bg-slate-800'
+                            }`}
+                          >
+                            {ax}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
-        <div className="absolute left-1/2 -top-2 -ml-1 w-0 h-0 border-l-[4px] border-r-[4px] border-b-[7px] border-l-transparent border-r-transparent border-b-amber-300" />
-      </div>
+      )}
 
       {/* Coffee-cup caustic canvas with Minimize + Red X */}
       {snap.layers.coffeeCup && (

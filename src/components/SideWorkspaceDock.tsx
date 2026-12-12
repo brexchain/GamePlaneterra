@@ -16,6 +16,8 @@ import {
   Grid3x3,
   Layers,
   Magnet,
+  Maximize2,
+  Minus,
   Moon,
   Move,
   Orbit,
@@ -253,9 +255,18 @@ export const SideWorkspaceDock: React.FC<SideWorkspaceDockProps> = ({
               setCraftBoxOpen(!allOpen);
               blurOnDone(e);
             }}
-            className="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-600/50 text-[10px] text-slate-300 hover:text-white hover:border-sky-400 cursor-pointer"
+            aria-label={
+              inspectBoxOpen && viewpointBoxOpen && craftBoxOpen
+                ? 'Minimize all boxes'
+                : 'Expand all boxes'
+            }
+            className="p-1 rounded-md bg-slate-800/85 hover:bg-slate-700 border border-slate-600/60 text-slate-200 cursor-pointer transition-colors"
           >
-            {inspectBoxOpen && viewpointBoxOpen && craftBoxOpen ? 'Fold' : 'All'}
+            {inspectBoxOpen && viewpointBoxOpen && craftBoxOpen ? (
+              <Minus className="w-3 h-3" />
+            ) : (
+              <Maximize2 className="w-3 h-3 text-emerald-300" />
+            )}
           </button>
           <button
             type="button"
