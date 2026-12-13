@@ -617,6 +617,7 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
 
   const trackIcon = (id: RaceTrackId) => {
     if (id === 'tropics-bus') return <Bus className="w-4 h-4 text-rose-300" />;
+    if (id === 'emergency-flights') return <Plane className="w-4 h-4 text-sky-300" />;
     if (id === 'history-wonders') return <Bus className="w-4 h-4 text-amber-300" />;
     if (id === 'pyramid-circuit') return <Landmark className="w-4 h-4 text-amber-300" />;
     if (id === 'analemma-africa') return <Plane className="w-4 h-4 text-amber-300" />;
@@ -1047,6 +1048,11 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
                 Sun Year: {race.analemmaDateLabel} · {race.analemmaUtcLabel}
               </span>
             )}
+            {race.flyBelowRoad && (
+              <span className="font-mono-tabular text-sky-300 font-semibold">
+                Below Sky-Road · Earth Clear Below
+              </span>
+            )}
             {(race.isUnderside || race.isSeabedSection) && (
               <span className="font-mono-tabular text-cyan-300 font-semibold">
                 {race.isSeabedSection
@@ -1087,6 +1093,7 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
               </span>
               {(
                 [
+                  ['emergency-flights', 'emergency-16-world-tour', '16 Landings'],
                   ['pyramid-circuit', 'pyramid-global-tour', 'Pyramids'],
                   ['history-wonders', '10-wonders-grand', '10 Wonders'],
                   ['tropics-bus', 'equator-tour', 'Eq 0°'],

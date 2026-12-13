@@ -59,6 +59,7 @@ import {
 import { useDraggablePanel } from '../hooks/useDraggablePanel';
 import { LighthouseIcon } from './LighthouseIcon';
 import { ECLIPSES } from '../data/eclipses';
+import { EMERGENCY_DIVERSION_CASES } from '../data/emergencyDiversions';
 import { COMMERCIAL_FLIGHTS } from '../data/flights';
 import { LIDAR_ARCHAEOLOGY_SITES } from '../data/lidarSites';
 import { CITIES_BY_CONTINENT, PEAKS, PRESETS, TRENCHES } from '../data/places';
@@ -66,6 +67,7 @@ import { PyramidContinentFilter, WORLD_PYRAMIDS } from '../data/pyramids';
 import { SUBSEA_CABLES } from '../data/subseaCables';
 import { WORLD_RECORDS, WorldRecordCategory } from '../data/worldRecords';
 import { WORLD_RECORD_YACHTS } from '../data/yachts';
+import { DiversionRouteComparator } from './DiversionRouteComparator';
 import {
   WIREFRAME_COLOR_SWATCHES,
   formatSimUtc,
@@ -215,6 +217,9 @@ interface ControlDrawerProps {
   onSetHistoryMapOpacity: (opacity: number) => void;
   onFocusHistoryLandmark: (lat: number, lon: number, label: string) => void;
   onFocusPyramid?: (lat: number, lon: number, label: string, isUnderwater?: boolean) => void;
+  onSetActiveDiversion?: (id: string | null) => void;
+  getMinimapCanvas?: () => HTMLCanvasElement | null;
+  diversionHistorySignal?: number;
   onStartRace?: (trackId: RaceTrackId, subRouteId?: string) => void;
   onSetCernActive: (active: boolean) => void;
   onSetCernMode: (mode: CernMagneticMode) => void;
@@ -365,6 +370,9 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
   onSetHistoryMapOpacity,
   onFocusHistoryLandmark,
   onFocusPyramid,
+  onSetActiveDiversion,
+  getMinimapCanvas,
+  diversionHistorySignal,
   onStartRace,
   onSetCernActive,
   onSetCernMode,
@@ -406,8 +414,15 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
   const [presetTab, setPresetTab] = useState<'scenic' | 'antarctica' | 'phenomena' | 'eclipse'>('scenic');
   const [recordFilter, setRecordFilter] = useState<'all' | WorldRecordCategory>('all');
   const [eclipseKindFilter, setEclipseKindFilter] = useState<'all' | 'solar' | 'lunar'>('all');
-  const [historySubView, setHistorySubView] = useState<'maps' | 'pyramids' | 'cartography'>('maps');
+  const [historySubView, setHistorySubView] = useState<'maps' | 'pyramids' | 'diversions' | 'cartography'>('maps');
   const [pyramidFilter, setPyramidFilter] = useState<PyramidContinentFilter>('all');
+
+  React.useEffect(() => {
+    if (diversionHistorySignal && diversionHistorySignal > 0) {
+      setActiveTab('history');
+      setHistorySubView('diversions');
+    }
+  }, [diversionHistorySignal]);
   const [disasterListFilter, setDisasterListFilter] = useState<'all' | 'earthquake' | 'volcano' | 'ringOfFire'>('all');
   const [wirePaletteOpen, setWirePaletteOpen] = useState(false);
   const [minimized, setMinimized] = useState(false);
@@ -1687,6 +1702,16 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                   ISS
                 </button>
               </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('history');
+                  setHistorySubView('diversions');
+                }}
+                className="w-full py-1 px-2 rounded border border-rose-400/50 bg-rose-500/15 hover:bg-rose-500/25 text-rose-100 text-[10px] font-semibold cursor-pointer text-center"
+              >
+                Compare Planned vs Diverted Routes &amp; Headlines (Globe &amp; Flat)
+              </button>
 
               {/* Yacht Route & Bow Ride */}
               <div className="flex items-center justify-between gap-1.5">
@@ -2877,7 +2902,7 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
         </div>
       ) : activeTab === 'history' ? (
         <div className="overflow-y-auto drawer-scroll px-3.5 py-3 space-y-3 text-xs">
-          <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-slate-900/90 border border-slate-700/60">
+          <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-slate-900/90 border border-slate-700/60">
             <button
               type="button"
               onClick={() => setHistorySubView('maps')}
@@ -2899,6 +2924,17 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
               }`}
             >
               Pyramids ({WORLD_PYRAMIDS.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setHistorySubView('diversions')}
+              className={`py-1 px-1.5 rounded text-[10.5px] font-semibold cursor-pointer ${
+                historySubView === 'diversions'
+                  ? 'bg-sky-400 text-slate-950'
+                  : 'text-sky-200 hover:text-white'
+              }`}
+            >
+              Diversions ({EMERGENCY_DIVERSION_CASES.length})
             </button>
             <button
               type="button"
@@ -3072,12 +3108,35 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                 </>
               );
             }
+            if (historySubView === 'diversions') {
+              return (
+                <DiversionRouteComparator
+                  compact={true}
+                  activeDiversionId={snap.activeDiversionId}
+                  getMinimapCanvas={getMinimapCanvas}
+                  onToggleDiversionOnEarth={(id) => onSetActiveDiversion?.(id)}
+                  onFocusStop={(lat, lon, lbl) => onFocusHistoryLandmark(lat, lon, lbl)}
+                  onStartEmergencyRace={
+                    onStartRace
+                      ? (subRouteId) => onStartRace('emergency-flights', subRouteId)
+                      : undefined
+                  }
+                />
+              );
+            }
             if (historySubView === 'cartography') {
               return (
                 <section className="p-2.5 rounded-lg bg-slate-900/70 border border-amber-500/25 space-y-2">
                   <div className="text-[11px] font-semibold text-amber-200 uppercase tracking-wider">
                     Cartography Foundations &amp; Projections
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => setHistorySubView('diversions')}
+                    className="w-full py-1.5 px-2 rounded bg-sky-950/60 hover:bg-sky-900/60 border border-sky-400/45 text-left text-[10px] font-semibold text-sky-200 cursor-pointer"
+                  >
+                    ✈ Compare Flight Diversions (Globe Great Circle vs Flat AE) →
+                  </button>
                   <div className="space-y-1.5">
                     {CARTOGRAPHY_KNOWLEDGE.map((topic) => (
                       <div

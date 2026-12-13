@@ -157,6 +157,7 @@ interface ContextMenuProps {
   onSetRaceCameraMode: (mode: RaceCameraMode) => void;
   onSetRaceDifficulty: (diff: RaceDifficulty) => void;
   onSetRaceSteerAssist: (enabled: boolean) => void;
+  onOpenDiversionHistory?: () => void;
 }
 
 type FlyoutKey =
@@ -350,6 +351,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   onSetRaceCameraMode,
   onSetRaceDifficulty,
   onSetRaceSteerAssist,
+  onOpenDiversionHistory,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const [activeFlyout, setActiveFlyout] = useState<FlyoutKey | null>(null);
@@ -1135,6 +1137,9 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                     {track.id === 'tropics-bus' && (
                       <Bus className="w-3 h-3 text-rose-300 shrink-0" />
                     )}
+                    {track.id === 'emergency-flights' && (
+                      <Plane className="w-3 h-3 text-sky-300 shrink-0" />
+                    )}
                     {track.id === 'history-wonders' && (
                       <Bus className="w-3 h-3 text-amber-300 shrink-0" />
                     )}
@@ -1182,6 +1187,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
           <div className="grid grid-cols-3 gap-1">
             {(
               [
+                ['emergency-16-world-tour', '16 Landings Plane', 'emergency-flights'],
                 ['pyramid-global-tour', 'Pyramids World', 'pyramid-circuit'],
                 ['10-wonders-grand', '10 Wonders 3m Bus', 'history-wonders'],
                 ['equator-tour', 'Equator 0°', 'tropics-bus'],
@@ -1204,11 +1210,13 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                 className={`px-1.5 py-1 rounded border text-[10px] font-semibold cursor-pointer truncate ${
                   tKind === 'tropics-bus'
                     ? 'bg-rose-500/15 hover:bg-rose-500/30 border-rose-400/50 text-rose-200'
-                    : tKind === 'eclipse-chase'
-                      ? 'bg-purple-500/15 hover:bg-purple-500/30 border-purple-400/50 text-purple-200'
-                      : tKind === 'analemma-africa'
-                        ? 'bg-amber-500/15 hover:bg-amber-500/30 border-amber-400/50 text-amber-200'
-                        : 'bg-emerald-500/15 hover:bg-emerald-500/30 border-emerald-400/50 text-emerald-200'
+                    : tKind === 'emergency-flights'
+                      ? 'bg-sky-500/15 hover:bg-sky-500/30 border-sky-400/50 text-sky-200'
+                      : tKind === 'eclipse-chase'
+                        ? 'bg-purple-500/15 hover:bg-purple-500/30 border-purple-400/50 text-purple-200'
+                        : tKind === 'analemma-africa'
+                          ? 'bg-amber-500/15 hover:bg-amber-500/30 border-amber-400/50 text-amber-200'
+                          : 'bg-emerald-500/15 hover:bg-emerald-500/30 border-emerald-400/50 text-emerald-200'
                 }`}
               >
                 {label}
@@ -1619,6 +1627,18 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                 Antique Maps ({HISTORICAL_MAPS.length})
               </span>
               <div className="flex items-center gap-1">
+                {onOpenDiversionHistory && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onOpenDiversionHistory();
+                      onClose();
+                    }}
+                    className="px-1.5 py-0.5 rounded text-[9.5px] border bg-rose-500/20 border-rose-400/50 text-rose-200 hover:border-rose-300 cursor-pointer"
+                  >
+                    Diversions
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {

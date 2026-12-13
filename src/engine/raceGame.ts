@@ -23,8 +23,10 @@ import {
   DISK_RAD,
   formatSimUtc,
   haversineKm,
+  lonLatToPlaneXY,
   morphNormal,
   morphPos,
+  planeXYToLonLat,
   RAD_DEG,
   sphDir,
   utcYearStartMs,
@@ -650,6 +652,54 @@ function buildVehicleMesh(
     const noseBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 8), glowMat);
     noseBeacon.position.set(0, 0.72, 2.38);
     g.add(noseBeacon);
+  } else if (trackId === 'emergency-flights') {
+    // Long-Range Commercial Widebody Jetliner (Fuselage, Swept Airliner Wings, Twin Under-Wing Turbofans, Tall Tailfin)
+    const fuseGeo = new THREE.CapsuleGeometry(0.56, 4.3, 8, 14);
+    fuseGeo.rotateX(Math.PI / 2);
+    const fuse = new THREE.Mesh(fuseGeo, bodyMat);
+    fuse.position.set(0, 0.76, 0.15);
+    g.add(fuse);
+
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.34, 0.92), canopyMat);
+    visor.position.set(0, 1.05, 2.02);
+    g.add(visor);
+
+    // Swept Left & Right Airliner Wings
+    const wingL = new THREE.Mesh(new THREE.BoxGeometry(3.15, 0.12, 1.15), bodyMat);
+    wingL.position.set(-1.72, 0.66, 0.15);
+    wingL.rotation.y = -0.34;
+    const wingR = new THREE.Mesh(new THREE.BoxGeometry(3.15, 0.12, 1.15), bodyMat);
+    wingR.position.set(1.72, 0.66, 0.15);
+    wingR.rotation.y = 0.34;
+    g.add(wingL, wingR);
+
+    // Twin High-Bypass Turbofan Engine Pods under wings
+    const fanGeo = new THREE.CylinderGeometry(0.28, 0.3, 1.18, 10);
+    fanGeo.rotateX(Math.PI / 2);
+    const intakeGeo = new THREE.RingGeometry(0.14, 0.27, 10);
+    for (const sx of [-1.42, 1.42]) {
+      const pod = new THREE.Mesh(fanGeo, trimMat);
+      pod.position.set(sx, 0.38, 0.42);
+      const intake = new THREE.Mesh(intakeGeo, glowMat);
+      intake.position.set(sx, 0.38, 1.02);
+      g.add(pod, intake);
+    }
+
+    // Tall Swept Vertical Tail Fin & Horizontal Stabilizers
+    const tailV = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.48, 1.02), glowMat);
+    tailV.position.set(0, 1.56, -1.96);
+    tailV.rotation.x = -0.28;
+    const tailH = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.1, 0.68), bodyMat);
+    tailH.position.set(0, 0.94, -2.14);
+    g.add(tailV, tailH);
+
+    // Wingtip Navigation Beacons
+    const tipGeo = new THREE.SphereGeometry(0.16, 7, 7);
+    const portLight = new THREE.Mesh(tipGeo, new THREE.MeshBasicMaterial({ color: 0xf43f5e }));
+    portLight.position.set(-3.1, 0.68, -0.34);
+    const stbdLight = new THREE.Mesh(tipGeo, new THREE.MeshBasicMaterial({ color: 0x34d399 }));
+    stbdLight.position.set(3.1, 0.68, -0.34);
+    g.add(portLight, stbdLight);
   } else if (trackId === 'eclipse-chase') {
     // Supersonic Delta-Wing Eclipse Chaser Jet (Concorde-inspired needle nose, swept delta wing, twin afterburners)
     const fuseGeo = new THREE.ConeGeometry(0.46, 5.4, 8);
@@ -920,7 +970,20 @@ export function createRaceSystem(): RaceSystem {
           : 0;
       const a = pts[segIdx];
       const b = pts[Math.min(pts.length - 1, segIdx + 1)];
-      const [lat, lon] = slerpGeo(a[1], a[0], b[1], b[0], localT);
+      let lat = 0;
+      let lon = 0;
+      if (s.usePlanarDiskInterp) {
+        const [ax, ay] = lonLatToPlaneXY(a[0], a[1]);
+        const [bx, by] = lonLatToPlaneXY(b[0], b[1]);
+        const [pLon, pLat] = planeXYToLonLat(
+          ax + (bx - ax) * localT,
+          ay + (by - ay) * localT
+        );
+        lon = pLon;
+        lat = pLat;
+      } else {
+        [lat, lon] = slerpGeo(a[1], a[0], b[1], b[0], localT);
+      }
       const bA = s.waypointSeabedBlend?.[segIdx] ?? 0;
       const bB = s.waypointSeabedBlend?.[Math.min(pts.length - 1, segIdx + 1)] ?? 0;
       out.push({
@@ -1013,6 +1076,9 @@ export function createRaceSystem(): RaceSystem {
     }
     if (spec.isPlaneRace) {
       const effPlaneM = Math.max(0, rawM);
+      if (spec.flyBelowRoad) {
+        return effPlaneM * uHS + (spec.roadOffsetUnits ?? 26.0);
+      }
       return effPlaneM * uHS + (spec.isEclipseChase ? 18.0 : 14.5);
     }
     const effM = flatOceans ? Math.max(0, rawM) : Math.max(-200, rawM);
@@ -1143,11 +1209,17 @@ export function createRaceSystem(): RaceSystem {
           ? 0.92
           : 0.78,
       transparent: true,
-      opacity: spec.isWaterCurrent ? 0.88 : spec.isOrbital ? 0.75 : 0.94,
+      opacity: spec.isWaterCurrent
+        ? 0.88
+        : spec.flyBelowRoad
+          ? 0.68
+          : spec.isOrbital
+            ? 0.75
+            : 0.94,
       roughness: spec.isWaterCurrent ? 0.25 : 0.45,
       metalness: 0.15,
       side: THREE.DoubleSide,
-      depthWrite: !spec.isWaterCurrent && !spec.isOrbital,
+      depthWrite: !spec.isWaterCurrent && !spec.isOrbital && !spec.flyBelowRoad,
     });
 
     roadMesh = new THREE.Mesh(roadGeo, roadMat);
@@ -1166,7 +1238,7 @@ export function createRaceSystem(): RaceSystem {
         metalness: 0.4,
       });
       const halfW = spec.roadWidthUnits * 0.54;
-      const pillarH = spec.isWaterCurrent ? 2.6 : 4.2;
+      const pillarH = spec.isWaterCurrent ? 2.6 : spec.flyBelowRoad ? 8.8 : 4.2;
 
       const pillarGeo = new THREE.CylinderGeometry(0.24, 0.34, pillarH, 8);
       const pLeft = new THREE.Mesh(pillarGeo, ringMat);
@@ -1208,6 +1280,12 @@ export function createRaceSystem(): RaceSystem {
                 { id: 'npc-1', name: 'Yonaguni Explorer', color: '#38bdf8', pace: 1.01, lane: -0.58, freq: 0.54 },
                 { id: 'npc-2', name: 'Khufu Express', color: '#fbbf24', pace: 0.986, lane: 0.56, freq: 0.62 },
                 { id: 'npc-3', name: 'Quetzal Runner', color: '#34d399', pace: 0.96, lane: 0.04, freq: 0.48 },
+              ]
+          : nextTrackId === 'emergency-flights'
+            ? [
+                { id: 'npc-1', name: 'Emirates EK226', color: '#f43f5e', pace: 1.012, lane: -0.58, freq: 0.52 },
+                { id: 'npc-2', name: 'Qantas QF28', color: '#fbbf24', pace: 0.986, lane: 0.56, freq: 0.64 },
+                { id: 'npc-3', name: 'China Air CI008', color: '#38bdf8', pace: 0.96, lane: 0.04, freq: 0.46 },
               ]
           : nextTrackId === 'analemma-africa'
           ? [
@@ -1384,7 +1462,8 @@ export function createRaceSystem(): RaceSystem {
       _basisX.copy(_right).negate();
 
       _basis.makeBasis(_basisX, _up, _fwd);
-      g.group.position.copy(_pA);
+      const gateDrop = spec.flyBelowRoad ? (spec.belowRoadDropUnits ?? 9.5) : 0;
+      g.group.position.copy(_pA).addScaledVector(_up, -gateDrop);
       g.group.quaternion.setFromRotationMatrix(_basis);
     }
 
@@ -1434,7 +1513,11 @@ export function createRaceSystem(): RaceSystem {
     _basisX.copy(_right).negate();
 
     const latUnits = r.laneOffset * (spec.roadWidthUnits * 0.42);
-    r.mesh.position.copy(_pA).addScaledVector(_right, latUnits);
+    const planeDrop = spec.flyBelowRoad ? (spec.belowRoadDropUnits ?? 9.5) : 0;
+    r.mesh.position
+      .copy(_pA)
+      .addScaledVector(_right, latUnits)
+      .addScaledVector(_up, -planeDrop);
 
     _basis.makeBasis(_basisX, _up, _horizFwd);
     r.mesh.quaternion.setFromRotationMatrix(_basis);
@@ -1976,7 +2059,8 @@ export function createRaceSystem(): RaceSystem {
       _horizFwd.crossVectors(_up, _right).normalize();
 
       const latUnits = player.laneOffset * (spec.roadWidthUnits * 0.42);
-      _pA.addScaledVector(_right, latUnits);
+      const camDrop = spec.flyBelowRoad ? (spec.belowRoadDropUnits ?? 9.5) : 0;
+      _pA.addScaledVector(_right, latUnits).addScaledVector(_up, -camDrop);
 
       const cosY = Math.cos(lookYaw);
       const sinY = Math.sin(lookYaw);
@@ -2001,15 +2085,15 @@ export function createRaceSystem(): RaceSystem {
 
       if (cameraMode === 'cockpit') {
         // Open-deck front bus roof / bowsprit / plane nose / submarine periscope view
-        const roofHeight = spec.isBusTour ? 2.65 : 2.1;
+        const roofHeight = spec.isBusTour ? 2.65 : spec.flyBelowRoad ? 1.45 : 2.1;
         _pC
           .copy(_pA)
-          .addScaledVector(_horizFwd, spec.isBusTour ? 1.4 : 2.2)
+          .addScaledVector(_horizFwd, spec.isBusTour ? 1.4 : 2.4)
           .addScaledVector(_up, roofHeight);
         _pB
           .copy(_pC)
           .addScaledVector(_lookFwd, 65)
-          .addScaledVector(_up, 0.5 + skyBias);
+          .addScaledVector(_up, (spec.flyBelowRoad ? -4.2 : 0.5) + skyBias);
       } else if (cameraMode === 'moon' && moonLocalPos && moonLocalPos.lengthSq() > 1) {
         // Moon orbital camera looking from near the Moon across the Earth disk toward our racing vehicle
         _sRes.copy(_pA).sub(moonLocalPos);
@@ -2024,6 +2108,29 @@ export function createRaceSystem(): RaceSystem {
         _pB
           .copy(_pA)
           .addScaledVector(_horizFwd, 24);
+      } else if (spec.flyBelowRoad && (cameraMode === 'high10km' || cameraMode === 'chase15m')) {
+        // Fly BELOW the overhead flight-path road so the plane sits beneath the corridor and Earth is crystal-clear underneath!
+        const zoomScale = zoomDist / DEFAULT_RACE_ZOOM;
+        const closeFactor = cameraMode === 'chase15m' ? 0.65 : 1.0;
+        const backDist = 34 * zoomScale * closeFactor * (boosting ? 1.06 : 1.0);
+        // Stay cleanly below the overhead sky-road (at +camDrop) unless user zooms way out
+        const rawUp = (cameraMode === 'chase15m' ? 2.4 : 3.4) * zoomScale;
+        const highOverviewBlend = THREE.MathUtils.clamp((zoomDist - 110) / 140, 0, 1);
+        const heightUp = THREE.MathUtils.lerp(
+          Math.min(camDrop - 2.6, rawUp),
+          zoomDist * 0.72,
+          highOverviewBlend
+        );
+        const lookDownBias = THREE.MathUtils.lerp(-5.2, -2.0, highOverviewBlend);
+
+        _pC
+          .copy(_pA)
+          .addScaledVector(_lookFwd, -backDist)
+          .addScaledVector(_up, heightUp);
+        _pB
+          .copy(_pA)
+          .addScaledVector(_lookFwd, 62)
+          .addScaledVector(_up, lookDownBias + sinP * 16);
       } else if (cameraMode === 'high10km') {
         // Start height ~10 km equivalent: panoramic sightseeing view over continents & plane below
         const zoomScale = zoomDist / DEFAULT_RACE_ZOOM;
@@ -2225,6 +2332,8 @@ export function createRaceSystem(): RaceSystem {
         totalCheckpoints: spec.checkpoints.length,
         lastPassedTitle,
         lastPassedFact,
+        isPlaneRace: Boolean(spec.isPlaneRace),
+        flyBelowRoad: Boolean(spec.flyBelowRoad),
         ...eclipsePhaseFields,
         opponents,
         recordsByTrack: { ...recordsByTrack },

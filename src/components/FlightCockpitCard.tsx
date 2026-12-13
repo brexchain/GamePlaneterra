@@ -31,6 +31,7 @@ interface FlightCockpitCardProps {
   onToggleCockpitView: () => void;
   onFocusIssOverview: () => void;
   onToggleGlobe: () => void;
+  onOpenDiversionHistory?: () => void;
 }
 
 const SPEED_OPTIONS = [1, 250, 1000, 3000] as const;
@@ -48,6 +49,7 @@ export const FlightCockpitCard: React.FC<FlightCockpitCardProps> = ({
   onToggleCockpitView,
   onFocusIssOverview,
   onToggleGlobe,
+  onOpenDiversionHistory,
 }) => {
   const [minimized, setMinimized] = useState(false);
   const { setPanelRef, dragStyle, isDragging, dragHandleProps } = useDraggablePanel();
@@ -351,6 +353,19 @@ export const FlightCockpitCard: React.FC<FlightCockpitCardProps> = ({
       <div className="text-[10.5px] text-slate-300 leading-relaxed bg-slate-900/55 border border-slate-700/40 rounded-lg px-2.5 py-1.5">
         <span className="font-semibold text-amber-300">Earth plane vs Globus:</span> {activeRoute.flatNote}
       </div>
+
+      {onOpenDiversionHistory && (
+        <button
+          type="button"
+          onClick={(e) => {
+            onOpenDiversionHistory();
+            blurOnDone(e);
+          }}
+          className="w-full py-1.5 px-2.5 rounded-lg border border-rose-400/55 bg-rose-500/18 hover:bg-rose-500/30 text-rose-100 text-[10.5px] font-semibold cursor-pointer transition-colors"
+        >
+          Planned vs Diverted Flights · Globe &amp; Flat Diff + Headlines
+        </button>
+      )}
       </>
       )}
     </aside>

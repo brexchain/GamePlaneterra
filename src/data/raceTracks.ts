@@ -3,6 +3,7 @@ import {
   EARTH_RADIUS_KM,
   haversineKm,
   lonLatToPlaneXY,
+  planeXYToLonLat,
   RAD_DEG,
   utcYearStartMs,
 } from '../engine/astronomy';
@@ -49,6 +50,10 @@ export interface RaceTrackSpec {
   isUnderside?: boolean;
   isBusTour?: boolean;
   isPlaneRace?: boolean;
+  flyBelowRoad?: boolean;
+  roadOffsetUnits?: number;
+  belowRoadDropUnits?: number;
+  usePlanarDiskInterp?: boolean;
   hasSeabedRelief?: boolean;
   seabedOffsetM?: number;
   allowMountainGround?: boolean;
@@ -134,6 +139,18 @@ function interpolateLonLat(
   if (dLon > 180) dLon -= 360;
   if (dLon < -180) dLon += 360;
   return [wrapLon(lonA + dLon * t), latA + (latB - latA) * t];
+}
+
+function interpolatePlanarDiskLonLat(
+  lonA: number,
+  latA: number,
+  lonB: number,
+  latB: number,
+  t: number
+): [number, number] {
+  const [xA, yA] = lonLatToPlaneXY(lonA, latA);
+  const [xB, yB] = lonLatToPlaneXY(lonB, latB);
+  return planeXYToLonLat(xA + (xB - xA) * t, yA + (yB - yA) * t);
 }
 
 function computePolylineKm(pts: Array<[number, number]>): number {
@@ -2763,6 +2780,237 @@ function buildPyramidCircuitSpec(subRouteId: string): RaceTrackSpec {
   };
 }
 
+interface EmergencyFlightStop {
+  lon: number;
+  lat: number;
+  name: string;
+  region: string;
+  fact: string;
+}
+
+const EMERGENCY_STOPS_CATALOG: Record<string, EmergencyFlightStop> = {
+  sfo: {
+    lon: -122.38,
+    lat: 37.62,
+    name: 'San Francisco (SFO · Emirates EK226 Origin)',
+    region: 'California · US West Coast',
+    fact: 'Flight departed San Francisco bound for Dubai—watch the flat-disk flight corridor overhead trace straight north toward Moscow!',
+  },
+  svo: {
+    lon: 37.41,
+    lat: 55.97,
+    name: 'Moscow (SVO · Polar Emergency Stop)',
+    region: 'European Russia · 56°N',
+    fact: 'Emirates SFO → Dubai diverted to Moscow! On the Azimuthal Flat Disk, Moscow aligns directly along the straight SFO–Dubai polar line.',
+  },
+  dxb: {
+    lon: 55.36,
+    lat: 25.25,
+    name: 'Dubai (DXB · Arabian Gulf Hub)',
+    region: 'UAE · Persian Gulf',
+    fact: 'Arrival of the SFO → Moscow → Dubai corridor from the "16 Emergency Landings" route chart—continuing south toward Africa!',
+  },
+  jnb: {
+    lon: 28.25,
+    lat: -26.14,
+    name: 'Johannesburg (JNB · Qantas QF64 Origin)',
+    region: 'South Africa Highveld',
+    fact: 'Qantas Flight QF64 departed Johannesburg bound for Sydney across the Indian Ocean before declaring an onboard emergency.',
+  },
+  per: {
+    lon: 115.97,
+    lat: -31.94,
+    name: 'Perth (PER · Qantas QF64 Emergency Stop)',
+    region: 'Western Australia',
+    fact: 'Exact 2018 headline diversion: Johannesburg → Sydney Qantas flight landed in Perth—sitting right between JNB & SYD along Australia’s west coast.',
+  },
+  syd: {
+    lon: 151.18,
+    lat: -33.95,
+    name: 'Sydney (SYD · Tasman Crossroad)',
+    region: 'New South Wales · Australia',
+    fact: 'Hub connecting both the Johannesburg → Perth → Sydney and Santiago → Christchurch → Sydney diversions!',
+  },
+  chc: {
+    lon: 172.53,
+    lat: -43.49,
+    name: 'Christchurch (CHC · Qantas QF28 Diversion)',
+    region: 'South Island · New Zealand',
+    fact: 'Exact 2019 headline: Qantas Boeing 747 QF28 en route from Santiago (Chile) to Sydney diverted to Christchurch after an engineering fault.',
+  },
+  scl: {
+    lon: -70.79,
+    lat: -33.39,
+    name: 'Santiago (SCL · Qantas QF28 Terminal)',
+    region: 'Chile · Andes Foothills',
+    fact: 'South American endpoint of the Santiago ↔ Christchurch ↔ Sydney ultra-long-haul trans-Pacific route.',
+  },
+  lax: {
+    lon: -118.41,
+    lat: 33.94,
+    name: 'Los Angeles (LAX · Pacific Gateway)',
+    region: 'Southern California',
+    fact: 'Destination of China Airlines CI-008 & trans-Pacific flights whose medical emergencies diverted north to Anchorage, Alaska.',
+  },
+  anc: {
+    lon: -149.99,
+    lat: 61.18,
+    name: 'Anchorage Alaska (ANC · CI-008 Emergency Stop)',
+    region: 'Southcentral Alaska · 61°N',
+    fact: 'Flagship "16 Emergency Landings" case: Taiwan/Bali → Los Angeles diverted to Anchorage after a passenger went into labor mid-flight!',
+  },
+  tpe: {
+    lon: 121.23,
+    lat: 25.08,
+    name: 'Taipei (TPE · China Airlines Origin)',
+    region: 'Taiwan Strait · East Asia',
+    fact: 'Departing Taipei straight across the Bering corridor toward Anchorage & Los Angeles—flat-disk lines track right over Alaska!',
+  },
+  dps: {
+    lon: 115.17,
+    lat: -8.75,
+    name: 'Bali Denpasar (DPS · Southern Pacific Finish)',
+    region: 'Indonesia Archipelago',
+    fact: 'Southeast Asian endpoint of the Bali → Taipei → Anchorage → Los Angeles emergency landing study.',
+  },
+  cai: {
+    lon: 31.41,
+    lat: 30.12,
+    name: 'Cairo (CAI · Med-Gulf Emergency Stop)',
+    region: 'Nile Delta · Egypt',
+    fact: 'Key diversion hub connecting Gulf–Europe–Atlantic flights along straight flat-disk chords.',
+  },
+};
+
+const EMERGENCY_CORRIDOR_DEFS: Record<
+  string,
+  {
+    trackName: string;
+    subRouteLabel: string;
+    dayRefLabel: string;
+    targetSec: number;
+    stopKeys: Array<keyof typeof EMERGENCY_STOPS_CATALOG>;
+  }
+> = {
+  'emergency-16-world-tour': {
+    trackName: '16 Emergency Landings · World Diversions',
+    subRouteLabel: 'SFO → Moscow → Dubai → JNB → Perth → SYD → CHC → SCL → LAX → Anchorage → Bali',
+    dayRefLabel: 'Flying Below Overhead Sky-Road · Earth Visible Underneath',
+    targetSec: 150,
+    stopKeys: ['sfo', 'svo', 'dxb', 'jnb', 'per', 'syd', 'chc', 'scl', 'lax', 'anc', 'tpe', 'dps'],
+  },
+  'emergency-sfo-moscow-dubai': {
+    trackName: 'SFO → Moscow → Dubai (Polar Straight Line)',
+    subRouteLabel: 'San Francisco → Arctic Chord → Moscow Emergency Stop → Dubai → Cairo',
+    dayRefLabel: 'Flat-Disk Straight Line Overhead · Plane Flying Below Road',
+    targetSec: 60,
+    stopKeys: ['sfo', 'svo', 'dxb', 'cai'],
+  },
+  'emergency-qantas-southern': {
+    trackName: 'Qantas Diversions · Perth & Christchurch',
+    subRouteLabel: 'Johannesburg → Perth (QF64) → Sydney → Christchurch (QF28) → Santiago',
+    dayRefLabel: 'QF64 & QF28 Real Headlines · Flying Below Flight Path',
+    targetSec: 75,
+    stopKeys: ['jnb', 'per', 'syd', 'chc', 'scl'],
+  },
+  'emergency-pacific-anchorage': {
+    trackName: 'Pacific Diversion · Bali → Anchorage → LAX',
+    subRouteLabel: 'Bali → Taipei → Anchorage Alaska Emergency Stop → San Francisco → Los Angeles',
+    dayRefLabel: '"16 Emergency Landings" Flagship Route · Below-Road View',
+    targetSec: 65,
+    stopKeys: ['dps', 'tpe', 'anc', 'sfo', 'lax'],
+  },
+};
+
+function buildEmergencyFlightsSpec(subRouteId: string): RaceTrackSpec {
+  const resolvedId = EMERGENCY_CORRIDOR_DEFS[subRouteId]
+    ? subRouteId
+    : 'emergency-16-world-tour';
+  const def = EMERGENCY_CORRIDOR_DEFS[resolvedId];
+  const stops = def.stopKeys.map((k) => EMERGENCY_STOPS_CATALOG[k]);
+
+  const waypoints: Array<[number, number]> = [];
+  for (let i = 0; i < stops.length - 1; i++) {
+    const a = stops[i];
+    const b = stops[i + 1];
+    const segKm = haversineKm(a.lat, a.lon, b.lat, b.lon);
+    const steps = Math.max(10, Math.round(segKm / 140));
+    for (let s = 0; s < steps; s++) {
+      waypoints.push(
+        interpolatePlanarDiskLonLat(a.lon, a.lat, b.lon, b.lat, s / steps)
+      );
+    }
+  }
+  const lastStop = stops[stops.length - 1];
+  waypoints.push([lastStop.lon, lastStop.lat]);
+
+  const cumKm: number[] = [0];
+  let totalKmFloat = 0;
+  for (let i = 0; i < waypoints.length - 1; i++) {
+    totalKmFloat += Math.max(
+      1,
+      haversineKm(
+        waypoints[i][1],
+        waypoints[i][0],
+        waypoints[i + 1][1],
+        waypoints[i + 1][0]
+      )
+    );
+    cumKm.push(totalKmFloat);
+  }
+  const totalKm = Math.max(1000, Math.round(totalKmFloat));
+
+  const checkpoints: RaceCheckpointDef[] = stops.map((st, idx) => {
+    let bestIdx = 0;
+    let bestDist = Infinity;
+    for (let j = 0; j < waypoints.length; j++) {
+      const d = haversineKm(st.lat, st.lon, waypoints[j][1], waypoints[j][0]);
+      if (d < bestDist) {
+        bestDist = d;
+        bestIdx = j;
+      }
+    }
+    const rawProg = cumKm[bestIdx] / Math.max(1, totalKmFloat);
+    return {
+      id: `emg-${idx + 1}`,
+      name: st.name,
+      region: st.region,
+      fact: st.fact,
+      progress:
+        idx === 0
+          ? 0.02
+          : idx === stops.length - 1
+            ? 0.992
+            : Math.min(0.985, Math.max(0.03, rawProg)),
+      lat: st.lat,
+      lon: st.lon,
+    };
+  });
+
+  return {
+    trackId: 'emergency-flights',
+    trackName: def.trackName,
+    subRouteId: resolvedId,
+    subRouteLabel: def.subRouteLabel,
+    realRecordLabel: `${totalKm.toLocaleString('en-US')} km · Commercial Diversion Jet`,
+    dayRefLabel: def.dayRefLabel,
+    targetTimeSec: def.targetSec,
+    refSpeedKmh: 920,
+    roadColor: '#38bdf8',
+    accentColor: '#f43f5e',
+    roadWidthUnits: 4.8,
+    waypoints,
+    checkpoints,
+    totalKm,
+    isClosedLoop: false,
+    isPlaneRace: true,
+    flyBelowRoad: true,
+    roadOffsetUnits: 26.0,
+    belowRoadDropUnits: 9.5,
+    usePlanarDiskInterp: true,
+  };
+}
+
 export const RACE_TRACK_METAS: RaceTrackMeta[] = [
   {
     id: 'tropics-bus',
@@ -2850,6 +3098,45 @@ export const RACE_TRACK_METAS: RaceTrackMeta[] = [
         subtitle: 'Yonaguni −25m → Great Wall → Fuxian Lake → Giza → Azores −40m → Cuba/Bimini → Mexico',
         lengthKm: 24900,
         recordLabel: '95s · Underwater Pyramids',
+      },
+    ],
+  },
+  {
+    id: 'emergency-flights',
+    title: 'Impossible Emergency Flight Stops (16 Landings)',
+    shortLabel: 'Emergency Stops',
+    subtitle:
+      'Fly a widebody airliner BELOW the overhead flight-path road so Earth lies clear underneath—tracing San Francisco→Moscow→Dubai, JNB→Perth→Sydney, Santiago→Christchurch→Sydney & Bali→Anchorage→LA!',
+    surfaceNote: 'Jet plane below sky-road · Unobstructed Earth underneath · 4 routes',
+    defaultSubRouteId: 'emergency-16-world-tour',
+    subRoutes: [
+      {
+        id: 'emergency-16-world-tour',
+        label: '16 Emergency Landings World Tour (150s)',
+        subtitle: 'SFO → Moscow → Dubai → JNB → Perth → SYD → CHC → SCL → LAX → Anchorage → Bali',
+        lengthKm: 58400,
+        recordLabel: '150s · All Famous Diversions',
+      },
+      {
+        id: 'emergency-sfo-moscow-dubai',
+        label: 'SFO → Moscow → Dubai (Flat-Disk Polar Line, 60s)',
+        subtitle: 'Emirates EK226 straight Arctic chord: San Francisco → Moscow → Dubai → Cairo',
+        lengthKm: 13800,
+        recordLabel: '60s · Polar Chord Line',
+      },
+      {
+        id: 'emergency-qantas-southern',
+        label: 'Qantas Headlines: JNB → Perth → SYD → Christchurch → SCL (75s)',
+        subtitle: 'Both Qantas emergency diversions: Perth (QF64) & Christchurch (QF28)',
+        lengthKm: 22400,
+        recordLabel: '75s · Southern Diversions',
+      },
+      {
+        id: 'emergency-pacific-anchorage',
+        label: 'Pacific Classic: Bali → Taipei → Anchorage → LA (65s)',
+        subtitle: 'China Airlines CI-008 emergency birth stop in Alaska along flat-disk chord',
+        lengthKm: 17600,
+        recordLabel: '65s · Trans-Pacific Stop',
       },
     ],
   },
@@ -3383,6 +3670,7 @@ export function buildRaceTrackSpec(
   if (trackId === 'tropics-bus') return buildTropicsBusSpec(subId);
   if (trackId === 'history-wonders') return buildHistoryWondersSpec(subId);
   if (trackId === 'pyramid-circuit') return buildPyramidCircuitSpec(subId);
+  if (trackId === 'emergency-flights') return buildEmergencyFlightsSpec(subId);
   if (trackId === 'analemma-africa') return buildAnalemmaAfricaSpec(subId);
   if (trackId === 'eclipse-chase') return buildEclipseChaseSpec(subId);
   if (trackId === 'antarctica-circle') return buildAntarcticaSpec(subId);

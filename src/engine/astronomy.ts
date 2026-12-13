@@ -123,6 +123,13 @@ export function lonLatToPlaneXY(lon: number, lat: number): [number, number] {
   return [r * Math.sin(lon * RAD_DEG), -r * Math.cos(lon * RAD_DEG)];
 }
 
+export function planeXYToLonLat(px: number, py: number): [number, number] {
+  const r = Math.hypot(px, py);
+  const lat = 90 - (r / DISK_RAD) * 180;
+  const lon = r < 1e-5 ? 0 : Math.atan2(px, -py) / RAD_DEG;
+  return [lon, Math.max(-89.95, Math.min(89.95, lat))];
+}
+
 export function gpos(lon: number, lat: number, h: number, out = new THREE.Vector3()): THREE.Vector3 {
   const r = ((90 - lat) / 180) * DISK_RAD;
   return out.set(r * Math.sin(lon * RAD_DEG), h, r * Math.cos(lon * RAD_DEG));

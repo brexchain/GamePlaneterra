@@ -54,9 +54,11 @@ import {
   ZoomIn,
 } from 'lucide-react';
 import { COMMERCIAL_FLIGHTS } from '../data/flights';
+import { EMERGENCY_DIVERSION_CASES } from '../data/emergencyDiversions';
 import { PyramidContinentFilter, WORLD_PYRAMIDS } from '../data/pyramids';
 import { makeRecordKey, RACE_TRACK_METAS } from '../data/raceTracks';
 import { WORLD_RECORD_YACHTS } from '../data/yachts';
+import { DiversionRouteComparator } from './DiversionRouteComparator';
 import {
   WIREFRAME_COLOR_SWATCHES,
   formatSimUtc,
@@ -157,6 +159,9 @@ interface IosBottomDockProps {
   onSetHistoryMapOpacity: (opacity: number) => void;
   onFocusHistoryLandmark?: (lat: number, lon: number, label: string) => void;
   onFocusPyramid?: (lat: number, lon: number, label: string, isUnderwater?: boolean) => void;
+  onSetActiveDiversion?: (id: string | null) => void;
+  getMinimapCanvas?: () => HTMLCanvasElement | null;
+  diversionHistorySignal?: number;
   onStartRide: (mode: Exclude<RideSpeedMode, null>) => void;
   onStopRide: () => void;
   onToggleSunMoon: (enabled: boolean) => void;
@@ -358,6 +363,9 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
   onSetHistoryMapOpacity,
   onFocusHistoryLandmark,
   onFocusPyramid,
+  onSetActiveDiversion,
+  getMinimapCanvas,
+  diversionHistorySignal,
   onStartRide,
   onStopRide,
   onToggleSunMoon,
@@ -402,8 +410,14 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
   onSetRaceSteerAssist,
 }) => {
   const [wirePaletteOpen, setWirePaletteOpen] = useState(false);
-  const [antiqueSubView, setAntiqueSubView] = useState<'atlas' | 'pyramids' | 'cartography'>('atlas');
+  const [antiqueSubView, setAntiqueSubView] = useState<'atlas' | 'pyramids' | 'diversions' | 'cartography'>('atlas');
   const [pyramidFilter, setPyramidFilter] = useState<PyramidContinentFilter>('all');
+
+  useEffect(() => {
+    if (diversionHistorySignal && diversionHistorySignal > 0) {
+      setAntiqueSubView('diversions');
+    }
+  }, [diversionHistorySignal]);
   const [openLayerDropdown, setOpenLayerDropdown] = useState<
     'flights' | 'yachts' | 'iss' | 'weather' | 'cables' | 'disasters' | null
   >(null);
@@ -417,6 +431,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
   );
   const [selectedRaceSubMap, setSelectedRaceSubMap] = useState<Record<RaceTrackId, string>>({
     'tropics-bus': 'equator-tour',
+    'emergency-flights': 'emergency-16-world-tour',
     'history-wonders': '10-wonders-grand',
     'pyramid-circuit': 'pyramid-global-tour',
     'analemma-africa': 'africa-analemma-plane',
@@ -1662,6 +1677,17 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                           <Orbit className="w-3.5 h-3.5 text-amber-300" />
                           ISS Flight Route View
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAntiqueSubView('diversions');
+                            onSelectTab('antiqueMaps');
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/60 text-rose-100 font-semibold cursor-pointer"
+                        >
+                          <Plane className="w-3.5 h-3.5 text-rose-300" />
+                          Planned vs Diverted ({EMERGENCY_DIVERSION_CASES.length})
+                        </button>
                         <select
                           aria-label="Flight route selection"
                           value={snap.flight.activeRouteId}
@@ -2129,6 +2155,18 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                       </button>
                       <button
                         type="button"
+                        onClick={() => setAntiqueSubView('diversions')}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10.5px] font-semibold cursor-pointer ${
+                          antiqueSubView === 'diversions'
+                            ? 'bg-sky-400 text-slate-950'
+                            : 'text-sky-200 hover:text-white'
+                        }`}
+                      >
+                        <Plane className="w-3 h-3" />
+                        Diversions ({EMERGENCY_DIVERSION_CASES.length})
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => setAntiqueSubView('cartography')}
                         className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10.5px] font-semibold cursor-pointer ${
                           antiqueSubView === 'cartography'
@@ -2465,9 +2503,38 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                         </div>
                       );
                     })()
+                  ) : antiqueSubView === 'diversions' ? (
+                    <DiversionRouteComparator
+                      activeDiversionId={snap.activeDiversionId}
+                      getMinimapCanvas={getMinimapCanvas}
+                      onToggleDiversionOnEarth={(id) => onSetActiveDiversion?.(id)}
+                      onFocusStop={(lat, lon, lbl) => onFocusHistoryLandmark?.(lat, lon, lbl)}
+                      onStartEmergencyRace={(subRouteId) => {
+                        onStartRace('emergency-flights', subRouteId);
+                        onSelectTab(null);
+                      }}
+                    />
                   ) : (
                     /* Cartography Knowledge Grid */
                     <div className="grid grid-cols-1 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setAntiqueSubView('diversions')}
+                        className="rounded-lg bg-sky-950/45 hover:bg-sky-900/55 border border-sky-400/45 p-2 text-left cursor-pointer flex items-center justify-between gap-2"
+                      >
+                        <div>
+                          <div className="text-[11px] font-bold text-sky-200 flex items-center gap-1.5">
+                            <Plane className="w-3.5 h-3.5 text-rose-300" />
+                            Flight Diversions · Great Circle vs Flat AE Chord
+                          </div>
+                          <div className="text-[9.5px] text-slate-300">
+                            Compare real Qantas, Emirates, China Airlines &amp; Air France routes where Globe &amp; Flat Plane deviate
+                          </div>
+                        </div>
+                        <span className="px-2 py-0.5 rounded bg-sky-500 text-slate-950 text-[10px] font-bold shrink-0">
+                          Open Diff
+                        </span>
+                      </button>
                       {CARTOGRAPHY_KNOWLEDGE.map((topic) => (
                         <div
                           key={topic.id}
@@ -3796,6 +3863,9 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                               {track.id === 'tropics-bus' && (
                                 <Bus className="w-3.5 h-3.5 text-rose-300 shrink-0" />
                               )}
+                              {track.id === 'emergency-flights' && (
+                                <Plane className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                              )}
                               {track.id === 'history-wonders' && (
                                 <Bus className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                               )}
@@ -3857,6 +3927,9 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                     </span>
                     {(
                       [
+                        ['emergency-16-world-tour', '16 Emergency Landings Plane (Below Road)', 'emergency-flights'],
+                        ['emergency-sfo-moscow-dubai', 'SFO → Moscow → Dubai Plane', 'emergency-flights'],
+                        ['emergency-qantas-southern', 'Qantas JNB→Perth→SYD→CHC→SCL', 'emergency-flights'],
                         ['pyramid-global-tour', 'Pyramids World Race (Japan→Giza→Americas)', 'pyramid-circuit'],
                         ['pyramid-underwater-express', 'Underwater Pyramids 95s', 'pyramid-circuit'],
                         ['10-wonders-grand', '10 Wonders 3m Bus (10m Seabed)', 'history-wonders'],
@@ -3902,11 +3975,13 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                           className={`px-2 py-1 rounded-lg border text-[10.5px] font-semibold cursor-pointer transition-colors ${
                             activeQuick
                               ? 'bg-emerald-500 text-slate-950 border-emerald-300'
-                              : trackKind === 'eclipse-chase'
-                                ? 'bg-purple-950/70 border-purple-500/60 text-purple-200 hover:border-purple-300'
-                                : trackKind === 'analemma-africa'
-                                  ? 'bg-amber-950/60 border-amber-500/60 text-amber-200 hover:border-amber-300'
-                                  : 'bg-slate-900/85 border-slate-600/70 text-emerald-200 hover:border-emerald-400'
+                              : trackKind === 'emergency-flights'
+                                ? 'bg-sky-950/75 border-sky-400/60 text-sky-200 hover:border-sky-300'
+                                : trackKind === 'eclipse-chase'
+                                  ? 'bg-purple-950/70 border-purple-500/60 text-purple-200 hover:border-purple-300'
+                                  : trackKind === 'analemma-africa'
+                                    ? 'bg-amber-950/60 border-amber-500/60 text-amber-200 hover:border-amber-300'
+                                    : 'bg-slate-900/85 border-slate-600/70 text-emerald-200 hover:border-emerald-400'
                           }`}
                         >
                           {label}
@@ -3988,6 +4063,19 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                         <span className="font-mono-tabular text-[11px] text-amber-300 font-semibold">
                           Record: {bestSec.toFixed(1)}s
                         </span>
+                      )}
+                      {activeMeta.id === 'emergency-flights' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAntiqueSubView('diversions');
+                            onSelectTab('antiqueMaps');
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-400/55 bg-rose-500/20 hover:bg-rose-500/35 text-rose-100 text-[10.5px] font-semibold cursor-pointer"
+                        >
+                          <Plane className="w-3 h-3" />
+                          Route Diff &amp; Headlines in History
+                        </button>
                       )}
                     </div>
 

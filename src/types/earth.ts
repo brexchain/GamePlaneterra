@@ -457,6 +457,7 @@ export type RaceTrackId =
   | 'tropics-bus'
   | 'history-wonders'
   | 'pyramid-circuit'
+  | 'emergency-flights'
   | 'analemma-africa'
   | 'eclipse-chase'
   | 'antarctica-circle'
@@ -554,6 +555,7 @@ export interface RaceSnapshot {
   lastPassedTitle: string | null;
   lastPassedFact: string | null;
   isPlaneRace?: boolean;
+  flyBelowRoad?: boolean;
   isEclipseChase?: boolean;
   eclipseTitle?: string;
   eclipsePhaseCode?: EclipsePhaseCode;
@@ -657,6 +659,7 @@ export interface EngineSnapshot {
   analemmaEarthSpinAuto: boolean;
   activePresetLabel: string;
   activeEclipseId: string | null;
+  activeDiversionId: string | null;
   layers: LayerToggles;
   ruler: RulerState;
   flight: FlightSnapshot;

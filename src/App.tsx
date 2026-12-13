@@ -131,6 +131,7 @@ const INITIAL_SNAPSHOT: EngineSnapshot = {
   analemmaEarthSpinAuto: false,
   activePresetLabel: 'Atlantic Sun Analemma · Tropic Cycle',
   activeEclipseId: null,
+  activeDiversionId: null,
   layers: {
     water: true,
     flatOceans: false,
@@ -374,6 +375,7 @@ export default function App() {
   const [cupSun, setCupSun] = useState({ az: 180, alt: 30 });
   const [impressumOpen, setImpressumOpen] = useState(false);
   const [continentPickerOpen, setContinentPickerOpen] = useState(false);
+  const [diversionHistorySignal, setDiversionHistorySignal] = useState(0);
   const [gpsBusy, setGpsBusy] = useState(false);
   const [gpsError, setGpsError] = useState<string | null>(null);
   const [nativeFullscreen, setNativeFullscreen] = useState(false);
@@ -724,6 +726,12 @@ export default function App() {
     []
   );
 
+  const openDiversionHistory = useCallback(() => {
+    setBottomNavVisible(true);
+    setActiveBottomTab('antiqueMaps');
+    setDiversionHistorySignal((n) => n + 1);
+  }, []);
+
   const handleUseMyGps = useCallback(() => {
     setGpsError(null);
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
@@ -905,6 +913,9 @@ export default function App() {
         onFocusPyramid={(lat, lon, lbl, isUnderwater) =>
           engineRef.current?.focusPyramidSite(lat, lon, lbl, isUnderwater)
         }
+        onSetActiveDiversion={(id) => engineRef.current?.setActiveDiversion(id)}
+        getMinimapCanvas={() => engineRef.current?.getMinimapCanvas() ?? null}
+        diversionHistorySignal={diversionHistorySignal}
         onStartRace={handleStartRace}
         onSetCernActive={(en) => engineRef.current?.setCernActive(en)}
         onSetCernMode={(m) => engineRef.current?.setCernMode(m)}
@@ -1117,6 +1128,9 @@ export default function App() {
         onFocusPyramid={(lat, lon, lbl, isUnderwater) =>
           engineRef.current?.focusPyramidSite(lat, lon, lbl, isUnderwater)
         }
+        onSetActiveDiversion={(id) => engineRef.current?.setActiveDiversion(id)}
+        getMinimapCanvas={() => engineRef.current?.getMinimapCanvas() ?? null}
+        diversionHistorySignal={diversionHistorySignal}
       />
       )}
 
@@ -1159,6 +1173,7 @@ export default function App() {
           onToggleCockpitView={handleToggleFlightCockpitView}
           onFocusIssOverview={() => handleFocusIssOverview('flights')}
           onToggleGlobe={() => engineRef.current?.toggleGlobe()}
+          onOpenDiversionHistory={openDiversionHistory}
         />
       )}
 
@@ -1418,6 +1433,7 @@ export default function App() {
         onToggleBottomNav={toggleBottomNav}
         onSelectBottomTab={handleSelectBottomTab}
         onToggleDrawer={toggleDrawer}
+        onOpenDiversionHistory={openDiversionHistory}
         onToggleFlightHud={toggleFlightHud}
         onToggleCockpitView={handleToggleFlightCockpitView}
         onToggleYachtHud={toggleYachtHud}

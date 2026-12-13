@@ -2,6 +2,10 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { ECLIPSES } from '../data/eclipses';
+import {
+  computeDiversionComparison,
+  EMERGENCY_DIVERSION_CASES,
+} from '../data/emergencyDiversions';
 import { COMMERCIAL_FLIGHTS } from '../data/flights';
 import { LIDAR_ARCHAEOLOGY_SITES, LidarArchaeologySite } from '../data/lidarSites';
 import { buildAllPlaces } from '../data/places';
@@ -662,6 +666,15 @@ export class EarthEngine {
   private virtualRaceBoost = false;
   private cableSystem: SubseaCableSystem;
   private issSystem: IssSystem;
+  private diversionGroup: THREE.Group;
+  private activeDiversionId: string | null = null;
+  private lastDiversionRenderKey = '';
+  private diversionOriginPin: THREE.Group | null = null;
+  private diversionStopPin: THREE.Group | null = null;
+  private diversionDestPin: THREE.Group | null = null;
+  private diversionPlannedLine: THREE.Line | null = null;
+  private diversionFlatChordLine: THREE.Line | null = null;
+  private diversionActualLine: THREE.Line | null = null;
   private weatherSystem: WeatherSystem;
   private disasterSystem: DisasterSystem;
   private constellationSystem: ConstellationSystem;
@@ -1440,6 +1453,11 @@ export class EarthEngine {
     this.issSystem = createIssSystem();
     this.issSystem.setResolution(window.innerWidth, window.innerHeight);
     this.disk.add(this.issSystem.group);
+
+    // Real Emergency Flight Diversions Comparison Group (Planned Great Circle vs Flat Chord vs Deviated Actual Path)
+    this.diversionGroup = new THREE.Group();
+    this.diversionGroup.visible = false;
+    this.disk.add(this.diversionGroup);
 
     // Real-time 3D clouds (Cumulus, Cumulonimbus, Stratus, Cirrus), wind advection & rain/snow
     this.weatherSystem = createWeatherSystem(() => this.emitSnapshot());
@@ -3235,6 +3253,226 @@ export class EarthEngine {
     }
     this.activePresetLabel = label;
     this.emitSnapshot();
+  }
+
+  public setActiveDiversion(id: string | null) {
+    if (!id) {
+      this.activeDiversionId = null;
+      this.diversionGroup.visible = false;
+      this.emitSnapshot();
+      return;
+    }
+    const c =
+      EMERGENCY_DIVERSION_CASES.find((d) => d.id === id) ??
+      EMERGENCY_DIVERSION_CASES[0];
+    this.activeDiversionId = c.id;
+    this.rebuildDiversionOverlay();
+    this.animateFlipTo(0);
+    this.setObserver(c.diversionStop.lon, c.diversionStop.lat, null, `${c.flightCode} Diversion`);
+    if (!this.eyeView) {
+      this.focusCameraOnGeo(
+        c.recommendedViewCenter.lat,
+        c.recommendedViewCenter.lon,
+        this.gTarget ? 1150 : 1280
+      );
+    }
+    this.activePresetLabel = `${c.flightCode} (${c.origin.iata}→${c.diversionStop.iata}→${c.plannedDest.iata})`;
+    this.emitSnapshot();
+  }
+
+  private clearDiversionGroup() {
+    while (this.diversionGroup.children.length > 0) {
+      const ch = this.diversionGroup.children[0];
+      this.diversionGroup.remove(ch);
+      ch.traverse((obj) => {
+        if (obj instanceof THREE.Mesh || obj instanceof THREE.Line) {
+          obj.geometry?.dispose();
+          const mat = obj.material;
+          if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+          else mat?.dispose();
+        }
+      });
+    }
+    this.diversionPlannedLine = null;
+    this.diversionFlatChordLine = null;
+    this.diversionActualLine = null;
+    this.diversionOriginPin = null;
+    this.diversionStopPin = null;
+    this.diversionDestPin = null;
+  }
+
+  private createDiversionBeacon(hexColor: number, ringRadius: number, poleHeight: number): THREE.Group {
+    const g = new THREE.Group();
+    const ringGeo = new THREE.RingGeometry(ringRadius * 0.58, ringRadius, 28);
+    ringGeo.rotateX(-Math.PI / 2);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: hexColor,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+    });
+    g.add(new THREE.Mesh(ringGeo, ringMat));
+
+    const poleGeo = new THREE.CylinderGeometry(0.9, 1.3, poleHeight, 10);
+    poleGeo.translate(0, poleHeight * 0.5, 0);
+    const poleMat = new THREE.MeshBasicMaterial({
+      color: hexColor,
+      transparent: true,
+      opacity: 0.85,
+    });
+    g.add(new THREE.Mesh(poleGeo, poleMat));
+
+    const orbGeo = new THREE.SphereGeometry(ringRadius * 0.36, 14, 10);
+    orbGeo.translate(0, poleHeight, 0);
+    g.add(new THREE.Mesh(orbGeo, new THREE.MeshBasicMaterial({ color: hexColor })));
+    return g;
+  }
+
+  private rebuildDiversionOverlay() {
+    this.clearDiversionGroup();
+    this.lastDiversionRenderKey = '';
+    if (!this.activeDiversionId) {
+      this.diversionGroup.visible = false;
+      return;
+    }
+    const c =
+      EMERGENCY_DIVERSION_CASES.find((d) => d.id === this.activeDiversionId) ??
+      EMERGENCY_DIVERSION_CASES[0];
+    const geom = computeDiversionComparison(c);
+
+    // 1. Planned Globe Great Circle (Sky Cyan)
+    const plannedGeo = new THREE.BufferGeometry();
+    plannedGeo.setAttribute(
+      'position',
+      new THREE.BufferAttribute(new Float32Array(geom.plannedGlobePts.length * 3), 3)
+    );
+    this.diversionPlannedLine = new THREE.Line(
+      plannedGeo,
+      new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.94 })
+    );
+    this.diversionGroup.add(this.diversionPlannedLine);
+
+    // 2. Flat-Plane Straight Line (Violet Dashed)
+    const flatGeo = new THREE.BufferGeometry();
+    flatGeo.setAttribute(
+      'position',
+      new THREE.BufferAttribute(new Float32Array(geom.flatChordPts.length * 3), 3)
+    );
+    this.diversionFlatChordLine = new THREE.Line(
+      flatGeo,
+      new THREE.LineDashedMaterial({
+        color: 0xc084fc,
+        dashSize: 16,
+        gapSize: 9,
+        transparent: true,
+        opacity: 0.9,
+      })
+    );
+    this.diversionGroup.add(this.diversionFlatChordLine);
+
+    // 3. Actual Flown Path (Vertex-colored: Emerald on-corridor -> Amber -> Crimson on deviation)
+    const actualAll = [
+      ...geom.actualLeg1Pts,
+      ...geom.actualLeg2Pts.slice(1),
+    ];
+    const actGeo = new THREE.BufferGeometry();
+    actGeo.setAttribute(
+      'position',
+      new THREE.BufferAttribute(new Float32Array(actualAll.length * 3), 3)
+    );
+    const colArr = new Float32Array(actualAll.length * 3);
+    const tmpC = new THREE.Color();
+    for (let i = 0; i < actualAll.length; i++) {
+      tmpC.set(actualAll[i].colorHex);
+      colArr[i * 3] = tmpC.r;
+      colArr[i * 3 + 1] = tmpC.g;
+      colArr[i * 3 + 2] = tmpC.b;
+    }
+    actGeo.setAttribute('color', new THREE.BufferAttribute(colArr, 3));
+    this.diversionActualLine = new THREE.Line(
+      actGeo,
+      new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.98 })
+    );
+    this.diversionGroup.add(this.diversionActualLine);
+
+    // 4. Airport Beacons (Origin Green, Emergency Stop Crimson, Destination Cyan)
+    this.diversionOriginPin = this.createDiversionBeacon(0x34d399, 10, 18);
+    this.diversionStopPin = this.createDiversionBeacon(0xf43f5e, 14, 28);
+    this.diversionDestPin = this.createDiversionBeacon(0x38bdf8, 10, 18);
+    this.diversionGroup.add(
+      this.diversionOriginPin,
+      this.diversionStopPin,
+      this.diversionDestPin
+    );
+
+    this.diversionGroup.visible = true;
+    this.syncDiversionOverlayMorph();
+  }
+
+  private syncDiversionOverlayMorph() {
+    if (!this.activeDiversionId || !this.diversionGroup.visible) return;
+    const uHS = this.uniforms.uHS.value;
+    const key = `${this.activeDiversionId}|${this.gK.toFixed(6)}|${this.gY.toFixed(3)}|${uHS.toFixed(5)}`;
+    if (key === this.lastDiversionRenderKey) return;
+    this.lastDiversionRenderKey = key;
+
+    const c =
+      EMERGENCY_DIVERSION_CASES.find((d) => d.id === this.activeDiversionId) ??
+      EMERGENCY_DIVERSION_CASES[0];
+    const geom = computeDiversionComparison(c);
+    const p = new THREE.Vector3();
+    const n = new THREE.Vector3();
+    const upRef = new THREE.Vector3(0, 1, 0);
+
+    const fillArc = (
+      line: THREE.Line | null,
+      pts: Array<{ lon: number; lat: number }>,
+      archLift: number,
+      computeDash = false
+    ) => {
+      if (!line) return;
+      const attr = line.geometry.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < pts.length; i++) {
+        const pt = pts[i];
+        const t = pts.length > 1 ? i / (pts.length - 1) : 0;
+        const gM = Math.max(0, this.hAt(pt.lon, pt.lat));
+        const lift = 6 + Math.sin(t * Math.PI) * archLift;
+        const sDisk = ((90 - pt.lat) / 180) * DISK_RAD;
+        morphPos(sDisk, pt.lon, gM * uHS + lift, this.gK, this.gY, p);
+        attr.setXYZ(i, p.x, p.y, p.z);
+      }
+      attr.needsUpdate = true;
+      line.geometry.computeBoundingSphere();
+      if (computeDash) line.computeLineDistances();
+    };
+
+    fillArc(
+      this.diversionPlannedLine,
+      geom.plannedGlobePts.map(([lon, lat]) => ({ lon, lat })),
+      22
+    );
+    fillArc(
+      this.diversionFlatChordLine,
+      geom.flatChordPts.map(([lon, lat]) => ({ lon, lat })),
+      14,
+      true
+    );
+    const actualAll = [...geom.actualLeg1Pts, ...geom.actualLeg2Pts.slice(1)];
+    fillArc(this.diversionActualLine, actualAll, 28);
+
+    const placePin = (pin: THREE.Group | null, lon: number, lat: number) => {
+      if (!pin) return;
+      const gM = Math.max(0, this.hAt(lon, lat));
+      const sDisk = ((90 - lat) / 180) * DISK_RAD;
+      morphPos(sDisk, lon, gM * uHS + 1.2, this.gK, this.gY, p);
+      morphNormal(sDisk, lon, this.gK, n);
+      pin.position.copy(p);
+      pin.quaternion.setFromUnitVectors(upRef, n);
+    };
+    placePin(this.diversionOriginPin, c.origin.lon, c.origin.lat);
+    placePin(this.diversionStopPin, c.diversionStop.lon, c.diversionStop.lat);
+    placePin(this.diversionDestPin, c.plannedDest.lon, c.plannedDest.lat);
   }
 
   /* ---------- Commercial Flights & Cockpit View ---------- */
@@ -7724,6 +7962,12 @@ export class EarthEngine {
       }
       const issSnapNow = this.issSystem.getSnapshot(this.simT);
 
+      // Keep Emergency Diversion route diff overlay synced with Globe/Flat morph & relief
+      this.diversionGroup.visible = Boolean(this.activeDiversionId) && !isMagOnly && !underside;
+      if (this.diversionGroup.visible) {
+        this.syncDiversionOverlayMorph();
+      }
+
       // Step real-time 3D Weather Clouds, wind advection & rain/snow shafts
       const showWx = this.layers.weatherClouds && !isMagOnly && !underside;
       this.weatherSystem.setVisible(showWx);
@@ -9185,6 +9429,7 @@ export class EarthEngine {
       analemmaEarthSpinAuto: this.analemmaEarthSpinAuto,
       activePresetLabel: this.activePresetLabel,
       activeEclipseId: this.activeEclipseId,
+      activeDiversionId: this.activeDiversionId,
       layers: { ...this.layers },
       ruler: {
         active: this.rulerActive,
@@ -9283,6 +9528,7 @@ export class EarthEngine {
     this.yachtSystem.dispose();
     this.cableSystem.dispose();
     this.issSystem.dispose();
+    this.clearDiversionGroup();
     this.weatherSystem.dispose();
     this.disasterSystem.dispose();
     this.raceSystem.dispose();
