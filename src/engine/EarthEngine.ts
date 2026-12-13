@@ -3207,6 +3207,36 @@ export class EarthEngine {
     this.emitSnapshot();
   }
 
+  public focusPyramidSite(
+    lat: number,
+    lon: number,
+    label: string,
+    isUnderwater = false
+  ) {
+    if (isUnderwater) {
+      if (this.mode !== 'bathymetry') this.setMode('bathymetry');
+      this.animateFlipTo(0);
+      this.layers.flatOceans = false;
+      this.uniforms.uFlatOcean.value = 0;
+      this.layers.water = false;
+      if (this.exBlend() < 220) this.setExaggeration(260);
+    } else {
+      this.animateFlipTo(0);
+      this.layers.historyMap = false;
+      this.syncHistoryOverlay();
+      if (this.mode === 'bathymetry') this.setMode('terrain');
+      if (this.exBlend() < 110) this.setExaggeration(145);
+    }
+    this.setObserver(lon, lat, null, label);
+    if (this.eyeView) {
+      this.eyeZoom = Math.max(this.eyeZoom, 120);
+    } else {
+      this.focusCameraOnGeo(lat, lon, this.gTarget ? 280 : 210);
+    }
+    this.activePresetLabel = label;
+    this.emitSnapshot();
+  }
+
   /* ---------- Commercial Flights & Cockpit View ---------- */
   public selectFlightRoute(routeId: string) {
     this.flightSystem.selectRoute(routeId);

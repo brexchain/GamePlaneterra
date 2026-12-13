@@ -538,7 +538,7 @@ function buildVehicleMesh(
     const lampBar = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.22, 0.2), glowMat);
     lampBar.position.set(0, 0.62, 2.15);
     g.add(lampBar);
-  } else if (trackId === 'tropics-bus' || trackId === 'history-wonders') {
+  } else if (trackId === 'tropics-bus' || trackId === 'history-wonders' || trackId === 'pyramid-circuit') {
     // Open-Deck Double-Decker Sightseeing Tourist Bus
     const lowerBodyMat = new THREE.MeshStandardMaterial({
       color: isPlayer ? 0xf43f5e : colorHex,
@@ -1203,6 +1203,12 @@ export function createRaceSystem(): RaceSystem {
               { id: 'npc-2', name: 'Pyramids & Andes', color: '#34d399', pace: 0.986, lane: 0.56, freq: 0.64 },
               { id: 'npc-3', name: 'Abyssal Hopper', color: '#f472b6', pace: 0.96, lane: 0.04, freq: 0.46 },
             ]
+          : nextTrackId === 'pyramid-circuit'
+            ? [
+                { id: 'npc-1', name: 'Yonaguni Explorer', color: '#38bdf8', pace: 1.01, lane: -0.58, freq: 0.54 },
+                { id: 'npc-2', name: 'Khufu Express', color: '#fbbf24', pace: 0.986, lane: 0.56, freq: 0.62 },
+                { id: 'npc-3', name: 'Quetzal Runner', color: '#34d399', pace: 0.96, lane: 0.04, freq: 0.48 },
+              ]
           : nextTrackId === 'analemma-africa'
           ? [
               { id: 'npc-1', name: 'Solstice Baron', color: '#38bdf8', pace: 1.012, lane: -0.55, freq: 0.52 },
@@ -1476,7 +1482,10 @@ export function createRaceSystem(): RaceSystem {
 
     needsReliefOceans: () => active && spec.hasSeabedRelief === true,
 
-    needsSeabedWaterFade: () => active && spec.trackId === 'history-wonders' && playerIsSeabedSection,
+    needsSeabedWaterFade: () =>
+      active &&
+      (spec.trackId === 'history-wonders' || spec.trackId === 'pyramid-circuit') &&
+      playerIsSeabedSection,
 
     needsUndersideFlip: () => active && spec.isUnderside === true,
 

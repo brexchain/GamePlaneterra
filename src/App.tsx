@@ -902,6 +902,10 @@ export default function App() {
         onFocusHistoryLandmark={(lat, lon, lbl) =>
           engineRef.current?.focusHistoryLandmark(lat, lon, lbl)
         }
+        onFocusPyramid={(lat, lon, lbl, isUnderwater) =>
+          engineRef.current?.focusPyramidSite(lat, lon, lbl, isUnderwater)
+        }
+        onStartRace={handleStartRace}
         onSetCernActive={(en) => engineRef.current?.setCernActive(en)}
         onSetCernMode={(m) => engineRef.current?.setCernMode(m)}
         onSetExaggeration={(v) => engineRef.current?.setExaggeration(v)}
@@ -1109,6 +1113,9 @@ export default function App() {
         onSetRaceSteerAssist={(en) => engineRef.current?.setRaceSteerAssist(en)}
         onFocusHistoryLandmark={(lat, lon, lbl) =>
           engineRef.current?.focusHistoryLandmark(lat, lon, lbl)
+        }
+        onFocusPyramid={(lat, lon, lbl, isUnderwater) =>
+          engineRef.current?.focusPyramidSite(lat, lon, lbl, isUnderwater)
         }
       />
       )}

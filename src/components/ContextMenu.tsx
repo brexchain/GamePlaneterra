@@ -18,6 +18,7 @@ import {
   Gamepad2,
   Globe2,
   Grid3x3,
+  Landmark,
   Layers,
   LayoutGrid,
   Magnet,
@@ -1137,6 +1138,9 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                     {track.id === 'history-wonders' && (
                       <Bus className="w-3 h-3 text-amber-300 shrink-0" />
                     )}
+                    {track.id === 'pyramid-circuit' && (
+                      <Landmark className="w-3 h-3 text-amber-300 shrink-0" />
+                    )}
                     {track.id === 'analemma-africa' && (
                       <Plane className="w-3 h-3 text-amber-300 shrink-0" />
                     )}
@@ -1178,6 +1182,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
           <div className="grid grid-cols-3 gap-1">
             {(
               [
+                ['pyramid-global-tour', 'Pyramids World', 'pyramid-circuit'],
                 ['10-wonders-grand', '10 Wonders 3m Bus', 'history-wonders'],
                 ['equator-tour', 'Equator 0°', 'tropics-bus'],
                 ['cancer-tour', 'Cancer 23°N', 'tropics-bus'],
@@ -1775,7 +1780,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                 : 'bg-slate-900/75 text-slate-300 border-slate-700/60'
             }`}
           >
-            Antique Maps Tray
+            History · Maps/Pyramids
           </button>
           <button
             type="button"

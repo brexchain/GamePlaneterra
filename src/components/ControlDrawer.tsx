@@ -24,6 +24,7 @@ import {
   Globe2,
   Grid3x3,
   Info,
+  Landmark,
   Layers,
   LocateFixed,
   Magnet,
@@ -61,6 +62,7 @@ import { ECLIPSES } from '../data/eclipses';
 import { COMMERCIAL_FLIGHTS } from '../data/flights';
 import { LIDAR_ARCHAEOLOGY_SITES } from '../data/lidarSites';
 import { CITIES_BY_CONTINENT, PEAKS, PRESETS, TRENCHES } from '../data/places';
+import { PyramidContinentFilter, WORLD_PYRAMIDS } from '../data/pyramids';
 import { SUBSEA_CABLES } from '../data/subseaCables';
 import { WORLD_RECORDS, WorldRecordCategory } from '../data/worldRecords';
 import { WORLD_RECORD_YACHTS } from '../data/yachts';
@@ -83,6 +85,7 @@ import {
   LayerToggles,
   MagneticFlowMode,
   MagneticPresetId,
+  RaceTrackId,
   RideSpeedMode,
   SphereControlMode,
   SubseaCableSnapshot,
@@ -211,6 +214,8 @@ interface ControlDrawerProps {
   onSetHistoryMap: (id: HistoricalMapId) => void;
   onSetHistoryMapOpacity: (opacity: number) => void;
   onFocusHistoryLandmark: (lat: number, lon: number, label: string) => void;
+  onFocusPyramid?: (lat: number, lon: number, label: string, isUnderwater?: boolean) => void;
+  onStartRace?: (trackId: RaceTrackId, subRouteId?: string) => void;
   onSetCernActive: (active: boolean) => void;
   onSetCernMode: (mode: CernMagneticMode) => void;
   onSetExaggeration: (v: number) => void;
@@ -359,6 +364,8 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
   onSetHistoryMap,
   onSetHistoryMapOpacity,
   onFocusHistoryLandmark,
+  onFocusPyramid,
+  onStartRace,
   onSetCernActive,
   onSetCernMode,
   onSetExaggeration,
@@ -399,6 +406,8 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
   const [presetTab, setPresetTab] = useState<'scenic' | 'antarctica' | 'phenomena' | 'eclipse'>('scenic');
   const [recordFilter, setRecordFilter] = useState<'all' | WorldRecordCategory>('all');
   const [eclipseKindFilter, setEclipseKindFilter] = useState<'all' | 'solar' | 'lunar'>('all');
+  const [historySubView, setHistorySubView] = useState<'maps' | 'pyramids' | 'cartography'>('maps');
+  const [pyramidFilter, setPyramidFilter] = useState<PyramidContinentFilter>('all');
   const [disasterListFilter, setDisasterListFilter] = useState<'all' | 'earthquake' | 'volcano' | 'ringOfFire'>('all');
   const [wirePaletteOpen, setWirePaletteOpen] = useState(false);
   const [minimized, setMinimized] = useState(false);
@@ -2868,9 +2877,229 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
         </div>
       ) : activeTab === 'history' ? (
         <div className="overflow-y-auto drawer-scroll px-3.5 py-3 space-y-3 text-xs">
+          <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-slate-900/90 border border-slate-700/60">
+            <button
+              type="button"
+              onClick={() => setHistorySubView('maps')}
+              className={`py-1 px-1.5 rounded text-[10.5px] font-semibold cursor-pointer ${
+                historySubView === 'maps'
+                  ? 'bg-amber-500 text-slate-950'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Antique Maps
+            </button>
+            <button
+              type="button"
+              onClick={() => setHistorySubView('pyramids')}
+              className={`py-1 px-1.5 rounded text-[10.5px] font-semibold cursor-pointer ${
+                historySubView === 'pyramids'
+                  ? 'bg-amber-400 text-slate-950'
+                  : 'text-amber-200 hover:text-white'
+              }`}
+            >
+              Pyramids ({WORLD_PYRAMIDS.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setHistorySubView('cartography')}
+              className={`py-1 px-1.5 rounded text-[10.5px] font-semibold cursor-pointer ${
+                historySubView === 'cartography'
+                  ? 'bg-sky-500 text-slate-950'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Cartography
+            </button>
+          </div>
           {(() => {
             const activeMap =
               HISTORICAL_MAPS.find((m) => m.id === snap.historyMapId) ?? HISTORICAL_MAPS[0];
+            if (historySubView === 'pyramids') {
+              const filteredPyramids = WORLD_PYRAMIDS.filter((p) => {
+                if (pyramidFilter === 'all') return true;
+                if (pyramidFilter === 'underwater') return p.category === 'underwater';
+                if (pyramidFilter === 'africa') return p.continent.toLowerCase().includes('africa');
+                if (pyramidFilter === 'asia') return p.continent.toLowerCase().includes('asia');
+                return p.continent.toLowerCase().includes('americas');
+              });
+              const maxH = 146.6;
+              return (
+                <>
+                  <div className="p-2.5 rounded-lg bg-amber-950/35 border border-amber-500/40 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <div className="text-[11px] font-bold text-amber-200">
+                          World &amp; Underwater Pyramids
+                        </div>
+                        <div className="text-[10px] text-slate-300">
+                          Height, years to build, epoch &amp; seabed relief
+                        </div>
+                      </div>
+                      <Landmark className="w-4 h-4 text-amber-300 shrink-0" />
+                    </div>
+                    {onStartRace && (
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            onStartRace('pyramid-circuit', 'pyramid-global-tour');
+                            blurOnDone(e);
+                          }}
+                          className="py-1.5 px-2 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-[10.5px] cursor-pointer"
+                        >
+                          Pyramid Race (165s)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            onStartRace('pyramid-circuit', 'pyramid-underwater-express');
+                            blurOnDone(e);
+                          }}
+                          className="py-1.5 px-2 rounded bg-cyan-600/85 hover:bg-cyan-500 text-white font-semibold text-[10.5px] cursor-pointer"
+                        >
+                          Underwater 95s
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap gap-1">
+                    {(
+                      [
+                        ['all', `All (${WORLD_PYRAMIDS.length})`],
+                        ['underwater', 'Underwater'],
+                        ['africa', 'Africa'],
+                        ['asia', 'Asia'],
+                        ['americas', 'Americas'],
+                      ] as Array<[PyramidContinentFilter, string]>
+                    ).map(([fId, fLabel]) => (
+                      <button
+                        key={fId}
+                        type="button"
+                        onClick={() => setPyramidFilter(fId)}
+                        className={`px-2 py-0.5 rounded border text-[10px] font-semibold cursor-pointer ${
+                          pyramidFilter === fId
+                            ? fId === 'underwater'
+                              ? 'bg-cyan-500 text-slate-950 border-cyan-300'
+                              : 'bg-amber-500 text-slate-950 border-amber-300'
+                            : 'bg-slate-900/80 text-slate-300 border-slate-700/60 hover:border-amber-400/60'
+                        }`}
+                      >
+                        {fLabel}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="space-y-2">
+                    {filteredPyramids.map((p) => {
+                      const pct = Math.max(4, Math.min(100, Math.round((p.heightM / maxH) * 100)));
+                      const isUw = p.category === 'underwater';
+                      return (
+                        <div
+                          key={p.id}
+                          className={`p-2.5 rounded-lg border space-y-1.5 ${
+                            isUw
+                              ? 'bg-cyan-950/30 border-cyan-500/45'
+                              : 'bg-slate-800/65 border-slate-600/45'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-1.5">
+                            <div className="min-w-0">
+                              <div className="font-semibold text-[11.5px] text-amber-100 leading-tight">
+                                {p.name}
+                              </div>
+                              <div className="text-[10px] text-slate-400 mt-0.5">
+                                {p.location} · {isUw ? `Seabed ${p.siteElevationM} m` : p.continent}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                onFocusPyramid?.(p.lat, p.lon, p.name, isUw);
+                                blurOnDone(e);
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-900 hover:bg-slate-700 border border-amber-400/55 text-[10px] font-semibold text-amber-200 cursor-pointer shrink-0"
+                            >
+                              <MapPin className="w-3 h-3" />
+                              Inspect
+                            </button>
+                          </div>
+
+                          <div>
+                            <div className="flex justify-between text-[10px] mb-0.5">
+                              <span className="text-amber-300 font-semibold">{p.heightLabel}</span>
+                              <span className="font-mono-tabular text-slate-400">{p.heightM} m</span>
+                            </div>
+                            <div className="h-1.5 w-full rounded-full bg-slate-900 overflow-hidden">
+                              <div
+                                className={`h-full rounded-full ${isUw ? 'bg-cyan-400' : 'bg-amber-400'}`}
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                          </div>
+
+                          <div className="space-y-0.5 text-[10px] bg-slate-950/55 rounded p-1.5 border border-slate-700/40">
+                            <div>
+                              <span className="text-slate-400">Years to Build: </span>
+                              <span className="text-emerald-200 font-semibold">{p.yearsToBuild}</span>
+                            </div>
+                            <div>
+                              <span className="text-slate-400">Epoch: </span>
+                              <span className="text-sky-200">{p.epoch}</span>
+                            </div>
+                            <div>
+                              <span className="text-slate-400">Built: </span>
+                              <span className="text-amber-200 font-mono-tabular">{p.builtDate}</span>
+                            </div>
+                            <div>
+                              <span className="text-slate-400">Base: </span>
+                              <span className="text-slate-200 font-mono-tabular">{p.baseFootprint}</span>
+                              <span className="text-slate-400"> · Vol: </span>
+                              <span className="text-slate-200 font-mono-tabular">{p.volumeLabel}</span>
+                            </div>
+                            <div>
+                              <span className="text-slate-400">Material: </span>
+                              <span className="text-slate-300">{p.material}</span>
+                            </div>
+                          </div>
+
+                          <p className="text-[10px] text-slate-300 leading-snug">{p.summary}</p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              );
+            }
+            if (historySubView === 'cartography') {
+              return (
+                <section className="p-2.5 rounded-lg bg-slate-900/70 border border-amber-500/25 space-y-2">
+                  <div className="text-[11px] font-semibold text-amber-200 uppercase tracking-wider">
+                    Cartography Foundations &amp; Projections
+                  </div>
+                  <div className="space-y-1.5">
+                    {CARTOGRAPHY_KNOWLEDGE.map((topic) => (
+                      <div
+                        key={topic.id}
+                        className="p-2 rounded bg-slate-950/75 border border-slate-700/55 space-y-1"
+                      >
+                        <div className="text-[11px] font-semibold text-slate-100">
+                          {topic.title}
+                        </div>
+                        <div className="text-[9.5px] font-mono-tabular text-sky-300">
+                          {topic.formulaOrRule}
+                        </div>
+                        <p className="text-[10px] text-slate-300 leading-snug">{topic.summary}</p>
+                        <p className="text-[10px] text-amber-200/90 leading-snug">
+                          {topic.keyTakeaway}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              );
+            }
             return (
               <>
                 <div className="p-2.5 rounded-lg bg-slate-900/85 border border-amber-500/35 space-y-2">

@@ -22,6 +22,7 @@ import {
   Globe2,
   Grid3x3,
   Info,
+  Landmark,
   Layers,
   Magnet,
   MapPin,
@@ -53,6 +54,7 @@ import {
   ZoomIn,
 } from 'lucide-react';
 import { COMMERCIAL_FLIGHTS } from '../data/flights';
+import { PyramidContinentFilter, WORLD_PYRAMIDS } from '../data/pyramids';
 import { makeRecordKey, RACE_TRACK_METAS } from '../data/raceTracks';
 import { WORLD_RECORD_YACHTS } from '../data/yachts';
 import {
@@ -154,6 +156,7 @@ interface IosBottomDockProps {
   onSetHistoryMap: (id: HistoricalMapId) => void;
   onSetHistoryMapOpacity: (opacity: number) => void;
   onFocusHistoryLandmark?: (lat: number, lon: number, label: string) => void;
+  onFocusPyramid?: (lat: number, lon: number, label: string, isUnderwater?: boolean) => void;
   onStartRide: (mode: Exclude<RideSpeedMode, null>) => void;
   onStopRide: () => void;
   onToggleSunMoon: (enabled: boolean) => void;
@@ -275,7 +278,7 @@ const TAB_TITLES: Record<BottomNavTab, string> = {
   inspect: 'Inspect Surface, Relief & Wireframe',
   layers: 'Flights, Yachts, Weather, Cables & ISS',
   magnetism: 'Magnetism, Sub-Layers, Aurora & CERN',
-  antiqueMaps: 'Antique Maps & Cartography Knowledge',
+  antiqueMaps: 'History · Antique Maps, World Pyramids & Cartography',
   sky: 'Sun & Sky · Constellations, Seasons & Time',
   analemma: 'Analemma · Clean Terrain, Tilt & Speed',
   move: 'Compass Ring, Steuerungskugel XYZ & Pan',
@@ -354,6 +357,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
   onSetHistoryMap,
   onSetHistoryMapOpacity,
   onFocusHistoryLandmark,
+  onFocusPyramid,
   onStartRide,
   onStopRide,
   onToggleSunMoon,
@@ -398,7 +402,8 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
   onSetRaceSteerAssist,
 }) => {
   const [wirePaletteOpen, setWirePaletteOpen] = useState(false);
-  const [antiqueSubView, setAntiqueSubView] = useState<'atlas' | 'cartography'>('atlas');
+  const [antiqueSubView, setAntiqueSubView] = useState<'atlas' | 'pyramids' | 'cartography'>('atlas');
+  const [pyramidFilter, setPyramidFilter] = useState<PyramidContinentFilter>('all');
   const [openLayerDropdown, setOpenLayerDropdown] = useState<
     'flights' | 'yachts' | 'iss' | 'weather' | 'cables' | 'disasters' | null
   >(null);
@@ -413,6 +418,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
   const [selectedRaceSubMap, setSelectedRaceSubMap] = useState<Record<RaceTrackId, string>>({
     'tropics-bus': 'equator-tour',
     'history-wonders': '10-wonders-grand',
+    'pyramid-circuit': 'pyramid-global-tour',
     'analemma-africa': 'africa-analemma-plane',
     'eclipse-chase': 'eclipse-2027-luxor',
     'antarctica-circle': 'antarctica-665',
@@ -590,7 +596,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
     },
     {
       id: 'antiqueMaps',
-      label: 'Antique Maps',
+      label: 'History',
       active: activeTab === 'antiqueMaps',
       badge: snap.layers.historyMap ? 'ON' : undefined,
       accentClass: snap.layers.historyMap ? 'text-amber-300' : 'text-amber-200/80',
@@ -2096,7 +2102,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                       Antique Overlay {snap.layers.historyMap ? 'ON' : 'OFF'}
                     </button>
 
-                    <div className="inline-flex rounded-xl bg-slate-900/90 border border-slate-700/60 p-0.5 gap-1">
+                    <div className="inline-flex flex-wrap rounded-xl bg-slate-900/90 border border-slate-700/60 p-0.5 gap-1">
                       <button
                         type="button"
                         onClick={() => setAntiqueSubView('atlas')}
@@ -2107,7 +2113,19 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                         }`}
                       >
                         <ScrollText className="w-3 h-3" />
-                        Famous World Maps ({HISTORICAL_MAPS.length})
+                        Antique Maps ({HISTORICAL_MAPS.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAntiqueSubView('pyramids')}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10.5px] font-semibold cursor-pointer ${
+                          antiqueSubView === 'pyramids'
+                            ? 'bg-amber-400 text-slate-950'
+                            : 'text-amber-200 hover:text-white'
+                        }`}
+                      >
+                        <Landmark className="w-3 h-3" />
+                        Pyramids ({WORLD_PYRAMIDS.length})
                       </button>
                       <button
                         type="button"
@@ -2119,7 +2137,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                         }`}
                       >
                         <BookOpen className="w-3 h-3" />
-                        Cartography Knowledge
+                        Cartography
                       </button>
                     </div>
 
@@ -2268,6 +2286,185 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                         </div>
                       </div>
                     </div>
+                  ) : antiqueSubView === 'pyramids' ? (
+                    (() => {
+                      const filteredPyramids = WORLD_PYRAMIDS.filter((p) => {
+                        if (pyramidFilter === 'all') return true;
+                        if (pyramidFilter === 'underwater') return p.category === 'underwater';
+                        if (pyramidFilter === 'africa') return p.continent.toLowerCase().includes('africa');
+                        if (pyramidFilter === 'asia') return p.continent.toLowerCase().includes('asia');
+                        return p.continent.toLowerCase().includes('americas');
+                      });
+                      const maxH = 146.6;
+                      return (
+                        <div className="space-y-2">
+                          <div className="rounded-lg bg-amber-950/35 border border-amber-500/40 p-2 flex flex-wrap items-center justify-between gap-1.5">
+                            <div>
+                              <div className="text-[11px] font-bold text-amber-200">
+                                World &amp; Underwater Pyramids Archive
+                              </div>
+                              <div className="text-[9.5px] text-slate-300">
+                                Height, build duration, epochs &amp; sunken seabed sites
+                              </div>
+                            </div>
+                            <div className="flex flex-wrap gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onStartRace('pyramid-circuit', 'pyramid-global-tour');
+                                  onSelectTab(null);
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-[10px] font-bold cursor-pointer"
+                              >
+                                <Flag className="w-3 h-3" />
+                                Pyramid Race
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onStartRace('pyramid-circuit', 'pyramid-underwater-express');
+                                  onSelectTab(null);
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-cyan-600/85 hover:bg-cyan-500 text-white text-[10px] font-semibold cursor-pointer"
+                              >
+                                <Waves className="w-3 h-3" />
+                                Underwater 95s
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap gap-1">
+                            {(
+                              [
+                                ['all', `All (${WORLD_PYRAMIDS.length})`],
+                                ['underwater', 'Underwater'],
+                                ['africa', 'Africa'],
+                                ['asia', 'Asia'],
+                                ['americas', 'Americas'],
+                              ] as Array<[PyramidContinentFilter, string]>
+                            ).map(([fId, fLabel]) => (
+                              <button
+                                key={fId}
+                                type="button"
+                                onClick={() => setPyramidFilter(fId)}
+                                className={`px-2 py-0.5 rounded-lg border text-[10px] font-semibold cursor-pointer ${
+                                  pyramidFilter === fId
+                                    ? fId === 'underwater'
+                                      ? 'bg-cyan-500 text-slate-950 border-cyan-300'
+                                      : 'bg-amber-500 text-slate-950 border-amber-300'
+                                    : 'bg-slate-900/80 text-slate-300 border-slate-700/60 hover:border-amber-400/60'
+                                }`}
+                              >
+                                {fLabel}
+                              </button>
+                            ))}
+                          </div>
+
+                          <div className="grid grid-cols-1 gap-1.5">
+                            {filteredPyramids.map((p) => {
+                              const pct = Math.max(4, Math.min(100, Math.round((p.heightM / maxH) * 100)));
+                              const isUw = p.category === 'underwater';
+                              return (
+                                <div
+                                  key={p.id}
+                                  className={`rounded-lg border p-2 space-y-1.5 ${
+                                    isUw
+                                      ? 'bg-cyan-950/30 border-cyan-500/45'
+                                      : 'bg-slate-900/75 border-slate-700/60'
+                                  }`}
+                                >
+                                  <div className="flex items-start justify-between gap-2">
+                                    <div className="min-w-0">
+                                      <div className="flex items-center gap-1.5 flex-wrap">
+                                        <span className="font-bold text-[11px] text-amber-100">
+                                          {p.name}
+                                        </span>
+                                        <span
+                                          className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                                            isUw
+                                              ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-400/50'
+                                              : 'bg-amber-500/20 text-amber-200 border border-amber-400/40'
+                                          }`}
+                                        >
+                                          {isUw ? `Underwater ${p.siteElevationM} m` : p.continent}
+                                        </span>
+                                      </div>
+                                      <div className="text-[9.5px] text-slate-400">
+                                        {p.location} · {p.lat.toFixed(2)}°, {p.lon.toFixed(2)}°
+                                      </div>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onFocusPyramid?.(p.lat, p.lon, p.name, isUw)
+                                      }
+                                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-amber-400/55 text-[9.5px] font-semibold text-amber-200 cursor-pointer shrink-0"
+                                    >
+                                      <MapPin className="w-3 h-3" />
+                                      Inspect
+                                    </button>
+                                  </div>
+
+                                  <div>
+                                    <div className="flex items-center justify-between text-[9.5px] mb-0.5">
+                                      <span className="text-slate-300 font-semibold">
+                                        Height: <span className="text-amber-300 font-mono-tabular">{p.heightLabel}</span>
+                                      </span>
+                                      <span className="font-mono-tabular text-slate-400">
+                                        {p.heightM} m / 146.6 m
+                                      </span>
+                                    </div>
+                                    <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                                      <div
+                                        className={`h-full rounded-full ${
+                                          isUw ? 'bg-cyan-400' : 'bg-amber-400'
+                                        }`}
+                                        style={{ width: `${pct}%` }}
+                                      />
+                                    </div>
+                                  </div>
+
+                                  <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-[9.5px] bg-slate-950/60 rounded p-1.5 border border-slate-800/80">
+                                    <div>
+                                      <span className="text-slate-400">Years to Build: </span>
+                                      <span className="text-emerald-200 font-semibold">{p.yearsToBuild}</span>
+                                    </div>
+                                    <div>
+                                      <span className="text-slate-400">Built: </span>
+                                      <span className="text-amber-200 font-mono-tabular">{p.builtDate}</span>
+                                    </div>
+                                    <div className="col-span-2">
+                                      <span className="text-slate-400">Epoch: </span>
+                                      <span className="text-sky-200">{p.epoch}</span>
+                                    </div>
+                                    <div>
+                                      <span className="text-slate-400">Base: </span>
+                                      <span className="text-slate-200 font-mono-tabular">{p.baseFootprint}</span>
+                                    </div>
+                                    <div>
+                                      <span className="text-slate-400">Volume: </span>
+                                      <span className="text-slate-200 font-mono-tabular">{p.volumeLabel}</span>
+                                    </div>
+                                    <div className="col-span-2">
+                                      <span className="text-slate-400">Builder: </span>
+                                      <span className="text-slate-200">{p.builder}</span>
+                                    </div>
+                                    <div className="col-span-2">
+                                      <span className="text-slate-400">Material: </span>
+                                      <span className="text-slate-300">{p.material}</span>
+                                    </div>
+                                  </div>
+
+                                  <p className="text-[9.5px] text-slate-300 leading-snug">
+                                    {p.summary}
+                                  </p>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })()
                   ) : (
                     /* Cartography Knowledge Grid */
                     <div className="grid grid-cols-1 gap-1.5">
@@ -3602,6 +3799,9 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                               {track.id === 'history-wonders' && (
                                 <Bus className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                               )}
+                              {track.id === 'pyramid-circuit' && (
+                                <Landmark className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                              )}
                               {track.id === 'analemma-africa' && (
                                 <Plane className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                               )}
@@ -3657,6 +3857,8 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                     </span>
                     {(
                       [
+                        ['pyramid-global-tour', 'Pyramids World Race (Japan→Giza→Americas)', 'pyramid-circuit'],
+                        ['pyramid-underwater-express', 'Underwater Pyramids 95s', 'pyramid-circuit'],
                         ['10-wonders-grand', '10 Wonders 3m Bus (10m Seabed)', 'history-wonders'],
                         ['10-wonders-90s', '10 Wonders 90s Express', 'history-wonders'],
                         ['equator-tour', 'Equator 0° Bus', 'tropics-bus'],

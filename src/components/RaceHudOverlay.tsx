@@ -12,6 +12,7 @@ import {
   Compass,
   Flag,
   Globe,
+  Landmark,
   Magnet,
   Maximize2,
   Minimize2,
@@ -617,6 +618,7 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
   const trackIcon = (id: RaceTrackId) => {
     if (id === 'tropics-bus') return <Bus className="w-4 h-4 text-rose-300" />;
     if (id === 'history-wonders') return <Bus className="w-4 h-4 text-amber-300" />;
+    if (id === 'pyramid-circuit') return <Landmark className="w-4 h-4 text-amber-300" />;
     if (id === 'analemma-africa') return <Plane className="w-4 h-4 text-amber-300" />;
     if (id === 'eclipse-chase') return <Sun className="w-4 h-4 text-purple-300" />;
     if (id === 'antarctica-circle') return <Mountain className="w-4 h-4 text-amber-300" />;
@@ -1050,9 +1052,14 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
                 {race.isSeabedSection
                   ? `Seabed ${race.curAltM.toLocaleString('en-US')} m · Road ${(
                       race.seabedRoadAltM ??
-                      race.curAltM + (race.trackId === 'history-wonders' ? 10 : 1000)
+                      race.curAltM +
+                        (race.trackId === 'history-wonders' || race.trackId === 'pyramid-circuit'
+                          ? 10
+                          : 1000)
                     ).toLocaleString('en-US')} m (${
-                      race.trackId === 'history-wonders' ? '+10 m' : '+1 km'
+                      race.trackId === 'history-wonders' || race.trackId === 'pyramid-circuit'
+                        ? '+10 m'
+                        : '+1 km'
                     })`
                   : `Seabed ${race.curAltM.toLocaleString('en-US')} m`}
               </span>
@@ -1080,6 +1087,7 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
               </span>
               {(
                 [
+                  ['pyramid-circuit', 'pyramid-global-tour', 'Pyramids'],
                   ['history-wonders', '10-wonders-grand', '10 Wonders'],
                   ['tropics-bus', 'equator-tour', 'Eq 0°'],
                   ['tropics-bus', 'cancer-tour', '23.4°N'],

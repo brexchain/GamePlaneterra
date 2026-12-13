@@ -2515,6 +2515,254 @@ function buildHistoryWondersSpec(subRouteId: string): RaceTrackSpec {
   };
 }
 
+interface PyramidRouteStation {
+  lon: number;
+  lat: number;
+  name: string;
+  region: string;
+  fact: string;
+  depthMode: 'ground' | 'seabed';
+}
+
+const PYRAMID_GLOBAL_STATIONS: PyramidRouteStation[] = [
+  {
+    lon: 123.01,
+    lat: 24.43,
+    name: '1. Yonaguni Underwater Pyramid (Japan)',
+    region: 'Ryukyu Seabed · −25 m Depth',
+    fact: 'Start on the ocean floor! A 27 m terraced rectilinear underwater monolith submerged off Yonaguni Island since the Ice Age.',
+    depthMode: 'seabed',
+  },
+  {
+    lon: 120.5,
+    lat: 33.8,
+    name: 'Yellow Sea Coastal Shelf Ascent',
+    region: 'East China Shelf → Hebei Coast',
+    fact: 'Climbing out of the East China Sea toward northern China’s mountain ridges & ancient fortifications.',
+    depthMode: 'ground',
+  },
+  {
+    lon: 116.57,
+    lat: 40.43,
+    name: '2. Over the Great Wall of China',
+    region: 'Badaling / Yan Mountains · China',
+    fact: 'Soaring across the Great Wall of China (~21,196 km total frontier ramparts) connecting toward Qin Shi Huang’s pyramids!',
+    depthMode: 'ground',
+  },
+  {
+    lon: 109.25,
+    lat: 34.38,
+    name: '3. Xi’an Great White & Qin Pyramids',
+    region: 'Shaanxi Wei River Plain · China',
+    fact: '38+ monumental earthen pyramids rise across Shaanxi—including Emperor Qin Shi Huang’s 76 m (orig. 115 m) mausoleum built over 38 years.',
+    depthMode: 'ground',
+  },
+  {
+    lon: 102.89,
+    lat: 24.52,
+    name: 'Lake Fuxian Underwater Pyramid',
+    region: 'Yunnan Deep Rift Lake · China',
+    fact: 'Below Lake Fuxian sit 8 sunken stone structures, including a 19 m 5-tier stepped underwater pyramid mapped by sonar.',
+    depthMode: 'ground',
+  },
+  {
+    lon: 46.1,
+    lat: 30.96,
+    name: '4. Great Ziggurat of Ur',
+    region: 'Mesopotamia · Southern Iraq',
+    fact: 'Built c. 2100 BCE by King Ur-Nammu across ~20 years: mud-brick terraces climbing toward the Euphrates sky sanctuary.',
+    depthMode: 'ground',
+  },
+  {
+    lon: 31.13,
+    lat: 29.98,
+    name: '5. Great Pyramid of Giza & Saqqara',
+    region: 'Giza Plateau · Nile Valley, Egypt',
+    fact: 'Khufu (146.6 m, ~25 yrs), Khafre (143.5 m), Red Pyramid (105 m) & Imhotep’s Step Pyramid of Djoser (~2670 BCE)!',
+    depthMode: 'ground',
+  },
+  {
+    lon: -5.6,
+    lat: 35.9,
+    name: 'Gibraltar Seabed Descent',
+    region: 'Strait of Gibraltar → North Atlantic Floor',
+    fact: 'Leaving Africa & the Mediterranean behind—sealing cabins and diving onto the North Atlantic seabed toward sunken pyramids!',
+    depthMode: 'seabed',
+  },
+  {
+    lon: -27.25,
+    lat: 38.65,
+    name: '6. Azores Underwater Pyramid',
+    region: 'Mid-Atlantic Terceira Bank · −40 m',
+    fact: 'A 60 m tall square-base stepped underwater structure reported between Terceira & São Miguel along the Mid-Atlantic Ridge!',
+    depthMode: 'seabed',
+  },
+  {
+    lon: -48.0,
+    lat: 31.2,
+    name: 'Mid-Atlantic Fracture Abyss (10 m AGL)',
+    region: 'West Atlantic Seabed Floor',
+    fact: 'Gliding 10 m above basaltic ocean ridges and fracture valleys crossing toward the Bahama Banks.',
+    depthMode: 'seabed',
+  },
+  {
+    lon: -79.28,
+    lat: 25.76,
+    name: '7. Bimini Road & Sunken Caribbean Shelf',
+    region: 'Great Bahama Bank · Underwater −6 m',
+    fact: 'Submerged rectilinear limestone blocks off North Bimini & Cuba’s Guanahacabibes deep anomalies before landing in Mesoamerica!',
+    depthMode: 'seabed',
+  },
+  {
+    lon: -88.57,
+    lat: 20.68,
+    name: '8. El Castillo · Chichén Itzá',
+    region: 'Yucatán Limestone Plain · Mexico',
+    fact: '30 m astronomical pyramid with 365 calendar steps—equinox sunlight paints seven descending serpent triangles down the stairs.',
+    depthMode: 'ground',
+  },
+  {
+    lon: -98.84,
+    lat: 19.69,
+    name: '9. Teotihuacán · Pyramid of the Sun',
+    region: 'Basin of Mexico · 2,300 m',
+    fact: '65.5 m 5-tier stepped pyramid aligned to solar zenith sunsets, linked closely with the 55 m Great Pyramid of Cholula (4.45M m³)!',
+    depthMode: 'ground',
+  },
+  {
+    lon: -77.52,
+    lat: -10.89,
+    name: '10. Caral-Supe Pyramids (Peru Finish)',
+    region: 'Supe Valley · Coast of Peru',
+    fact: 'Built c. 3000 BCE—contemporaries of Old Kingdom Egypt! Shicra woven stone bags made these Americas pyramids earthquake-proof.',
+    depthMode: 'ground',
+  },
+];
+
+const PYRAMID_SUBMERGED_STATIONS: PyramidRouteStation[] = [
+  PYRAMID_GLOBAL_STATIONS[0], // Yonaguni Underwater
+  {
+    lon: 127.6,
+    lat: 26.2,
+    name: 'Okinawa Trough Abyssal Trench',
+    region: 'Ryukyu Seabed · −2,000 m',
+    fact: 'Racing across deep Ryukyu trench strata connecting Yonaguni’s submerged terraces toward mainland China.',
+    depthMode: 'seabed',
+  },
+  PYRAMID_GLOBAL_STATIONS[2], // Great Wall of China
+  PYRAMID_GLOBAL_STATIONS[4], // Lake Fuxian Underwater Pyramid
+  PYRAMID_GLOBAL_STATIONS[6], // Giza
+  PYRAMID_GLOBAL_STATIONS[7], // Gibraltar Descent
+  PYRAMID_GLOBAL_STATIONS[8], // Azores Underwater Pyramid
+  {
+    lon: -84.9,
+    lat: 21.88,
+    name: 'Cuba Guanahacabibes Deep Anomaly',
+    region: 'Yucatán Channel Floor · −650 m',
+    fact: 'Deep sonar surveys off western Cuba revealed symmetric rectilinear megastructures at −650 m depth near the Bimini Bank!',
+    depthMode: 'seabed',
+  },
+  PYRAMID_GLOBAL_STATIONS[10], // Bimini Road
+  PYRAMID_GLOBAL_STATIONS[11], // Chichen Itza
+  PYRAMID_GLOBAL_STATIONS[12], // Teotihuacan
+];
+
+function buildPyramidCircuitSpec(subRouteId: string): RaceTrackSpec {
+  const isUnderwaterFocus = subRouteId === 'pyramid-underwater-express';
+  const stations = isUnderwaterFocus
+    ? PYRAMID_SUBMERGED_STATIONS
+    : PYRAMID_GLOBAL_STATIONS;
+  const targetSec = isUnderwaterFocus ? 95 : 165;
+
+  const waypoints: Array<[number, number]> = [];
+  const waypointSeabedBlend: number[] = [];
+
+  for (let i = 0; i < stations.length - 1; i++) {
+    const a = stations[i];
+    const b = stations[i + 1];
+    const segKm = haversineKm(a.lat, a.lon, b.lat, b.lon);
+    const steps = Math.max(8, Math.round(segKm / 170));
+    const aSea = a.depthMode === 'seabed' ? 1 : 0;
+    const bSea = b.depthMode === 'seabed' ? 1 : 0;
+    for (let s = 0; s < steps; s++) {
+      const t = s / steps;
+      const [lon, lat] = interpolateLonLat(a.lon, a.lat, b.lon, b.lat, t);
+      waypoints.push([lon, lat]);
+      const smoothT = t * t * (3 - 2 * t);
+      waypointSeabedBlend.push(aSea + (bSea - aSea) * smoothT);
+    }
+  }
+  const lastSt = stations[stations.length - 1];
+  waypoints.push([lastSt.lon, lastSt.lat]);
+  waypointSeabedBlend.push(lastSt.depthMode === 'seabed' ? 1 : 0);
+
+  const cumKm: number[] = [0];
+  let totalKmFloat = 0;
+  for (let i = 0; i < waypoints.length - 1; i++) {
+    totalKmFloat += Math.max(
+      1,
+      haversineKm(waypoints[i][1], waypoints[i][0], waypoints[i + 1][1], waypoints[i + 1][0])
+    );
+    cumKm.push(totalKmFloat);
+  }
+  const totalKm = Math.max(1000, Math.round(totalKmFloat));
+
+  const checkpoints: RaceCheckpointDef[] = stations.map((st, idx) => {
+    let bestIdx = 0;
+    let bestDist = Infinity;
+    for (let j = 0; j < waypoints.length; j++) {
+      const d = haversineKm(st.lat, st.lon, waypoints[j][1], waypoints[j][0]);
+      if (d < bestDist) {
+        bestDist = d;
+        bestIdx = j;
+      }
+    }
+    const rawProg = cumKm[bestIdx] / Math.max(1, totalKmFloat);
+    return {
+      id: `pyr-${idx + 1}`,
+      name: st.name,
+      region: st.region,
+      fact: st.fact,
+      progress:
+        idx === 0
+          ? 0.02
+          : idx === stations.length - 1
+            ? 0.992
+            : Math.min(0.985, Math.max(0.03, rawProg)),
+      lat: st.lat,
+      lon: st.lon,
+    };
+  });
+
+  const oneDaySpeedKmh = Math.round(totalKm / 24);
+  return {
+    trackId: 'pyramid-circuit',
+    trackName: isUnderwaterFocus
+      ? 'Underwater & Land Pyramids Sprint (95s)'
+      : 'Pyramid-to-Pyramid World Race',
+    subRouteId: isUnderwaterFocus ? 'pyramid-underwater-express' : 'pyramid-global-tour',
+    subRouteLabel: isUnderwaterFocus
+      ? 'Yonaguni → Fuxian → Giza → Azores → Bimini → Mexico'
+      : 'Japan Seabed → Great Wall → Giza → Azores → Americas',
+    realRecordLabel: `${totalKm.toLocaleString('en-US')} km · Underwater + Continent Pyramids`,
+    dayRefLabel: `${targetSec}s Tour · +10 m Underwater Pyramid Seabed`,
+    targetTimeSec: targetSec,
+    refSpeedKmh: oneDaySpeedKmh,
+    roadColor: '#eab308',
+    accentColor: '#38bdf8',
+    roadWidthUnits: 6.2,
+    waypoints,
+    checkpoints,
+    totalKm,
+    isClosedLoop: false,
+    isBusTour: true,
+    hasSeabedRelief: true,
+    seabedOffsetM: 10,
+    allowMountainGround: true,
+    waypointSeabedBlend,
+  };
+}
+
 export const RACE_TRACK_METAS: RaceTrackMeta[] = [
   {
     id: 'tropics-bus',
@@ -2577,6 +2825,31 @@ export const RACE_TRACK_METAS: RaceTrackMeta[] = [
         subtitle: 'Fast 90-second bus tour across all ancient wonders & Atlantic floor',
         lengthKm: 23800,
         recordLabel: '90s · Express Tour',
+      },
+    ],
+  },
+  {
+    id: 'pyramid-circuit',
+    title: 'Pyramid-to-Pyramid Continent Race',
+    shortLabel: 'Pyramids Race',
+    subtitle:
+      'Start at Japan’s Yonaguni underwater pyramid, soar over the Great Wall of China & Xi’an pyramids, race to Giza, dive to Atlantic Azores & Bimini sunken pyramids, and finish at Teotihuacán & Caral Peru!',
+    surfaceNote: 'Japan seabed start · Great Wall · Giza · Underwater & Americas pyramids',
+    defaultSubRouteId: 'pyramid-global-tour',
+    subRoutes: [
+      {
+        id: 'pyramid-global-tour',
+        label: 'Japan Seabed → Great Wall → Giza → Americas (165s)',
+        subtitle: 'Yonaguni −25m → Great Wall → Xi’an → Ur → Giza → Azores → Bimini → Mexico → Peru',
+        lengthKm: 28400,
+        recordLabel: '165s · Continent Pyramids',
+      },
+      {
+        id: 'pyramid-underwater-express',
+        label: 'Underwater & Land Pyramids Sprint (95s)',
+        subtitle: 'Yonaguni −25m → Great Wall → Fuxian Lake → Giza → Azores −40m → Cuba/Bimini → Mexico',
+        lengthKm: 24900,
+        recordLabel: '95s · Underwater Pyramids',
       },
     ],
   },
@@ -3109,6 +3382,7 @@ export function buildRaceTrackSpec(
       : meta.defaultSubRouteId;
   if (trackId === 'tropics-bus') return buildTropicsBusSpec(subId);
   if (trackId === 'history-wonders') return buildHistoryWondersSpec(subId);
+  if (trackId === 'pyramid-circuit') return buildPyramidCircuitSpec(subId);
   if (trackId === 'analemma-africa') return buildAnalemmaAfricaSpec(subId);
   if (trackId === 'eclipse-chase') return buildEclipseChaseSpec(subId);
   if (trackId === 'antarctica-circle') return buildAntarcticaSpec(subId);

@@ -456,6 +456,7 @@ export interface LayerToggles {
 export type RaceTrackId =
   | 'tropics-bus'
   | 'history-wonders'
+  | 'pyramid-circuit'
   | 'analemma-africa'
   | 'eclipse-chase'
   | 'antarctica-circle'
