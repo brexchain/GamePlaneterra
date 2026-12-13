@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   Activity,
   Anchor,
+  ArrowUp,
   Cable,
   ChevronDown,
   ChevronLeft,
@@ -28,6 +29,7 @@ import {
   Sparkles,
   Sun,
   Video,
+  Waves,
   X,
 } from 'lucide-react';
 import { WIREFRAME_COLOR_SWATCHES } from '../engine/astronomy';
@@ -87,12 +89,12 @@ interface SideWorkspaceDockProps {
 
 const INSPECT_MODES: Array<{ id: TerrainMode; label: string; title: string }> = [
   { id: 'terrain', label: 'Terrain', title: 'Topographic elevation & ocean depth shader' },
+  { id: 'infrared', label: 'Infrared', title: 'Altitude bands relative to Lighthouse elevation' },
+  { id: 'bathymetry', label: 'Sea Depths', title: 'Submerged seafloor bathymetry & ocean ridges' },
+  { id: 'lidarXray', label: 'LiDAR', title: 'NASA canopy-stripped bare-earth archaeological X-Ray' },
+  { id: 'reliefSlope', label: 'Slope', title: 'Tectonic scarp gradient & relief contrast' },
   { id: 'seasons', label: 'Seasons', title: 'Animated winter snowpack & summer melt cycle' },
   { id: 'weather', label: 'Weather', title: 'Live global clouds, wind vectors & precipitation' },
-  { id: 'lidarXray', label: 'LiDAR', title: 'NASA canopy-stripped bare-earth archaeological X-Ray' },
-  { id: 'bathymetry', label: 'Sea Depths', title: 'Submerged seafloor bathymetry & ocean ridges' },
-  { id: 'reliefSlope', label: 'Slope', title: 'Tectonic scarp gradient & relief contrast' },
-  { id: 'infrared', label: 'Infrared', title: 'Altitude bands relative to Lighthouse elevation' },
   { id: 'sight', label: 'Sight', title: '360° line-of-sight horizon visibility from Lighthouse' },
   { id: 'twilight', label: 'Twilight', title: 'Darkened night & civil/nautical/astronomical Dämmerung glow' },
   { id: 'magneticOnly', label: 'Mag Only', title: 'Hide Earth surface and isolate magnetic flux' },
@@ -104,9 +106,11 @@ const TRAVEL_ALTITUDES: Array<{
   title: string;
   agl: number;
 }> = [
+  { id: 'diver', label: 'Diver', title: 'Ocean depths seabed diver (~25 m above seafloor)', agl: 25 },
   { id: 'ground', label: 'Walk 0m', title: 'Ground surface walk (0 m AGL)', agl: 0 },
   { id: 'lighthouse', label: '1 km', title: '1 km elevated look', agl: 1000 },
   { id: 'airliner', label: '10 km', title: 'Commercial airliner altitude (10 km)', agl: 10000 },
+  { id: 'stratos35km', label: '35 km', title: 'Felix Baumgartner Stratos jump height (35 km)', agl: 35000 },
   { id: 'iss', label: 'ISS 400k', title: 'ISS orbital height (400 km)', agl: 400000 },
 ];
 
@@ -576,21 +580,27 @@ export const SideWorkspaceDock: React.FC<SideWorkspaceDockProps> = ({
                 className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border transition-colors cursor-pointer ${
                   snap.eyeView
                     ? 'bg-emerald-500 text-slate-950 border-emerald-300 shadow-lg'
-                    : 'bg-gradient-to-r from-amber-500/20 to-emerald-500/15 border-amber-400/55 text-amber-100 hover:border-amber-300'
+                    : 'bg-sky-500/15 border-sky-400/50 text-sky-100 hover:border-emerald-400'
                 }`}
               >
                 <div className="flex items-center gap-2 min-w-0">
-                  <LighthouseIcon className="w-4 h-4 shrink-0" />
+                  {snap.eyeView ? (
+                    <LighthouseIcon className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <Globe2 className="w-4 h-4 shrink-0" />
+                  )}
                   <div className="text-left min-w-0">
                     <div className="text-[11.5px] font-bold leading-tight truncate">
-                      {snap.eyeView ? 'Lighthouse View · ON' : 'Lighthouse View'}
+                      {snap.eyeView ? 'Lighthouse · ON' : 'Map'}
                     </div>
                     <div
                       className={`text-[9.5px] truncate ${
                         snap.eyeView ? 'text-slate-900 font-medium' : 'text-slate-300'
                       }`}
                     >
-                      Closest ground relief · WASD NPC walk
+                      {snap.eyeView
+                        ? 'Closest ground relief · WASD NPC walk'
+                        : 'Orbital map view · Click for Lighthouse POV'}
                     </div>
                   </div>
                 </div>
@@ -706,11 +716,17 @@ export const SideWorkspaceDock: React.FC<SideWorkspaceDockProps> = ({
                 <div className="text-[9.5px] uppercase tracking-wider font-semibold text-slate-400">
                   Walk · Plane · ISS Heights (Click = On / Off)
                 </div>
-                <div className="grid grid-cols-4 gap-1">
+                <div className="grid grid-cols-3 gap-1">
                   {TRAVEL_ALTITUDES.map((p) => {
                     const active =
                       snap.eyeView &&
-                      Math.abs(snap.agl - p.agl) < (p.agl >= 10000 ? 1500 : 120);
+                      (p.id === 'diver'
+                        ? snap.mode === 'bathymetry' &&
+                          snap.obsGroundAlt < -100 &&
+                          Math.abs(snap.agl - 25) < 40
+                        : p.id === 'ground'
+                          ? snap.agl < 10 && snap.mode !== 'bathymetry'
+                          : Math.abs(snap.agl - p.agl) < (p.agl >= 10000 ? 2000 : 120));
                     return (
                       <button
                         key={p.id}
@@ -723,13 +739,17 @@ export const SideWorkspaceDock: React.FC<SideWorkspaceDockProps> = ({
                         }}
                         className={`flex flex-col items-center justify-center gap-0.5 py-1 px-0.5 rounded border text-[9.5px] font-medium cursor-pointer transition-colors ${
                           active
-                            ? 'bg-amber-500 text-slate-950 border-amber-300 font-semibold'
+                            ? p.id === 'diver'
+                              ? 'bg-cyan-400 text-slate-950 border-cyan-200 font-semibold'
+                              : 'bg-amber-500 text-slate-950 border-amber-300 font-semibold'
                             : 'bg-slate-800/80 text-slate-200 border-slate-600/50 hover:border-amber-400/60'
                         }`}
                       >
+                        {p.id === 'diver' && <Waves className="w-3 h-3 shrink-0" />}
                         {p.id === 'ground' && <Footprints className="w-3 h-3 shrink-0" />}
                         {p.id === 'lighthouse' && <LighthouseIcon className="w-3 h-3 shrink-0" />}
                         {p.id === 'airliner' && <Plane className="w-3 h-3 shrink-0" />}
+                        {p.id === 'stratos35km' && <ArrowUp className="w-3 h-3 shrink-0" />}
                         {p.id === 'iss' && <Orbit className="w-3 h-3 shrink-0" />}
                         <span className="truncate w-full text-center">{p.label}</span>
                       </button>
@@ -781,9 +801,9 @@ export const SideWorkspaceDock: React.FC<SideWorkspaceDockProps> = ({
                       type="range"
                       aria-label="Viewpoint eye altitude AGL"
                       min={0}
-                      max={15000}
+                      max={40000}
                       step={100}
-                      value={Math.min(15000, snap.agl)}
+                      value={Math.min(40000, snap.agl)}
                       onChange={(e) => onSetAgl(Number(e.target.value))}
                       onPointerUp={blurOnDone}
                       className="w-full accent-amber-400 h-1.5 cursor-pointer"

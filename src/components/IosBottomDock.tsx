@@ -173,6 +173,7 @@ interface IosBottomDockProps {
     heightKey?: 'ground' | '1km' | '10km' | '50km' | '400km' | 'space';
     clearDistractions?: boolean;
   }) => void;
+  onJumpToVitDPeak?: (mode: 'localNoon' | 'summerNoon') => void;
   onSetAnalemmaStepSpeed: (kind: 'ana' | 'moonAna') => void;
   onMoveAnalemmaLon: (targetLonDeg: number, targetKind?: 'sun' | 'moon') => void;
   onSetAnalemmaForegroundLock: (enabled: boolean) => void;
@@ -211,12 +212,12 @@ interface IosBottomDockProps {
 
 const INSPECT_MODES: Array<{ id: TerrainMode; label: string; title: string }> = [
   { id: 'terrain', label: 'Terrain', title: 'Topographic elevation & ocean depth shader' },
+  { id: 'infrared', label: 'Infrared', title: 'Altitude bands relative to Lighthouse elevation' },
+  { id: 'bathymetry', label: 'Sea Depths', title: 'Submerged seafloor bathymetry & ocean ridges' },
+  { id: 'lidarXray', label: 'LiDAR', title: 'NASA canopy-stripped bare-earth archaeological X-Ray' },
+  { id: 'reliefSlope', label: 'Slope', title: 'Tectonic scarp gradient & relief contrast' },
   { id: 'seasons', label: 'Seasons', title: 'Animated winter snowpack & summer melt cycle' },
   { id: 'weather', label: 'Weather', title: 'Live global clouds, wind vectors & precipitation' },
-  { id: 'lidarXray', label: 'LiDAR', title: 'NASA canopy-stripped bare-earth archaeological X-Ray' },
-  { id: 'bathymetry', label: 'Sea Depths', title: 'Submerged seafloor bathymetry & ocean ridges' },
-  { id: 'reliefSlope', label: 'Slope', title: 'Tectonic scarp gradient & relief contrast' },
-  { id: 'infrared', label: 'Infrared', title: 'Altitude bands relative to Lighthouse elevation' },
   { id: 'sight', label: 'Sight', title: '360° line-of-sight horizon visibility from Lighthouse' },
   { id: 'twilight', label: 'Twilight / Dämmerung', title: 'Darkened night & civil/nautical/astronomical Dämmerung glow' },
   { id: 'magneticOnly', label: 'Mag Only', title: 'Hide Earth surface and isolate magnetic flux' },
@@ -228,9 +229,11 @@ const TRAVEL_ALTITUDES: Array<{
   title: string;
   agl: number;
 }> = [
+  { id: 'diver', label: 'Diver', title: 'Ocean depths seabed diver (~25 m above seafloor)', agl: 25 },
   { id: 'ground', label: 'Walk 0m', title: 'Ground surface walk (0 m AGL)', agl: 0 },
   { id: 'lighthouse', label: '1 km', title: '1 km Lighthouse lookout height', agl: 1000 },
   { id: 'airliner', label: '10 km', title: 'Commercial airliner altitude (10 km)', agl: 10000 },
+  { id: 'stratos35km', label: '35 km', title: 'Felix Baumgartner Stratos jump height (35 km AGL)', agl: 35000 },
   { id: 'iss', label: 'ISS 400k', title: 'ISS orbital height (400 km)', agl: 400000 },
 ];
 
@@ -365,6 +368,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
   onDayOfYear,
   onSeason,
   onAnalemmaPreset,
+  onJumpToVitDPeak,
   onSetAnalemmaStepSpeed,
   onMoveAnalemmaLon,
   onSetAnalemmaForegroundLock,
@@ -408,6 +412,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
   );
   const [selectedRaceSubMap, setSelectedRaceSubMap] = useState<Record<RaceTrackId, string>>({
     'tropics-bus': 'equator-tour',
+    'history-wonders': '10-wonders-grand',
     'analemma-africa': 'africa-analemma-plane',
     'eclipse-chase': 'eclipse-2027-luxor',
     'antarctica-circle': 'antarctica-665',
@@ -711,10 +716,15 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
             {activeTab === 'views' && (
               <>
                 <div className="flex flex-wrap items-center gap-1">
-                  {/* Prominent Lighthouse Button */}
+                  {/* Prominent Lighthouse Moving (Green) vs Map View Toggle */}
                   <button
                     type="button"
                     aria-pressed={snap.eyeView}
+                    title={
+                      snap.eyeView
+                        ? 'Lighthouse Moving POV is ON — click to switch back to Map view'
+                        : 'Map view active — click to enter Lighthouse Moving POV'
+                    }
                     onClick={(e) => {
                       onToggleEyeView();
                       blurOnDone(e);
@@ -722,17 +732,27 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                     className={`inline-flex items-center gap-1 min-h-[30px] px-2 py-1 rounded-lg border text-[10.5px] font-bold whitespace-nowrap cursor-pointer transition-colors ${
                       snap.eyeView
                         ? 'bg-emerald-500 text-slate-950 border-emerald-300 shadow'
-                        : 'bg-amber-500/20 text-amber-100 border-amber-400/60 hover:border-amber-300'
+                        : 'bg-sky-500/20 text-sky-100 border-sky-400/55 hover:border-emerald-400'
                     }`}
                   >
-                    <LighthouseIcon className="w-3.5 h-3.5 shrink-0" />
-                    <span>{snap.eyeView ? 'Lighthouse · ON' : 'Lighthouse'}</span>
+                    {snap.eyeView ? (
+                      <LighthouseIcon className="w-3.5 h-3.5 shrink-0" />
+                    ) : (
+                      <Globe2 className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span>{snap.eyeView ? 'Lighthouse · ON' : 'Map'}</span>
                   </button>
 
                   {TRAVEL_ALTITUDES.map((p) => {
                     const active =
                       snap.eyeView &&
-                      Math.abs(snap.agl - p.agl) < (p.agl >= 10000 ? 1500 : 120);
+                      (p.id === 'diver'
+                        ? snap.mode === 'bathymetry' &&
+                          snap.obsGroundAlt < -100 &&
+                          Math.abs(snap.agl - 25) < 40
+                        : p.id === 'ground'
+                          ? snap.agl < 10 && snap.mode !== 'bathymetry'
+                          : Math.abs(snap.agl - p.agl) < (p.agl >= 10000 ? 2000 : 120));
                     return (
                       <button
                         key={p.id}
@@ -745,13 +765,17 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                         }}
                         className={`inline-flex items-center gap-1 min-h-[30px] px-2 py-1 rounded-lg border text-[10.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
                           active
-                            ? 'bg-amber-500 text-slate-950 border-amber-300'
+                            ? p.id === 'diver'
+                              ? 'bg-cyan-400 text-slate-950 border-cyan-200'
+                              : 'bg-amber-500 text-slate-950 border-amber-300'
                             : 'bg-slate-800/85 text-slate-200 border-slate-600/55 hover:border-amber-400/60'
                         }`}
                       >
+                        {p.id === 'diver' && <Waves className="w-3 h-3 shrink-0" />}
                         {p.id === 'ground' && <Footprints className="w-3 h-3 shrink-0" />}
                         {p.id === 'lighthouse' && <LighthouseIcon className="w-3 h-3 shrink-0" />}
                         {p.id === 'airliner' && <Plane className="w-3 h-3 shrink-0" />}
+                        {p.id === 'stratos35km' && <ArrowUp className="w-3 h-3 shrink-0" />}
                         {p.id === 'iss' && <Orbit className="w-3 h-3 shrink-0" />}
                         <span>{p.label}</span>
                       </button>
@@ -967,7 +991,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                         onClick={() => onSetWasdTarget('lighthouse')}
                         className={`px-2 py-0.5 rounded text-[10px] font-semibold cursor-pointer ${
                           snap.wasdTarget === 'lighthouse'
-                            ? 'bg-amber-500 text-slate-950'
+                            ? 'bg-emerald-500 text-slate-950'
                             : 'text-slate-300 hover:text-white'
                         }`}
                       >
@@ -982,7 +1006,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                             : 'text-slate-300 hover:text-white'
                         }`}
                       >
-                        Map Pan
+                        Map
                       </button>
                     </div>
                   </div>
@@ -995,9 +1019,9 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                       type="range"
                       aria-label="Lighthouse Eye Altitude AGL"
                       min={0}
-                      max={15000}
-                      step={50}
-                      value={Math.min(15000, snap.agl)}
+                      max={40000}
+                      step={100}
+                      value={Math.min(40000, snap.agl)}
                       onChange={(e) => onSetAgl(Number(e.target.value))}
                       onPointerUp={blurOnDone}
                       className="w-full accent-amber-400 h-1.5 cursor-pointer"
@@ -1016,7 +1040,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                 <div className="flex flex-wrap items-center gap-1">
                   {INSPECT_MODES.map((m) => {
                     const active = snap.mode === m.id;
-                    return (
+                    const btn = (
                       <button
                         key={m.id}
                         type="button"
@@ -1039,6 +1063,35 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                         {m.label}
                       </button>
                     );
+
+                    if (m.id === 'infrared') {
+                      return (
+                        <React.Fragment key={m.id}>
+                          {btn}
+                          <button
+                            type="button"
+                            aria-pressed={snap.layers.sunTrack}
+                            title="Sun Analemma Figure-8 projection & tropic turning nodes"
+                            onClick={(e) => {
+                              onAnalemmaPreset({
+                                target: 'sun',
+                                viewPreset: 'oblique',
+                                clearDistractions: true,
+                              });
+                              blurOnDone(e);
+                            }}
+                            className={`min-h-[28px] px-2 py-0.5 rounded-lg border text-[10.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                              snap.layers.sunTrack
+                                ? 'bg-amber-500 text-slate-950 border-amber-300 shadow'
+                                : 'bg-slate-800/85 text-amber-200 border-amber-500/40 hover:border-amber-400'
+                            }`}
+                          >
+                            Analemma
+                          </button>
+                        </React.Fragment>
+                      );
+                    }
+                    return btn;
                   })}
                 </div>
 
@@ -1164,6 +1217,20 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                         {lbl}
                       </button>
                     ))}
+                    {!snap.globeMode && (
+                      <button
+                        type="button"
+                        aria-pressed={isFlipped}
+                        onClick={() => onToggleFlip()}
+                        className={`px-2 py-1 rounded-lg border text-[10.5px] font-medium cursor-pointer transition-colors ${
+                          isFlipped
+                            ? 'bg-indigo-500/35 border-indigo-400 text-indigo-100'
+                            : 'bg-slate-900/75 border-slate-700/60 text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        Flip Seabed
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -1221,6 +1288,78 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                     ))}
                   </div>
                 )}
+                {/* NPC Sun Shadow & Vitamin D Production Monitor */}
+                <div className="p-2 rounded-xl bg-slate-900/75 border border-slate-700/60 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                    <span className="font-semibold text-slate-100 inline-flex items-center gap-1">
+                      <Sun className="w-3.5 h-3.5 text-amber-300" />
+                      NPC Shadow &amp; Vitamin D
+                    </span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold font-mono-tabular ${
+                        snap.obsSunAlt <= 0.1
+                          ? 'bg-slate-800 text-slate-300'
+                          : snap.vitDActive
+                            ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/50'
+                            : 'bg-amber-500/20 text-amber-200 border border-amber-400/40'
+                      }`}
+                    >
+                      {snap.obsSunAlt <= 0.1
+                        ? 'Night · 0%'
+                        : snap.vitDActive
+                          ? `Vit-D ON · ${snap.vitDRatePct}%`
+                          : 'Shadow > NPC · No Vit-D'}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 text-[10px] font-mono-tabular text-slate-300">
+                    <span>
+                      Shadow:{' '}
+                      <strong className={snap.vitDActive ? 'text-emerald-300' : 'text-amber-300'}>
+                        {snap.obsSunAlt <= 0.1 ? 'Night' : `${snap.obsShadowRatio.toFixed(2)}× NPC`}
+                      </strong>
+                    </span>
+                    <span>Sun Alt: {snap.obsSunAlt.toFixed(1)}°</span>
+                  </div>
+
+                  <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                    <div
+                      className={`h-full transition-all ${
+                        snap.vitDActive ? 'bg-emerald-400' : 'bg-amber-400/80'
+                      }`}
+                      style={{
+                        width: `${
+                          snap.obsSunAlt <= 0.1
+                            ? 0
+                            : Math.max(8, Math.min(100, Math.round((1 / Math.max(0.25, snap.obsShadowRatio)) * 50)))
+                        }%`,
+                      }}
+                    />
+                  </div>
+                  <div className="text-[9.5px] text-slate-400 leading-tight">
+                    Rule: UV-B synthesis starts when sun ≥ 45° (shadow ≤ 1.0× tower height).{' '}
+                    <span className="text-slate-300">{snap.vitDWindowLabel}</span>
+                  </div>
+
+                  {onJumpToVitDPeak && (
+                    <div className="grid grid-cols-2 gap-1 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => onJumpToVitDPeak('localNoon')}
+                        className="px-2 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/60 text-emerald-100 text-[10px] font-semibold cursor-pointer"
+                      >
+                        Fast Vit-D Noon
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onJumpToVitDPeak('summerNoon')}
+                        className="px-2 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/60 text-amber-100 text-[10px] font-semibold cursor-pointer"
+                      >
+                        Summer Peak Sun
+                      </button>
+                    </div>
+                  )}
+                </div>
               </>
             )}
 
@@ -2439,6 +2578,25 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                         </button>
                       ))}
                     </div>
+
+                    {onJumpToVitDPeak && (
+                      <div className="grid grid-cols-2 gap-1 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => onJumpToVitDPeak('localNoon')}
+                          className="py-1 px-2 text-[10px] font-semibold rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/60 text-emerald-100 cursor-pointer"
+                        >
+                          ☀ Fast Vit-D Noon ({snap.vitDActive ? `${snap.vitDRatePct}%` : `${snap.obsShadowRatio.toFixed(1)}×`})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onJumpToVitDPeak('summerNoon')}
+                          className="py-1 px-2 text-[10px] font-semibold rounded-lg bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/60 text-amber-100 cursor-pointer"
+                        >
+                          ☀ Summer Vit-D Peak
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -2565,6 +2723,40 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                     <Play className="w-2.5 h-2.5 fill-current" />
                     <span>Moon 24h50m Step</span>
                   </button>
+                </div>
+
+                {/* Live Analemma Tropic Phase + Flashing Equinox / Solstice Dates + Vit-D Jump */}
+                <div className="p-1.5 rounded-lg bg-slate-900/80 border border-slate-700/60 space-y-1">
+                  <div className="flex items-center justify-between gap-1 text-[10px]">
+                    <span className="text-slate-300 truncate">{snap.analemmaTropicPhase}</span>
+                    {snap.analemmaFlashDateLabel ? (
+                      <span className="px-1.5 py-0.5 rounded bg-amber-500/25 border border-amber-400/60 text-amber-100 font-bold animate-pulse shrink-0">
+                        {snap.analemmaFlashDateLabel}
+                      </span>
+                    ) : (
+                      <span className="font-mono-tabular text-slate-400 shrink-0">
+                        {snap.sunLat >= 0 ? `${snap.sunLat.toFixed(1)}°N` : `${Math.abs(snap.sunLat).toFixed(1)}°S`}
+                      </span>
+                    )}
+                  </div>
+                  {onJumpToVitDPeak && (
+                    <div className="grid grid-cols-2 gap-1">
+                      <button
+                        type="button"
+                        onClick={() => onJumpToVitDPeak('localNoon')}
+                        className="px-1.5 py-0.5 rounded bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/55 text-[9.5px] font-semibold text-emerald-100 cursor-pointer"
+                      >
+                        Vit-D Noon ({snap.obsShadowRatio <= 1 ? 'ON' : `${snap.obsShadowRatio.toFixed(1)}×`})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onJumpToVitDPeak('summerNoon')}
+                        className="px-1.5 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/55 text-[9.5px] font-semibold text-amber-100 cursor-pointer"
+                      >
+                        Summer Vit-D Peak
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 {/* Place Analemma Anywhere Across the Plane <-> Rotate Earth Underneath Foreground Analemma */}
@@ -3069,22 +3261,32 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                         className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10.5px] font-bold cursor-pointer ${
                           snap.eyeView
                             ? 'bg-emerald-500 text-slate-950 border-emerald-300'
-                            : 'bg-amber-500/20 text-amber-100 border-amber-400/55'
+                            : 'bg-sky-500/20 text-sky-100 border-sky-400/55 hover:border-emerald-400'
                         }`}
                       >
-                        <LighthouseIcon className="w-3.5 h-3.5 shrink-0" />
-                        {snap.eyeView ? 'Lighthouse ON' : 'Lighthouse'}
+                        {snap.eyeView ? (
+                          <LighthouseIcon className="w-3.5 h-3.5 shrink-0" />
+                        ) : (
+                          <Globe2 className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                        {snap.eyeView ? 'Lighthouse ON' : 'Map'}
                       </button>
                       <span className="font-mono-tabular text-[11px] text-amber-300 font-semibold">
                         Z {formatAglShort(snap.agl)}
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-4 gap-1">
+                    <div className="grid grid-cols-3 gap-1">
                       {TRAVEL_ALTITUDES.map((p) => {
                         const active =
                           snap.eyeView &&
-                          Math.abs(snap.agl - p.agl) < (p.agl >= 10000 ? 1500 : 120);
+                          (p.id === 'diver'
+                            ? snap.mode === 'bathymetry' &&
+                              snap.obsGroundAlt < -100 &&
+                              Math.abs(snap.agl - 25) < 40
+                            : p.id === 'ground'
+                              ? snap.agl < 10 && snap.mode !== 'bathymetry'
+                              : Math.abs(snap.agl - p.agl) < (p.agl >= 10000 ? 2000 : 120));
                         return (
                           <button
                             key={p.id}
@@ -3093,7 +3295,9 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                             onClick={() => onToggleEyeAltitudePreset(p.id)}
                             className={`py-1 px-0.5 rounded border text-[9.5px] font-semibold truncate cursor-pointer ${
                               active
-                                ? 'bg-amber-500 text-slate-950 border-amber-300'
+                                ? p.id === 'diver'
+                                  ? 'bg-cyan-400 text-slate-950 border-cyan-200'
+                                  : 'bg-amber-500 text-slate-950 border-amber-300'
                                 : 'bg-slate-800/80 text-slate-200 border-slate-600/50 hover:border-amber-400/60'
                             }`}
                           >
@@ -3116,16 +3320,16 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                         type="range"
                         aria-label="Eye Altitude Z height slider"
                         min={0}
-                        max={15000}
-                        step={50}
-                        value={Math.min(15000, snap.agl)}
+                        max={40000}
+                        step={100}
+                        value={Math.min(40000, snap.agl)}
                         onChange={(e) => onSetAgl(Number(e.target.value))}
                         className="w-full accent-amber-400 h-2 cursor-pointer"
                       />
                       <button
                         type="button"
                         aria-label="Climb 500 m"
-                        onClick={() => onSetAgl(Math.min(15000, snap.agl + 500))}
+                        onClick={() => onSetAgl(Math.min(40000, snap.agl + 500))}
                         className="px-1.5 py-1 rounded bg-slate-800 border border-slate-600/55 text-[10px] cursor-pointer"
                       >
                         +Z
@@ -3395,6 +3599,9 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                               {track.id === 'tropics-bus' && (
                                 <Bus className="w-3.5 h-3.5 text-rose-300 shrink-0" />
                               )}
+                              {track.id === 'history-wonders' && (
+                                <Bus className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                              )}
                               {track.id === 'analemma-africa' && (
                                 <Plane className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                               )}
@@ -3450,6 +3657,8 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                     </span>
                     {(
                       [
+                        ['10-wonders-grand', '10 Wonders 3m Bus (10m Seabed)', 'history-wonders'],
+                        ['10-wonders-90s', '10 Wonders 90s Express', 'history-wonders'],
                         ['equator-tour', 'Equator 0° Bus', 'tropics-bus'],
                         ['cancer-tour', 'Cancer 23.4°N Bus', 'tropics-bus'],
                         ['capricorn-tour', 'Capricorn 23.4°S Bus', 'tropics-bus'],

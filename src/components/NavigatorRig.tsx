@@ -629,9 +629,9 @@ export const NavigatorRig: React.FC<NavigatorRigProps> = ({
                 type="range"
                 aria-label="Lighthouse eye height slider"
                 min={0}
-                max={15000}
+                max={40000}
                 step={100}
-                value={Math.min(15000, agl)}
+                value={Math.min(40000, agl)}
                 onChange={(e) => onSetAgl(Number(e.target.value))}
                 onPointerUp={(e) => (e.currentTarget as HTMLElement).blur()}
                 className="w-full accent-amber-400 h-1.5 cursor-pointer"

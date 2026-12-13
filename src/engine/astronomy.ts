@@ -275,3 +275,236 @@ export function formatSimUtc(ms: number): {
   };
 }
 
+export interface VitaminDInfo {
+  obsShadowRatio: number;
+  vitDActive: boolean;
+  vitDRatePct: number;
+  vitDWindowLabel: string;
+}
+
+/**
+ * Shadow rule for UVB / Vitamin D synthesis:
+ * When the Sun altitude is >= 45 deg, the ground shadow length (1 / tan(alt))
+ * is shorter than or equal to the Lighthouse NPC height (ratio <= 1.0),
+ * enabling skin UVB Vitamin D synthesis.
+ */
+export function computeVitaminDInfo(obsSunAltDeg: number): VitaminDInfo {
+  if (!Number.isFinite(obsSunAltDeg) || obsSunAltDeg <= 0.1) {
+    return {
+      obsShadowRatio: 99,
+      vitDActive: false,
+      vitDRatePct: 0,
+      vitDWindowLabel: 'Night · No Sunlight',
+    };
+  }
+  const rad = Math.min(89.6, obsSunAltDeg) * RAD_DEG;
+  const ratio = Math.min(99, 1 / Math.max(0.01, Math.tan(rad)));
+  if (ratio <= 1.0001 || obsSunAltDeg >= 45) {
+    const pct = Math.round(15 + 85 * Math.min(1, Math.max(0, (obsSunAltDeg - 45) / 45)));
+    return {
+      obsShadowRatio: Number(ratio.toFixed(2)),
+      vitDActive: true,
+      vitDRatePct: pct,
+      vitDWindowLabel: `Vit-D Active (${pct}%) · Shadow ${ratio.toFixed(2)}× ≤ NPC`,
+    };
+  }
+  return {
+    obsShadowRatio: Number(ratio.toFixed(2)),
+    vitDActive: false,
+    vitDRatePct: 0,
+    vitDWindowLabel: `No Vit-D · Shadow ${ratio.toFixed(1)}× > NPC`,
+  };
+}
+
+function normLonWrap(lon: number): number {
+  let x = lon;
+  while (x > 180) x -= 360;
+  while (x < -180) x += 360;
+  return x;
+}
+
+/**
+ * Finds the exact UTC timestamp of local solar noon (minimum |sLon - obsLon|)
+ * on either the current date or the observer's summer solstice peak date.
+ */
+export function findLocalSolarNoonMs(
+  obsLatDeg: number,
+  obsLonDeg: number,
+  simTimeMs: number,
+  summerPeak = false
+): number {
+  const baseDate = new Date(simTimeMs);
+  let targetDayMs = Date.UTC(
+    baseDate.getUTCFullYear(),
+    baseDate.getUTCMonth(),
+    baseDate.getUTCDate(),
+    0,
+    0,
+    0,
+    0
+  );
+  if (summerPeak) {
+    const ev = computeAnalemmaTropicEvents(baseDate.getUTCFullYear());
+    const solMs = obsLatDeg >= 0 ? ev.cancerMs : ev.capricornMs;
+    const sd = new Date(solMs);
+    targetDayMs = Date.UTC(sd.getUTCFullYear(), sd.getUTCMonth(), sd.getUTCDate(), 0, 0, 0, 0);
+  }
+  const approxNoonOffsetHrs = 12 - obsLonDeg / 15;
+  const centerMs = targetDayMs + approxNoonOffsetHrs * 3600000;
+  let bestT = centerMs;
+  let bestDiff = 999;
+  for (let m = -90; m <= 90; m += 2) {
+    const t = centerMs + m * 60000;
+    const diff = Math.abs(normLonWrap(astro(t).sLon - obsLonDeg));
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      bestT = t;
+    }
+  }
+  for (let s = -120; s <= 120; s += 5) {
+    const t = bestT + s * 1000;
+    const diff = Math.abs(normLonWrap(astro(t).sLon - obsLonDeg));
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      bestT = t;
+    }
+  }
+  return bestT;
+}
+
+export interface AnalemmaTropicEvents {
+  year: number;
+  vernalMs: number;
+  cancerMs: number;
+  autumnMs: number;
+  capricornMs: number;
+  vernalLabel: string;
+  cancerLabel: string;
+  autumnLabel: string;
+  capricornLabel: string;
+}
+
+const TROPIC_EVENT_CACHE = new Map<number, AnalemmaTropicEvents>();
+const MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function fmtShortDate(ms: number): string {
+  const d = new Date(ms);
+  return `${MONTH_ABBR[d.getUTCMonth()]} ${String(d.getUTCDate()).padStart(2, '0')}`;
+}
+
+export function computeAnalemmaTropicEvents(year: number): AnalemmaTropicEvents {
+  const cached = TROPIC_EVENT_CACHE.get(year);
+  if (cached) return cached;
+
+  const yStart = utcYearStartMs(year);
+  const refineExtremum = (approxMs: number, findMax: boolean) => {
+    let bestT = approxMs;
+    let bestV = findMax ? -999 : 999;
+    for (let h = -72; h <= 72; h += 2) {
+      const t = approxMs + h * 3600000;
+      const lat = astro(t).sLat;
+      if ((findMax && lat > bestV) || (!findMax && lat < bestV)) {
+        bestV = lat;
+        bestT = t;
+      }
+    }
+    return bestT;
+  };
+  const refineZero = (approxMs: number) => {
+    let lo = approxMs - 48 * 3600000;
+    let hi = approxMs + 48 * 3600000;
+    const loLat = astro(lo).sLat;
+    for (let i = 0; i < 18; i++) {
+      const mid = 0.5 * (lo + hi);
+      const midLat = astro(mid).sLat;
+      if ((loLat <= 0 && midLat <= 0) || (loLat >= 0 && midLat >= 0)) lo = mid;
+      else hi = mid;
+    }
+    return 0.5 * (lo + hi);
+  };
+
+  const vernalMs = refineZero(yStart + 79 * 864e5);
+  const cancerMs = refineExtremum(yStart + 171 * 864e5, true);
+  const autumnMs = refineZero(yStart + 265 * 864e5);
+  const capricornMs = refineExtremum(yStart + 355 * 864e5, false);
+
+  const out: AnalemmaTropicEvents = {
+    year,
+    vernalMs,
+    cancerMs,
+    autumnMs,
+    capricornMs,
+    vernalLabel: fmtShortDate(vernalMs),
+    cancerLabel: fmtShortDate(cancerMs),
+    autumnLabel: fmtShortDate(autumnMs),
+    capricornLabel: fmtShortDate(capricornMs),
+  };
+  if (TROPIC_EVENT_CACHE.size > 40) TROPIC_EVENT_CACHE.clear();
+  TROPIC_EVENT_CACHE.set(year, out);
+  return out;
+}
+
+export interface AnalemmaTropicState {
+  phaseLabel: string;
+  flashKind: 'cancer' | 'equinox' | 'capricorn' | null;
+  flashDateLabel: string | null;
+  events: AnalemmaTropicEvents;
+}
+
+export function computeAnalemmaTropicState(
+  simTimeMs: number,
+  sLatDeg: number
+): AnalemmaTropicState {
+  const year = new Date(simTimeMs).getUTCFullYear();
+  const ev = computeAnalemmaTropicEvents(year);
+  const nextLat = astro(simTimeMs + 432e5).sLat;
+  const headingNorth = nextLat >= sLatDeg;
+
+  const cancerDistDays = Math.abs(simTimeMs - ev.cancerMs) / 864e5;
+  const capricornDistDays = Math.abs(simTimeMs - ev.capricornMs) / 864e5;
+  const vernalDistDays = Math.abs(simTimeMs - ev.vernalMs) / 864e5;
+  const autumnDistDays = Math.abs(simTimeMs - ev.autumnMs) / 864e5;
+
+  if (cancerDistDays <= 3.5 || sLatDeg >= 23.22) {
+    return {
+      phaseLabel: `Tropic of Cancer Turn · ${ev.cancerLabel}`,
+      flashKind: 'cancer',
+      flashDateLabel: `${ev.cancerLabel}, ${year} · Tropic of Cancer Turn (+23.4°N)`,
+      events: ev,
+    };
+  }
+  if (capricornDistDays <= 3.5 || sLatDeg <= -23.22) {
+    return {
+      phaseLabel: `Tropic of Capricorn Turn · ${ev.capricornLabel}`,
+      flashKind: 'capricorn',
+      flashDateLabel: `${ev.capricornLabel}, ${year} · Tropic of Capricorn Turn (−23.4°S)`,
+      events: ev,
+    };
+  }
+  if (vernalDistDays <= 3.0 || (Math.abs(sLatDeg) <= 1.2 && headingNorth)) {
+    return {
+      phaseLabel: `Equinox Equator Crossing · ${ev.vernalLabel}`,
+      flashKind: 'equinox',
+      flashDateLabel: `${ev.vernalLabel}, ${year} · Equator Equinox Crossing (0° ↑ North)`,
+      events: ev,
+    };
+  }
+  if (autumnDistDays <= 3.0 || (Math.abs(sLatDeg) <= 1.2 && !headingNorth)) {
+    return {
+      phaseLabel: `Equinox Equator Crossing · ${ev.autumnLabel}`,
+      flashKind: 'equinox',
+      flashDateLabel: `${ev.autumnLabel}, ${year} · Equator Equinox Crossing (0° ↓ South)`,
+      events: ev,
+    };
+  }
+  return {
+    phaseLabel: headingNorth
+      ? `Northbound → Cancer (${sLatDeg.toFixed(1)}°)`
+      : `Southbound → Capricorn (${sLatDeg.toFixed(1)}°)`,
+    flashKind: null,
+    flashDateLabel: null,
+    events: ev,
+  };
+}
+
+

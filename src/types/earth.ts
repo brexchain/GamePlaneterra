@@ -249,7 +249,13 @@ export type WasdTarget = 'lighthouse' | 'map';
 
 export type SphereControlMode = 'auto' | 'move' | 'orbit' | 'look';
 
-export type EyeAltitudePreset = 'ground' | 'lighthouse' | 'airliner' | 'iss';
+export type EyeAltitudePreset =
+  | 'diver'
+  | 'ground'
+  | 'lighthouse'
+  | 'airliner'
+  | 'stratos35km'
+  | 'iss';
 
 export interface ObsWeatherInfo {
   status: 'idle' | 'loading' | 'live' | 'error';
@@ -449,6 +455,7 @@ export interface LayerToggles {
 
 export type RaceTrackId =
   | 'tropics-bus'
+  | 'history-wonders'
   | 'analemma-africa'
   | 'eclipse-chase'
   | 'antarctica-circle'
@@ -620,8 +627,15 @@ export interface EngineSnapshot {
   obsSunAz: number;
   obsSunDayMin: number;
   obsSunDayMax: number;
+  obsShadowRatio: number;
+  vitDActive: boolean;
+  vitDRatePct: number;
+  vitDWindowLabel: string;
   obsMoonAlt: number;
   obsMoonAz: number;
+  analemmaTropicPhase: string;
+  analemmaFlashKind: 'cancer' | 'equinox' | 'capricorn' | null;
+  analemmaFlashDateLabel: string | null;
   dataMin: number;
   dataMax: number;
   compassDeg: number;

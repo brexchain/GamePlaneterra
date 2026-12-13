@@ -241,9 +241,11 @@ const EYE_ALT_PRESETS: Array<{
   title: string;
   agl: number;
 }> = [
+  { id: 'diver', label: 'Diver', title: 'Ocean depths seabed diver (~25 m above seafloor)', agl: 25 },
   { id: 'ground', label: 'Walk 0m', title: 'Ground Walk (0 m AGL)', agl: 0 },
   { id: 'lighthouse', label: '1 km', title: 'Lighthouse Height (1,000 m AGL)', agl: 1000 },
   { id: 'airliner', label: '10 km', title: 'Plane View (10 km AGL)', agl: 10000 },
+  { id: 'stratos35km', label: '35 km', title: 'Felix Baumgartner Stratos Height (35 km AGL)', agl: 35000 },
   { id: 'iss', label: 'ISS 400k', title: 'ISS Orbital View (400 km AGL)', agl: 400000 },
 ];
 
@@ -1308,11 +1310,17 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
             <div className="text-[10.5px] font-semibold text-slate-200">
               Eye Z Altitude Presets &amp; Camera
             </div>
-            <div className="grid grid-cols-4 gap-1">
+            <div className="grid grid-cols-3 gap-1">
               {EYE_ALT_PRESETS.map((p) => {
                 const active =
                   snap.eyeView &&
-                  Math.abs(snap.agl - p.agl) < (p.agl >= 10000 ? 1500 : 120);
+                  (p.id === 'diver'
+                    ? snap.mode === 'bathymetry' &&
+                      snap.obsGroundAlt < -100 &&
+                      Math.abs(snap.agl - 25) < 40
+                    : p.id === 'ground'
+                      ? snap.agl < 10 && snap.mode !== 'bathymetry'
+                      : Math.abs(snap.agl - p.agl) < (p.agl >= 10000 ? 2000 : 120));
                 return (
                   <button
                     key={p.id}
@@ -1321,13 +1329,17 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                     onClick={() => onToggleEyeAltitudePreset(p.id)}
                     className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-0.5 rounded border text-[9.5px] font-semibold cursor-pointer ${
                       active
-                        ? 'bg-amber-500 text-slate-950 border-amber-300'
+                        ? p.id === 'diver'
+                          ? 'bg-cyan-400 text-slate-950 border-cyan-200'
+                          : 'bg-amber-500 text-slate-950 border-amber-300'
                         : 'bg-slate-900/80 border-slate-700/60 text-slate-200 hover:border-amber-400'
                     }`}
                   >
+                    {p.id === 'diver' && <Waves className="w-3 h-3" />}
                     {p.id === 'ground' && <Footprints className="w-3 h-3" />}
                     {p.id === 'lighthouse' && <LighthouseIcon className="w-3 h-3" />}
                     {p.id === 'airliner' && <Plane className="w-3 h-3" />}
+                    {p.id === 'stratos35km' && <ArrowUp className="w-3 h-3" />}
                     {p.id === 'iss' && <Orbit className="w-3 h-3" />}
                     <span className="truncate w-full text-center">{p.label}</span>
                   </button>
@@ -1344,9 +1356,9 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                 type="range"
                 aria-label="Move tab Lighthouse Z height slider"
                 min={0}
-                max={15000}
-                step={50}
-                value={Math.min(15000, snap.agl)}
+                max={40000}
+                step={100}
+                value={Math.min(40000, snap.agl)}
                 onChange={(e) => onSetAgl(Number(e.target.value))}
                 onPointerUp={blurOnDone}
                 className="w-full h-1.5 accent-amber-400 cursor-pointer"
@@ -3354,12 +3366,12 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
               {(
                 [
                   ['terrain', 'Terrain'],
+                  ['infrared', 'Infrared Bands'],
+                  ['bathymetry', 'Sea Depths'],
+                  ['lidarXray', 'LiDAR X-Ray'],
+                  ['reliefSlope', 'Slope Relief'],
                   ['seasons', 'Seasons (Snow/Melt)'],
                   ['weather', 'Weather & Clouds'],
-                  ['lidarXray', 'LiDAR X-Ray'],
-                  ['bathymetry', 'Sea Depths'],
-                  ['reliefSlope', 'Slope Relief'],
-                  ['infrared', 'Infrared Bands'],
                   ['sight', 'Eye of Sight'],
                   ['twilight', 'Twilight / Dämmerung'],
                   ['magneticOnly', 'Magnetic Only'],
@@ -3419,18 +3431,24 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                 <input
                   type="range"
                   min={0}
-                  max={15000}
-                  step={50}
-                  value={Math.min(15000, snap.agl)}
+                  max={40000}
+                  step={100}
+                  value={Math.min(40000, snap.agl)}
                   onChange={(e) => onSetAgl(Number(e.target.value))}
                   onPointerUp={blurOnDone}
                   className="w-full accent-amber-400 h-1.5 cursor-pointer"
                 />
-                <div className="grid grid-cols-4 gap-1 pt-1.5">
+                <div className="grid grid-cols-3 gap-1 pt-1.5">
                   {EYE_ALT_PRESETS.map((p) => {
                     const active =
                       snap.eyeView &&
-                      Math.abs(snap.agl - p.agl) < (p.agl >= 10000 ? 1500 : 120);
+                      (p.id === 'diver'
+                        ? snap.mode === 'bathymetry' &&
+                          snap.obsGroundAlt < -100 &&
+                          Math.abs(snap.agl - 25) < 40
+                        : p.id === 'ground'
+                          ? snap.agl < 10 && snap.mode !== 'bathymetry'
+                          : Math.abs(snap.agl - p.agl) < (p.agl >= 10000 ? 2000 : 120));
                     return (
                       <button
                         key={p.id}
@@ -3439,7 +3457,9 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                         onClick={() => onToggleEyeAltitudePreset(p.id)}
                         className={`py-1 px-0.5 rounded border text-[9.5px] font-semibold truncate cursor-pointer ${
                           active
-                            ? 'bg-amber-500 text-slate-950 border-amber-300'
+                            ? p.id === 'diver'
+                              ? 'bg-cyan-400 text-slate-950 border-cyan-200'
+                              : 'bg-amber-500 text-slate-950 border-amber-300'
                             : 'bg-slate-900/75 text-slate-300 border-slate-700/60 hover:border-amber-400'
                         }`}
                       >
@@ -3625,11 +3645,15 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                 className={`inline-flex items-center justify-center gap-1 py-1 rounded-md border font-semibold whitespace-nowrap cursor-pointer ${
                   snap.eyeView
                     ? 'bg-emerald-600 text-white border-emerald-400'
-                    : 'bg-amber-500/15 text-amber-200 border-amber-400/45 hover:border-amber-300'
+                    : 'bg-sky-500/20 text-sky-100 border-sky-400/50 hover:border-emerald-400'
                 }`}
               >
-                <LighthouseIcon className="w-3 h-3 shrink-0" />
-                {snap.eyeView ? 'Lighthouse On' : 'Lighthouse'}
+                {snap.eyeView ? (
+                  <LighthouseIcon className="w-3 h-3 shrink-0" />
+                ) : (
+                  <Globe2 className="w-3 h-3 shrink-0" />
+                )}
+                {snap.eyeView ? 'Lighthouse On' : 'Map'}
               </button>
             </div>
             <div className="grid grid-cols-2 gap-1.5">

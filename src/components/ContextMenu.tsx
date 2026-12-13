@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Anchor,
+  ArrowUp,
   Bus,
   Cable,
   Check,
@@ -169,12 +170,12 @@ type FlyoutKey =
 
 const INSPECTION_MODES: Array<{ id: TerrainMode; label: string }> = [
   { id: 'terrain', label: 'Terrain' },
+  { id: 'infrared', label: 'Infrared' },
+  { id: 'bathymetry', label: 'Sea Depths' },
+  { id: 'lidarXray', label: 'LiDAR X-Ray' },
+  { id: 'reliefSlope', label: 'Slope Relief' },
   { id: 'seasons', label: 'Seasons (Snow/Melt)' },
   { id: 'weather', label: 'Weather & Clouds' },
-  { id: 'lidarXray', label: 'LiDAR X-Ray' },
-  { id: 'bathymetry', label: 'Sea Depths' },
-  { id: 'reliefSlope', label: 'Slope Relief' },
-  { id: 'infrared', label: 'Infrared' },
   { id: 'sight', label: 'Eye of Sight' },
   { id: 'twilight', label: 'Twilight (Dämmerung)' },
   { id: 'magneticOnly', label: 'Magnetic Only' },
@@ -186,9 +187,11 @@ const EYE_ALT_PRESETS: Array<{
   title: string;
   agl: number;
 }> = [
+  { id: 'diver', label: 'Diver', title: 'Ocean depths seabed diver (~25 m above seafloor)', agl: 25 },
   { id: 'ground', label: 'Walk 0m', title: 'Ground Walk (0 m AGL)', agl: 0 },
   { id: 'lighthouse', label: '1 km', title: 'Lighthouse Height (1,000 m AGL)', agl: 1000 },
   { id: 'airliner', label: '10 km', title: 'Plane View (10 km AGL)', agl: 10000 },
+  { id: 'stratos35km', label: '35 km', title: 'Felix Baumgartner Stratos Height (35 km AGL)', agl: 35000 },
   { id: 'iss', label: 'ISS 400k', title: 'ISS Orbital View (400 km AGL)', agl: 400000 },
 ];
 
@@ -640,11 +643,17 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
             <div className="text-[10px] uppercase tracking-wider font-semibold text-slate-400">
               Walk · Plane · ISS Travel Views
             </div>
-            <div className="grid grid-cols-4 gap-1">
+            <div className="grid grid-cols-3 gap-1">
               {EYE_ALT_PRESETS.map((p) => {
                 const active =
                   snap.eyeView &&
-                  Math.abs(snap.agl - p.agl) < (p.agl >= 10000 ? 1500 : 120);
+                  (p.id === 'diver'
+                    ? snap.mode === 'bathymetry' &&
+                      snap.obsGroundAlt < -100 &&
+                      Math.abs(snap.agl - 25) < 40
+                    : p.id === 'ground'
+                      ? snap.agl < 10 && snap.mode !== 'bathymetry'
+                      : Math.abs(snap.agl - p.agl) < (p.agl >= 10000 ? 2000 : 120));
                 return (
                   <button
                     key={p.id}
@@ -653,13 +662,17 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                     onClick={() => onToggleEyeAltitudePreset(p.id)}
                     className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-0.5 rounded text-[9.5px] font-medium border cursor-pointer ${
                       active
-                        ? 'bg-amber-500 text-slate-950 border-amber-300 font-semibold'
+                        ? p.id === 'diver'
+                          ? 'bg-cyan-400 text-slate-950 border-cyan-200 font-semibold'
+                          : 'bg-amber-500 text-slate-950 border-amber-300 font-semibold'
                         : 'bg-slate-900/75 text-slate-200 border-slate-700/60 hover:border-amber-400/60'
                     }`}
                   >
+                    {p.id === 'diver' && <Waves className="w-3 h-3 shrink-0" />}
                     {p.id === 'ground' && <Footprints className="w-3 h-3 shrink-0" />}
                     {p.id === 'lighthouse' && <LighthouseIcon className="w-3 h-3 shrink-0" />}
                     {p.id === 'airliner' && <Plane className="w-3 h-3 shrink-0" />}
+                    {p.id === 'stratos35km' && <ArrowUp className="w-3 h-3 shrink-0" />}
                     {p.id === 'iss' && <Orbit className="w-3 h-3 shrink-0" />}
                     <span className="truncate w-full text-center">{p.label}</span>
                   </button>
@@ -915,9 +928,9 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                 type="range"
                 aria-label="Context menu Lighthouse height slider"
                 min={0}
-                max={15000}
-                step={50}
-                value={Math.min(15000, snap.agl)}
+                max={40000}
+                step={100}
+                value={Math.min(40000, snap.agl)}
                 onChange={(e) => onSetAgl(Number(e.target.value))}
                 className="w-full h-1.5 accent-amber-400 cursor-pointer"
               />
@@ -1121,6 +1134,9 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                     {track.id === 'tropics-bus' && (
                       <Bus className="w-3 h-3 text-rose-300 shrink-0" />
                     )}
+                    {track.id === 'history-wonders' && (
+                      <Bus className="w-3 h-3 text-amber-300 shrink-0" />
+                    )}
                     {track.id === 'analemma-africa' && (
                       <Plane className="w-3 h-3 text-amber-300 shrink-0" />
                     )}
@@ -1162,6 +1178,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
           <div className="grid grid-cols-3 gap-1">
             {(
               [
+                ['10-wonders-grand', '10 Wonders 3m Bus', 'history-wonders'],
                 ['equator-tour', 'Equator 0°', 'tropics-bus'],
                 ['cancer-tour', 'Cancer 23°N', 'tropics-bus'],
                 ['capricorn-tour', 'Capricorn 23°S', 'tropics-bus'],
@@ -1170,7 +1187,6 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                 ['new-zealand-circle', 'Zealandia → NZ/Aus', 'continent-circle'],
                 ['asia-circle', 'Asia Loop', 'continent-circle'],
                 ['north-america-circle', 'N. America', 'continent-circle'],
-                ['greenland-circle', 'Greenland', 'continent-circle'],
               ] as Array<[string, string, RaceTrackId]>
             ).map(([routeId, label, tKind]) => (
               <button

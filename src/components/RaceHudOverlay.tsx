@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Anchor,
   ArrowLeft,
@@ -30,7 +30,8 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { RACE_TRACK_METAS } from '../data/raceTracks';
+import { buildRaceTrackSpec, RACE_TRACK_METAS } from '../data/raceTracks';
+import { DISK_RAD, haversineKm, lonLatToPlaneXY, RAD_DEG } from '../engine/astronomy';
 import {
   RaceCameraMode,
   RaceDifficulty,
@@ -41,6 +42,7 @@ import {
 interface RaceHudOverlayProps {
   race: RaceSnapshot;
   isFullscreen: boolean;
+  getMinimapCanvas: () => HTMLCanvasElement | null;
   onToggleFullscreen: () => void;
   onStartRace: (trackId?: RaceTrackId, subRouteId?: string) => void;
   onFastSwapOrbit?: (trackId: RaceTrackId, subRouteId?: string) => void;
@@ -279,9 +281,259 @@ const AnalogSpeedometer: React.FC<{
   );
 };
 
+const RaceFlatEarthMinimap: React.FC<{
+  race: RaceSnapshot;
+  getMinimapCanvas: () => HTMLCanvasElement | null;
+}> = ({ race, getMinimapCanvas }) => {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  const { trackSpec, waypointFracs } = useMemo(() => {
+    const spec = buildRaceTrackSpec(race.trackId, race.subRouteId);
+    const pts = spec.waypoints;
+    const cum: number[] = [0];
+    let total = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const [lonA, latA] = pts[i - 1];
+      const [lonB, latB] = pts[i];
+      total += haversineKm(latA, lonA, latB, lonB);
+      cum.push(total);
+    }
+    if (spec.isClosedLoop && pts.length > 1) {
+      const [lonLast, latLast] = pts[pts.length - 1];
+      const [lonFirst, latFirst] = pts[0];
+      total += haversineKm(latLast, lonLast, latFirst, lonFirst);
+    }
+    const denom = Math.max(1, total);
+    const fracs = cum.map((d) => d / denom);
+    return { trackSpec: spec, waypointFracs: fracs };
+  }, [race.trackId, race.subRouteId]);
+
+  useEffect(() => {
+    const cv = canvasRef.current;
+    if (!cv) return;
+    const ctx = cv.getContext('2d');
+    if (!ctx) return;
+
+    const S = cv.width; // 220 internal px for crisp hi-DPI rendering
+    const cx = S / 2;
+    const cy = S / 2;
+    const R = S * 0.46;
+
+    const project = (lon: number, lat: number): [number, number] => {
+      const [px, py] = lonLatToPlaneXY(lon, lat);
+      return [cx + (px / DISK_RAD) * R, cy + (py / DISK_RAD) * R];
+    };
+
+    ctx.clearRect(0, 0, S, S);
+
+    // Clip to Flat Earth disk
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, R, 0, Math.PI * 2);
+    ctx.clip();
+
+    // Deep ocean disc background
+    const bgGrad = ctx.createRadialGradient(cx, cy, 2, cx, cy, R);
+    bgGrad.addColorStop(0, '#0a1830');
+    bgGrad.addColorStop(0.75, '#071225');
+    bgGrad.addColorStop(1, '#0d1b33');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
+
+    // Flat Earth continents & tropic rings from prebuilt engine minimap canvas
+    const minimap = getMinimapCanvas();
+    if (minimap) {
+      ctx.globalAlpha = 0.92;
+      ctx.drawImage(minimap, cx - R, cy - R, R * 2, R * 2);
+      ctx.globalAlpha = 1;
+    }
+
+    // Subtle meridian crosshairs & equator ring
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.18)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(cx - R, cy);
+    ctx.lineTo(cx + R, cy);
+    ctx.moveTo(cx, cy - R);
+    ctx.lineTo(cx, cy + R);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.22)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, R * 0.5, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Full race road ("where the road is taking us")
+    const pts = trackSpec.waypoints;
+    if (pts.length >= 2) {
+      const projected = pts.map(([lon, lat]) => project(lon, lat));
+
+      const traceFullRoad = () => {
+        ctx.beginPath();
+        ctx.moveTo(projected[0][0], projected[0][1]);
+        for (let i = 1; i < projected.length; i++) {
+          ctx.lineTo(projected[i][0], projected[i][1]);
+        }
+        if (trackSpec.isClosedLoop) {
+          ctx.closePath();
+        }
+      };
+
+      // Dark outer casing so road pops over both bright ice & sandy continents
+      traceFullRoad();
+      ctx.strokeStyle = 'rgba(2, 6, 23, 0.85)';
+      ctx.lineWidth = 5;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.stroke();
+
+      // Upcoming road ahead (glowing route color)
+      traceFullRoad();
+      ctx.strokeStyle = trackSpec.roadColor || '#38bdf8';
+      ctx.globalAlpha = 0.88;
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+
+      // Highlighted driven portion up to exact geodesic progress
+      const progClamped = Math.min(1, Math.max(0, race.progress));
+      if (progClamped > 0.002) {
+        ctx.beginPath();
+        ctx.moveTo(projected[0][0], projected[0][1]);
+        for (let i = 1; i < projected.length; i++) {
+          if (waypointFracs[i] <= progClamped) {
+            ctx.lineTo(projected[i][0], projected[i][1]);
+          } else {
+            break;
+          }
+        }
+        const [curX, curY] = project(race.curLon, race.curLat);
+        ctx.lineTo(curX, curY);
+        ctx.strokeStyle = trackSpec.accentColor || '#fde047';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+      }
+    }
+
+    // Route checkpoints (next checkpoint highlighted)
+    let highlightedNext = false;
+    for (const cp of trackSpec.checkpoints) {
+      const [cpx, cpy] = project(cp.lon, cp.lat);
+      const passed = cp.progress <= race.progress;
+      const isNext = !passed && !highlightedNext;
+      if (isNext) highlightedNext = true;
+
+      if (isNext) {
+        ctx.fillStyle = 'rgba(34, 211, 238, 0.35)';
+        ctx.beginPath();
+        ctx.arc(cpx, cpy, 6.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = passed ? '#34d399' : isNext ? '#22d3ee' : '#cbd5e1';
+      ctx.strokeStyle = '#020617';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(cpx, cpy, isNext ? 3.2 : 2.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Opponents on the Flat Earth disk
+    for (const op of race.opponents) {
+      const [ox, oy] = project(op.lon, op.lat);
+      ctx.fillStyle = op.color;
+      ctx.strokeStyle = '#020617';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(ox, oy, 3.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Player live marker + directional heading arrow along the flat earth plane
+    const [pxPlane, pyPlane] = lonLatToPlaneXY(race.curLon, race.curLat);
+    const ux = cx + (pxPlane / DISK_RAD) * R;
+    const uy = cy + (pyPlane / DISK_RAD) * R;
+
+    const rPlane = Math.hypot(pxPlane, pyPlane);
+    let dirX = 0;
+    let dirY = -1;
+    if (rPlane > 1e-4) {
+      const uNorthX = -pxPlane / rPlane;
+      const uNorthY = -pyPlane / rPlane;
+      const uEastX = -pyPlane / rPlane;
+      const uEastY = pxPlane / rPlane;
+      const hRad = race.headingDeg * RAD_DEG;
+      dirX = Math.cos(hRad) * uNorthX + Math.sin(hRad) * uEastX;
+      dirY = Math.cos(hRad) * uNorthY + Math.sin(hRad) * uEastY;
+      const dLen = Math.hypot(dirX, dirY) || 1;
+      dirX /= dLen;
+      dirY /= dLen;
+    }
+    const perpX = -dirY;
+    const perpY = dirX;
+
+    // Glowing halo around player
+    ctx.fillStyle = race.boosting ? 'rgba(251, 191, 36, 0.42)' : 'rgba(253, 224, 71, 0.34)';
+    ctx.beginPath();
+    ctx.arc(ux, uy, 8.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Directional chevron arrow
+    ctx.fillStyle = race.boosting ? '#fef08a' : '#fbbf24';
+    ctx.strokeStyle = '#020617';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(ux + dirX * 7.2, uy + dirY * 7.2);
+    ctx.lineTo(ux - dirX * 4.5 + perpX * 4.8, uy - dirY * 4.5 + perpY * 4.8);
+    ctx.lineTo(ux - dirX * 2.2, uy - dirY * 2.2);
+    ctx.lineTo(ux - dirX * 4.5 - perpX * 4.8, uy - dirY * 4.5 - perpY * 4.8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.restore();
+
+    // Crisp outer Antarctic ice wall ring
+    ctx.strokeStyle = 'rgba(186, 230, 253, 0.55)';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(cx, cy, R, 0, Math.PI * 2);
+    ctx.stroke();
+  }, [
+    trackSpec,
+    race.progress,
+    race.curLat,
+    race.curLon,
+    race.headingDeg,
+    race.boosting,
+    race.opponents,
+    getMinimapCanvas,
+  ]);
+
+  return (
+    <div className="w-full pt-1 border-t border-slate-700/60 flex flex-col items-center gap-1">
+      <div className="w-full flex items-center justify-between text-[9px] uppercase tracking-wider text-slate-400">
+        <span>Flat Earth Map</span>
+        <span className="font-mono-tabular text-sky-300 font-semibold">
+          {Math.abs(race.curLat).toFixed(0)}°{race.curLat >= 0 ? 'N' : 'S'}
+        </span>
+      </div>
+      <canvas
+        ref={canvasRef}
+        width={220}
+        height={220}
+        aria-label="Flat Earth Race Route Overview Mini Map"
+        className="w-[108px] h-[108px] sm:w-[144px] sm:h-[144px] rounded-full shrink-0 shadow-inner"
+      />
+    </div>
+  );
+};
+
 export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
   race,
   isFullscreen,
+  getMinimapCanvas,
   onToggleFullscreen,
   onStartRace,
   onFastSwapOrbit,
@@ -364,6 +616,7 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
 
   const trackIcon = (id: RaceTrackId) => {
     if (id === 'tropics-bus') return <Bus className="w-4 h-4 text-rose-300" />;
+    if (id === 'history-wonders') return <Bus className="w-4 h-4 text-amber-300" />;
     if (id === 'analemma-africa') return <Plane className="w-4 h-4 text-amber-300" />;
     if (id === 'eclipse-chase') return <Sun className="w-4 h-4 text-purple-300" />;
     if (id === 'antarctica-circle') return <Mountain className="w-4 h-4 text-amber-300" />;
@@ -795,7 +1048,12 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
             {(race.isUnderside || race.isSeabedSection) && (
               <span className="font-mono-tabular text-cyan-300 font-semibold">
                 {race.isSeabedSection
-                  ? `Seabed ${race.curAltM.toLocaleString('en-US')} m · Road ${(race.seabedRoadAltM ?? race.curAltM + 1000).toLocaleString('en-US')} m (+1 km)`
+                  ? `Seabed ${race.curAltM.toLocaleString('en-US')} m · Road ${(
+                      race.seabedRoadAltM ??
+                      race.curAltM + (race.trackId === 'history-wonders' ? 10 : 1000)
+                    ).toLocaleString('en-US')} m (${
+                      race.trackId === 'history-wonders' ? '+10 m' : '+1 km'
+                    })`
                   : `Seabed ${race.curAltM.toLocaleString('en-US')} m`}
               </span>
             )}
@@ -822,6 +1080,7 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
               </span>
               {(
                 [
+                  ['history-wonders', '10-wonders-grand', '10 Wonders'],
                   ['tropics-bus', 'equator-tour', 'Eq 0°'],
                   ['tropics-bus', 'cancer-tour', '23.4°N'],
                   ['tropics-bus', 'capricorn-tour', '23.4°S'],
@@ -987,11 +1246,11 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
         )}
       </div>
 
-      {/* Left-Half Race Cockpit Panel: Speedometer + Distance unified in ONE compact div + _ Minimize & X Close */}
+      {/* Left-Half Race Cockpit Panel: Speedometer + Distance + Flat Earth Route Mini Map unified in ONE compact div */}
       {!speedPanelClosed && (
       <div
-        className={`pointer-events-auto fixed left-2 sm:left-4 bottom-[152px] sm:bottom-auto sm:top-1/2 sm:-translate-y-1/2 z-30 bg-[#060b16]/94 border border-slate-600/55 rounded-2xl shadow-2xl text-slate-100 flex flex-col gap-1.5 ${
-          speedPanelMinimized ? 'w-auto p-1.5' : 'w-[144px] sm:w-[186px] p-1.5 sm:p-2'
+        className={`pointer-events-auto fixed left-2 sm:left-4 bottom-[152px] sm:bottom-auto sm:top-1/2 sm:-translate-y-1/2 z-30 bg-[#060b16]/94 border border-slate-600/55 rounded-2xl shadow-2xl text-slate-100 flex flex-col gap-1.5 max-h-[calc(100dvh-230px)] sm:max-h-[calc(100dvh-130px)] overflow-y-auto no-scrollbar ${
+          speedPanelMinimized ? 'w-auto p-1.5' : 'w-[148px] sm:w-[190px] p-1.5 sm:p-2'
         }`}
         onPointerDown={(e) => e.stopPropagation()}
       >
@@ -1040,7 +1299,7 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
 
         {!speedPanelMinimized && (
           <>
-            {/* Unified Single Div: Analog Speedometer Dial + Distance Meter */}
+            {/* Unified Single Div: Analog Speedometer Dial + Distance Meter + Flat Earth Route Mini Map */}
             <div className="bg-slate-900/90 border border-slate-700/70 rounded-xl px-2 py-1.5 flex flex-col items-center gap-1">
               <AnalogSpeedometer
                 speedKmh={race.speedKmh}
@@ -1080,6 +1339,8 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
                   </span>
                 </div>
               </div>
+
+              <RaceFlatEarthMinimap race={race} getMinimapCanvas={getMinimapCanvas} />
             </div>
 
             {/* Pause / Explore <-> Resume Race */}

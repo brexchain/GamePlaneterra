@@ -50,6 +50,8 @@ export interface RaceTrackSpec {
   isBusTour?: boolean;
   isPlaneRace?: boolean;
   hasSeabedRelief?: boolean;
+  seabedOffsetM?: number;
+  allowMountainGround?: boolean;
   waypointSeabedBlend?: number[];
   analemmaUtcHour?: number;
   isEclipseChase?: boolean;
@@ -2266,6 +2268,253 @@ function buildTropicsBusSpec(subRouteId: string): RaceTrackSpec {
   };
 }
 
+const HISTORY_WONDERS_STATIONS: ContinentStationDef[] = [
+  {
+    lon: 44.42,
+    lat: 32.54,
+    name: '1. Hanging Gardens of Babylon',
+    region: 'Mesopotamia · Euphrates Valley, Iraq',
+    fact: 'Ancient terraced wonder rising above the Euphrates floodplains, irrigated by stepped water-lifting channels.',
+    depthMode: 'ground',
+  },
+  {
+    lon: 38.92,
+    lat: 37.22,
+    name: '2. Göbekli Tepe Megaliths',
+    region: 'Upper Mesopotamia · Southeastern Anatolia',
+    fact: 'Built ~9600 BCE — 6,000 years older than Stonehenge — with carved T-shaped limestone pillars of early hunter-gatherers.',
+    depthMode: 'ground',
+  },
+  {
+    lon: 35.44,
+    lat: 30.33,
+    name: '3. Petra Rose-Red Canyon',
+    region: 'Arabian Desert Rim · Jordan',
+    fact: 'Nabataean caravan capital carved directly into sandstone cliffs with ingenious flash-flood dams & cisterns.',
+    depthMode: 'ground',
+  },
+  {
+    lon: 31.13,
+    lat: 29.98,
+    name: '4. Great Pyramids of Giza & Sphinx',
+    region: 'Nile Delta · Egypt',
+    fact: 'Khufu’s Great Pyramid stood as the tallest human structure on Earth for over 3,800 years, aligned closely with true North.',
+    depthMode: 'ground',
+  },
+  {
+    lon: 32.65,
+    lat: 25.72,
+    name: '5. Luxor · Karnak & Valley of Kings',
+    region: 'Upper Nile · Egypt',
+    fact: 'Monumental hypostyle halls & solar axis temples aligned with the winter solstice sunrise.',
+    depthMode: 'ground',
+  },
+  {
+    lon: 39.04,
+    lat: 12.03,
+    name: '6. Rock-Hewn Churches of Lalibela',
+    region: 'Ethiopian Highlands · 2,500 m',
+    fact: 'Eleven monolithic churches chiseled downward from single blocks of volcanic basalt in the 12th–13th centuries.',
+    depthMode: 'ground',
+  },
+  {
+    lon: 18.0,
+    lat: 12.8,
+    name: 'Sahara & Lake Chad Ancient Corridor',
+    region: 'Central Sahel',
+    fact: 'Rock art across the central Sahara preserves rivers, hippos & savannahs from the Green Sahara humid period.',
+    depthMode: 'ground',
+  },
+  {
+    lon: -4.55,
+    lat: 13.9,
+    name: '7. Great Mosque of Djenné & Timbuktu',
+    region: 'Niger River Inland Delta · West Africa',
+    fact: 'World’s largest mud-brick monument & historic trans-Saharan scholarship crossroads.',
+    depthMode: 'ground',
+  },
+  {
+    lon: -17.45,
+    lat: 14.69,
+    name: 'Dakar Shelf Descent → Atlantic Seabed',
+    region: 'West African Continental Margin',
+    fact: 'Tour bus seals cabins & descends off the West African shelf onto the abyssal plain just 10 meters above the seabed!',
+    depthMode: 'ground',
+  },
+  {
+    lon: -25.2,
+    lat: 15.1,
+    name: 'Cape Verde Abyssal Plain (10 m AGL)',
+    region: 'Eastern Atlantic Seabed · ~4,800 m depth',
+    fact: 'Rolling along the ocean floor just 10 m above basaltic abyssal sediment beneath Atlantic volcanic seamounts.',
+    depthMode: 'seabed',
+  },
+  {
+    lon: -45.0,
+    lat: 16.5,
+    name: 'Mid-Atlantic Ridge Tectonic Rift',
+    region: 'Atlantic Spreading Zone · 10 m above seabed',
+    fact: 'Crossing Earth’s longest mountain range underwater where North America & Africa slowly spread apart.',
+    depthMode: 'seabed',
+  },
+  {
+    lon: -61.8,
+    lat: 16.0,
+    name: 'Lesser Antilles Trench Margin',
+    region: 'West Atlantic Subduction Floor · 10 m AGL',
+    fact: 'Cruising 10 m above the deep Puerto Rico–Antilles seafloor relief before climbing into the Caribbean basin.',
+    depthMode: 'seabed',
+  },
+  {
+    lon: -78.5,
+    lat: 19.2,
+    name: 'Cayman Trough Seabed Highway',
+    region: 'Western Caribbean Abyss · 10 m above floor',
+    fact: 'Passing the deepest trench of the Caribbean Sea right before ascending onto the limestone shelf of Yucatán.',
+    depthMode: 'seabed',
+  },
+  {
+    lon: -86.9,
+    lat: 20.6,
+    name: 'Yucatán Coastal Ascent',
+    region: 'Riviera Maya Shelf · Mexico',
+    fact: 'Emerging back onto dry limestone terrain toward the Mayan astronomy observatories!',
+    depthMode: 'ground',
+  },
+  {
+    lon: -88.57,
+    lat: 20.68,
+    name: '8. Chichén Itzá (El Castillo)',
+    region: 'Yucatán · Mexico',
+    fact: 'At the March & September equinoxes, sunlight casts an undulating serpent shadow down the pyramid balustrade.',
+    depthMode: 'ground',
+  },
+  {
+    lon: -98.84,
+    lat: 19.69,
+    name: '9. Teotihuacán · Sun & Moon Pyramids',
+    region: 'Basin of Mexico · 2,300 m',
+    fact: 'Ancient metropolis along the Avenue of the Dead whose Pyramids of the Sun and Moon mirror surrounding mountain peaks.',
+    depthMode: 'ground',
+  },
+  {
+    lon: -89.5,
+    lat: 6.0,
+    name: 'Eastern Pacific Rim Flight Line',
+    region: 'Galápagos & Panama Basin Coastline',
+    fact: 'Skimming south along the Americas toward the coastal deserts and high Andes of Peru.',
+    depthMode: 'ground',
+  },
+  {
+    lon: -75.13,
+    lat: -14.74,
+    name: 'Nazca Desert Geoglyphs',
+    region: 'Southern Coastal Peru',
+    fact: 'Colossal hummingbirds, spiders & geometric lines etched into iron-oxide desert pavement ~500 BCE–500 CE.',
+    depthMode: 'ground',
+  },
+  {
+    lon: -72.55,
+    lat: -13.16,
+    name: '10. Machu Picchu Citadel Finish',
+    region: 'Andes · Cusco Region, Peru (2,430 m)',
+    fact: 'Inca mountain citadel with Intihuatana solar stone, earthquake-proof dry stone walls & dramatic cloud-forest cliffs!',
+    depthMode: 'ground',
+  },
+];
+
+function buildHistoryWondersSpec(subRouteId: string): RaceTrackSpec {
+  const isExpress = subRouteId === '10-wonders-90s';
+  const targetSec = isExpress ? 90 : 180;
+  const waypoints: Array<[number, number]> = [];
+  const waypointSeabedBlend: number[] = [];
+
+  for (let i = 0; i < HISTORY_WONDERS_STATIONS.length - 1; i++) {
+    const a = HISTORY_WONDERS_STATIONS[i];
+    const b = HISTORY_WONDERS_STATIONS[i + 1];
+    const segKm = haversineKm(a.lat, a.lon, b.lat, b.lon);
+    const steps = Math.max(8, Math.round(segKm / 180));
+    const aSea = a.depthMode === 'seabed' ? 1 : 0;
+    const bSea = b.depthMode === 'seabed' ? 1 : 0;
+    for (let s = 0; s < steps; s++) {
+      const t = s / steps;
+      const [lon, lat] = interpolateLonLat(a.lon, a.lat, b.lon, b.lat, t);
+      waypoints.push([lon, lat]);
+      const smoothT = t * t * (3 - 2 * t);
+      waypointSeabedBlend.push(aSea + (bSea - aSea) * smoothT);
+    }
+  }
+  const lastSt = HISTORY_WONDERS_STATIONS[HISTORY_WONDERS_STATIONS.length - 1];
+  waypoints.push([lastSt.lon, lastSt.lat]);
+  waypointSeabedBlend.push(lastSt.depthMode === 'seabed' ? 1 : 0);
+
+  const cumKm: number[] = [0];
+  let totalKmFloat = 0;
+  for (let i = 0; i < waypoints.length - 1; i++) {
+    totalKmFloat += Math.max(
+      1,
+      haversineKm(waypoints[i][1], waypoints[i][0], waypoints[i + 1][1], waypoints[i + 1][0])
+    );
+    cumKm.push(totalKmFloat);
+  }
+  const totalKm = Math.max(1000, Math.round(totalKmFloat));
+
+  const checkpoints: RaceCheckpointDef[] = HISTORY_WONDERS_STATIONS.map((st, idx) => {
+    let bestIdx = 0;
+    let bestDist = Infinity;
+    for (let j = 0; j < waypoints.length; j++) {
+      const d = haversineKm(st.lat, st.lon, waypoints[j][1], waypoints[j][0]);
+      if (d < bestDist) {
+        bestDist = d;
+        bestIdx = j;
+      }
+    }
+    const rawProg = cumKm[bestIdx] / Math.max(1, totalKmFloat);
+    return {
+      id: `wonder-${idx + 1}`,
+      name: st.name,
+      region: st.region,
+      fact: st.fact,
+      progress:
+        idx === 0
+          ? 0.02
+          : idx === HISTORY_WONDERS_STATIONS.length - 1
+            ? 0.992
+            : Math.min(0.985, Math.max(0.03, rawProg)),
+      lat: st.lat,
+      lon: st.lon,
+    };
+  });
+
+  const oneDaySpeedKmh = Math.round(totalKm / 24);
+  return {
+    trackId: 'history-wonders',
+    trackName: isExpress
+      ? '10 Wonders History Bus Express (90s)'
+      : '10 Wonders World History Bus Tour (3 Min)',
+    subRouteId,
+    subRouteLabel: isExpress
+      ? 'Express Heritage Run (90s)'
+      : 'Full 10 Wonders + 10m Atlantic Seabed (3 Min)',
+    realRecordLabel: `${totalKm.toLocaleString('en-US')} km Heritage Arc · +10 m Seabed Floor`,
+    dayRefLabel: `${targetSec}s Tour · 10 m Above Atlantic Seabed`,
+    targetTimeSec: targetSec,
+    refSpeedKmh: oneDaySpeedKmh,
+    roadColor: '#f59e0b',
+    accentColor: '#22d3ee',
+    roadWidthUnits: 6.2,
+    waypoints,
+    checkpoints,
+    totalKm,
+    isClosedLoop: false,
+    isBusTour: true,
+    hasSeabedRelief: true,
+    seabedOffsetM: 10,
+    allowMountainGround: true,
+    waypointSeabedBlend,
+  };
+}
+
 export const RACE_TRACK_METAS: RaceTrackMeta[] = [
   {
     id: 'tropics-bus',
@@ -2303,6 +2552,31 @@ export const RACE_TRACK_METAS: RaceTrackMeta[] = [
         subtitle: 'Weaves across 0° Equator, Cancer 23.4°N & Capricorn 23.4°S!',
         lengthKm: 49800,
         recordLabel: '60s · 3-Belt Grand Tour',
+      },
+    ],
+  },
+  {
+    id: 'history-wonders',
+    title: '10 Wonders Heritage Bus Tour (3 Min)',
+    shortLabel: '10 Wonders Bus',
+    subtitle:
+      'Tour Babylon, Göbekli Tepe, Giza, Lalibela & Timbuktu, cross the Atlantic 10 m above the seabed, and climb to Chichén Itzá, Teotihuacán & Machu Picchu!',
+    surfaceNote: 'Open-deck tour bus · Up to 3 min · 10 m above Atlantic seabed',
+    defaultSubRouteId: '10-wonders-grand',
+    subRoutes: [
+      {
+        id: '10-wonders-grand',
+        label: '10 Wonders + Atlantic Seabed (3 Min)',
+        subtitle: 'Babylon → Göbekli Tepe → Giza → Africa → 10m Seabed → Mexico → Machu Picchu',
+        lengthKm: 23800,
+        recordLabel: '180s · Full Heritage Tour',
+      },
+      {
+        id: '10-wonders-90s',
+        label: '10 Wonders Express Sprint (90s)',
+        subtitle: 'Fast 90-second bus tour across all ancient wonders & Atlantic floor',
+        lengthKm: 23800,
+        recordLabel: '90s · Express Tour',
       },
     ],
   },
@@ -2834,6 +3108,7 @@ export function buildRaceTrackSpec(
       ? subRouteId
       : meta.defaultSubRouteId;
   if (trackId === 'tropics-bus') return buildTropicsBusSpec(subId);
+  if (trackId === 'history-wonders') return buildHistoryWondersSpec(subId);
   if (trackId === 'analemma-africa') return buildAnalemmaAfricaSpec(subId);
   if (trackId === 'eclipse-chase') return buildEclipseChaseSpec(subId);
   if (trackId === 'antarctica-circle') return buildAntarcticaSpec(subId);

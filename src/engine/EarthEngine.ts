@@ -48,8 +48,12 @@ import {
 import {
   astro,
   azAlt,
+  computeAnalemmaTropicEvents,
+  computeAnalemmaTropicState,
+  computeVitaminDInfo,
   DEFAULT_WIREFRAME_COLOR,
   DISK_RAD,
+  findLocalSolarNoonMs,
   findLunarPhaseTime,
   gpos,
   haversineKm,
@@ -606,11 +610,28 @@ export class EarthEngine {
   private trackG: THREE.Group;
   private anaL: THREE.Line;
   private anaG: THREE.Line;
+  private anaGDots: THREE.Points;
+  private anaKeyNodes: THREE.Points;
+  private anaSunHotspot: THREE.Sprite;
+  private anaSunHotspotRing: THREE.Line;
+  private anaKeyMeta: Array<{
+    kind: 'cancer' | 'equinox' | 'capricorn';
+    label: string;
+    dateStr: string;
+    pos: THREE.Vector3;
+    el: HTMLDivElement;
+  }> = [];
 
   private moonTrackG: THREE.Group;
   private moonAnaL: THREE.Line;
   private moonAnaG: THREE.Line;
   private moonAnaDots: THREE.Points;
+
+  // Lighthouse NPC 3D Daylight Shadow + 1x Height Vitamin D Threshold Ring
+  private npcShadowGroup: THREE.Group;
+  private npcShadowMat: THREE.MeshBasicMaterial;
+  private npcVitDRingMat: THREE.LineBasicMaterial;
+  private npcVitDRing: THREE.Line;
 
   // 2nd Sun Caustic Cusp inside main 3D scene
   private cuspGroup: THREE.Group;
@@ -1049,13 +1070,17 @@ export class EarthEngine {
     this.water = new THREE.Mesh(
       new THREE.PlaneGeometry(PLANE_W, PLANE_W, 320, 320),
       new THREE.ShaderMaterial({
-        uniforms: { uK: this.uniforms.uK, uYoff: this.uniforms.uYoff },
+        uniforms: {
+          uK: this.uniforms.uK,
+          uYoff: this.uniforms.uYoff,
+          uAlpha: { value: 0.22 },
+        },
         transparent: true,
         depthWrite: false,
         side: THREE.DoubleSide,
         vertexShader: `uniform float uK, uYoff; varying vec2 vUv; ${MORPH_GLSL} void main() { vUv = uv; vec3 p = morphP(position.xy, 0.0); gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0); }`,
         fragmentShader:
-          'varying vec2 vUv; void main() { if (length((vUv - 0.5) * 2.0) > 1.0) discard; gl_FragColor = vec4(0.10, 0.44, 0.88, 0.22); }',
+          'uniform float uAlpha; varying vec2 vUv; void main() { if (length((vUv - 0.5) * 2.0) > 1.0) discard; gl_FragColor = vec4(0.10, 0.44, 0.88, uAlpha); }',
       })
     );
     this.water.rotation.x = -Math.PI / 2;
@@ -1153,11 +1178,108 @@ export class EarthEngine {
       this.trackG.add(l);
     }
     this.anaL = mkLine(366, 0xffee88);
-    this.anaG = mkLine(366, 0xffee88);
+    this.anaG = mkLine(366, 0xfbbf24);
     (this.anaG.material as THREE.LineBasicMaterial).depthTest = false;
-    (this.anaL.material as THREE.LineBasicMaterial).opacity = 0.85;
-    (this.anaG.material as THREE.LineBasicMaterial).opacity = 0.65;
-    this.trackG.add(this.anaL, this.anaG);
+    (this.anaL.material as THREE.LineBasicMaterial).opacity = 0.88;
+    (this.anaG.material as THREE.LineBasicMaterial).opacity = 0.78;
+
+    const sunDotGeo = new THREE.BufferGeometry();
+    sunDotGeo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(53 * 3), 3));
+    this.anaGDots = new THREE.Points(
+      sunDotGeo,
+      new THREE.PointsMaterial({
+        size: 10.5,
+        map: createGlowTexture('rgba(254,240,138,1)'),
+        blending: THREE.AdditiveBlending,
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+        depthTest: false,
+      })
+    );
+    this.anaGDots.frustumCulled = false;
+
+    const keyNodeGeo = new THREE.BufferGeometry();
+    keyNodeGeo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(4 * 3), 3));
+    keyNodeGeo.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array([
+      1.0, 0.55, 0.2,
+      0.22, 0.85, 0.98,
+      0.38, 0.65, 1.0,
+      0.22, 0.85, 0.98,
+    ]), 3));
+    this.anaKeyNodes = new THREE.Points(
+      keyNodeGeo,
+      new THREE.PointsMaterial({
+        size: 16,
+        map: createGlowTexture('rgba(255,255,255,1)'),
+        vertexColors: true,
+        blending: THREE.AdditiveBlending,
+        transparent: true,
+        opacity: 0.95,
+        depthWrite: false,
+        depthTest: false,
+      })
+    );
+    this.anaKeyNodes.frustumCulled = false;
+
+    this.anaSunHotspot = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: createGlowTexture('rgba(255,210,75,1)'),
+        blending: THREE.AdditiveBlending,
+        transparent: true,
+        opacity: 0.95,
+        depthWrite: false,
+        depthTest: false,
+      })
+    );
+    this.anaSunHotspot.scale.set(28, 28, 1);
+
+    const hotspotPts = new Float32Array(49 * 3);
+    for (let i = 0; i <= 48; i++) {
+      const th = (i / 48) * Math.PI * 2;
+      hotspotPts[i * 3] = Math.cos(th) * 9.5;
+      hotspotPts[i * 3 + 1] = 0;
+      hotspotPts[i * 3 + 2] = Math.sin(th) * 9.5;
+    }
+    const hsGeo = new THREE.BufferGeometry();
+    hsGeo.setAttribute('position', new THREE.BufferAttribute(hotspotPts, 3));
+    this.anaSunHotspotRing = new THREE.Line(
+      hsGeo,
+      new THREE.LineBasicMaterial({
+        color: 0xfef08a,
+        transparent: true,
+        opacity: 0.9,
+        depthTest: false,
+      })
+    );
+    this.anaSunHotspotRing.frustumCulled = false;
+
+    this.trackG.add(
+      this.anaL,
+      this.anaG,
+      this.anaGDots,
+      this.anaKeyNodes,
+      this.anaSunHotspot,
+      this.anaSunHotspotRing
+    );
+
+    const makeAnaEl = (col: string) => {
+      const el = document.createElement('div');
+      el.className = 'map-label mag';
+      el.style.color = col;
+      el.style.display = 'none';
+      el.style.pointerEvents = 'none';
+      el.style.fontWeight = '700';
+      el.style.textShadow = '0 1px 4px rgba(2,6,23,0.95)';
+      this.labelLayer.appendChild(el);
+      return el;
+    };
+    this.anaKeyMeta = [
+      { kind: 'cancer', label: 'Cancer +23.4°N', dateStr: 'Jun 21', pos: new THREE.Vector3(), el: makeAnaEl('#fdba74') },
+      { kind: 'equinox', label: 'Vernal Equinox 0°', dateStr: 'Mar 20', pos: new THREE.Vector3(), el: makeAnaEl('#67e8f9') },
+      { kind: 'capricorn', label: 'Capricorn −23.4°S', dateStr: 'Dec 21', pos: new THREE.Vector3(), el: makeAnaEl('#93c5fd') },
+      { kind: 'equinox', label: 'Autumn Equinox 0°', dateStr: 'Sep 22', pos: new THREE.Vector3(), el: makeAnaEl('#67e8f9') },
+    ];
 
     // Lunar monthly track (standstill tropics + Lunar Figure-8 Analemma + 28 daily markers)
     this.moonTrackG = new THREE.Group();
@@ -1376,6 +1498,48 @@ export class EarthEngine {
     (this.npcPlumbLine.material as THREE.LineBasicMaterial).opacity = 0.72;
     this.npcPlumbLine.visible = false;
     this.disk.add(this.npcPlumbLine);
+
+    // 3D NPC Sun Shadow + 1x Tower Height (45 deg) Vitamin D threshold ring
+    this.npcShadowGroup = new THREE.Group();
+    this.npcShadowMat = new THREE.MeshBasicMaterial({
+      color: 0x090d16,
+      transparent: true,
+      opacity: 0.68,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    // Tapered lighthouse shadow silhouette stretching along +Z from (0,0,0) to (0,0,17.8) at 1x ratio
+    const shadowShape = new THREE.Shape();
+    shadowShape.moveTo(-2.1, 0);
+    shadowShape.lineTo(-1.1, 14.4);
+    shadowShape.lineTo(0, 17.8);
+    shadowShape.lineTo(1.1, 14.4);
+    shadowShape.lineTo(2.1, 0);
+    shadowShape.closePath();
+    const shadowGeo = new THREE.ShapeGeometry(shadowShape);
+    shadowGeo.rotateX(Math.PI / 2); // now lies in XZ plane extending along +Z (0..17.8)
+    const shadowMesh = new THREE.Mesh(shadowGeo, this.npcShadowMat);
+    shadowMesh.position.y = 0.08;
+    shadowMesh.renderOrder = 5;
+    this.npcShadowGroup.add(shadowMesh);
+
+    const vitDRingPts = new Float32Array(65 * 3);
+    for (let i = 0; i <= 64; i++) {
+      const th = (i / 64) * Math.PI * 2;
+      vitDRingPts[i * 3] = Math.cos(th) * 17.8;
+      vitDRingPts[i * 3 + 1] = 0.06;
+      vitDRingPts[i * 3 + 2] = Math.sin(th) * 17.8;
+    }
+    const vitDRingGeo = new THREE.BufferGeometry();
+    vitDRingGeo.setAttribute('position', new THREE.BufferAttribute(vitDRingPts, 3));
+    this.npcVitDRingMat = new THREE.LineBasicMaterial({
+      color: 0x34d399,
+      transparent: true,
+      opacity: 0.72,
+    });
+    this.npcVitDRing = new THREE.Line(vitDRingGeo, this.npcVitDRingMat);
+    this.npcVitDRing.frustumCulled = false;
+    this.disk.add(this.npcShadowGroup, this.npcVitDRing);
 
     this.npcHintEl = document.createElement('div');
     this.npcHintEl.className = 'map-label npc-hint';
@@ -1987,39 +2151,25 @@ export class EarthEngine {
       this.weatherSystem.setVisible(false);
       this.setMode('terrain');
       this.setExaggeration(101);
-      // Start at Mt. Everest in Lighthouse mode looking Northwest (315 deg bearing)
-      this.setObserver(86.925, 27.988, 8849, 'Mt. Everest');
-      this.toggleEyeView(true);
-      this.yaw = this.bearingYawAtLon(86.925, 315);
-      this.pitch = -0.07;
-      this.activePresetLabel = 'Mt. Everest · NW Lighthouse';
+      // Default load position: Sun Analemma over the Atlantic Ocean + tropical Cape Verde Lighthouse shadow
+      this.layers.sunTrack = true;
+      this.layers.sunMoon = true;
+      this.eyeView = false;
+      this.analemmaTiltUnlocked = true;
+      this.controls.enabled = true;
+      this.moveAnalemmaToLon(-34, 'sun');
+      this.setObserver(-24.35, 14.95, 2829, 'Fogo · Cape Verde');
+      this.activePresetLabel = 'Atlantic Ocean · Sun Analemma';
 
-      // Position initial camera immediately so frame 1 starts directly in Mt. Everest NW Lighthouse view
-      this.disk.updateMatrixWorld();
-      const sEv = ((90 - 27.988) / 180) * DISK_RAD;
-      const surfUp = morphNormal(sEv, 86.925, this.gK, this._v3b).normalize();
-      const refAxis = Math.abs(surfUp.y) > 0.92 ? new THREE.Vector3(0, 0, -1) : new THREE.Vector3(0, 1, 0);
-      const surfRight = new THREE.Vector3().crossVectors(refAxis, surfUp).normalize();
-      const surfNorth = new THREE.Vector3().crossVectors(surfUp, surfRight).normalize();
-      const cosP = Math.cos(this.pitch);
-      const lookFwd = new THREE.Vector3()
-        .addScaledVector(surfNorth, -Math.cos(this.yaw) * cosP)
-        .addScaledVector(surfRight, -Math.sin(this.yaw) * cosP)
-        .addScaledVector(surfUp, Math.sin(this.pitch))
-        .normalize();
-      const baseWorld = this.leuchtturm.group.position.clone().applyMatrix4(this.disk.matrixWorld);
-      const anchorWorld = baseWorld.addScaledVector(surfUp, 1.5);
-      const camWorld = anchorWorld
-        .clone()
-        .addScaledVector(lookFwd, -this.eyeZoom)
-        .addScaledVector(surfUp, this.eyeZoom * 0.14);
-      this.camera.position.copy(camWorld);
-      this.camera.up.copy(surfUp);
-      this.camera.lookAt(
-        camWorld.x + lookFwd.x * 180,
-        camWorld.y + lookFwd.y * 180,
-        camWorld.z + lookFwd.z * 180
-      );
+      // Oblique elevated camera over South/Central Atlantic framing Cancer (+23.4°N) to Capricorn (-23.4°S) Figure-8
+      const camPt = gpos(-46, -32, 610, new THREE.Vector3());
+      const tgtPt = gpos(-34, 1, 88, new THREE.Vector3());
+      this.camera.position.copy(camPt);
+      this.camera.up.set(0, 1, 0);
+      this.controls.target.copy(tgtPt);
+      this.controls.update();
+
+      this.updateAnalemma();
 
       if (!this.isSoftwareGl) {
         this.renderer.compile(this.scene, this.camera);
@@ -4932,6 +5082,48 @@ export class EarthEngine {
     this.emitSnapshot();
   }
 
+  public jumpToVitDPeak(mode: 'localNoon' | 'summerNoon' = 'localNoon') {
+    if (this.localGroundState.active) this.exitLocalGroundExplorer(true);
+    this.stopRide();
+    this.animateFlipTo(0);
+    this.layers.sunMoon = true;
+    const g = this.obsGeo();
+    this.simT = findLocalSolarNoonMs(g.lat, g.lon, this.simT, mode === 'summerNoon');
+    this.anaMode = false;
+    this.moonAnaMode = false;
+    this.speed = 1;
+    this.speedMag = 1;
+    this.speedValue = '1';
+    this.lastAnaKey = '';
+    this.obs.agl = 0;
+    this.applyObserver();
+
+    if (this.eyeView) {
+      this.eyeZoom = Math.max(26, Math.min(68, this.eyeZoom));
+      this.pitch = -0.35;
+    } else {
+      const targetPos = this.leuchtturm.group.position.clone();
+      const outR = new THREE.Vector3(targetPos.x, 0, targetPos.z);
+      if (outR.lengthSq() < 1) outR.set(0, 0, 1);
+      outR.normalize();
+      const sideR = new THREE.Vector3(-outR.z, 0, outR.x);
+      this.goal = {
+        pos: targetPos
+          .clone()
+          .addScaledVector(outR, 42)
+          .addScaledVector(sideR, 26)
+          .add(new THREE.Vector3(0, 36, 0)),
+        tgt: targetPos.clone().add(new THREE.Vector3(0, 2, 0)),
+        n: 0,
+      };
+    }
+    this.activePresetLabel =
+      mode === 'summerNoon'
+        ? 'Peak Summer Solar Noon · Vitamin D Shadow'
+        : 'Local Solar Noon · Vitamin D Shadow';
+    this.emitSnapshot();
+  }
+
   public moveAnalemmaToLon(targetLonDeg: number, targetKind?: 'sun' | 'moon') {
     const kind = targetKind ?? (!this.layers.sunTrack && this.layers.moonTrack ? 'moon' : 'sun');
     const rateDegPerHr = kind === 'moon' ? OMEGA_MOON_REL_DEG_PER_DAY / 24 : 360.98564736629 / 24;
@@ -5362,7 +5554,41 @@ export class EarthEngine {
       this.syncEyeYawPitchFromWorldDir(prevLook);
     }
 
-    if (preset === 'ground') {
+    if (preset === 'diver') {
+      this.layers.flatOceans = false;
+      this.animateFlipTo(0);
+      if (this.mode !== 'bathymetry') this.setMode('bathymetry');
+      if (this.exBlend() < 240) this.setExaggeration(280);
+      const curG = this.obsGeo();
+      const rawH = this.hAt(curG.lon, curG.lat);
+      if (rawH > -150) {
+        let bestLon = 142.2;
+        let bestLat = 11.37;
+        let bestH = -10935;
+        let foundLocal = false;
+        const radii = [5, 11, 18, 26];
+        for (const rDeg of radii) {
+          for (let aIdx = 0; aIdx < 12; aIdx++) {
+            const ang = (aIdx / 12) * Math.PI * 2;
+            const tLat = THREE.MathUtils.clamp(curG.lat + Math.sin(ang) * rDeg, -82, 82);
+            const tLon = (((curG.lon + Math.cos(ang) * rDeg + 180) % 360) + 360) % 360 - 180;
+            const hSample = this.hAt(tLon, tLat);
+            if (hSample < -800 && (!foundLocal || hSample < bestH)) {
+              bestLon = tLon;
+              bestLat = tLat;
+              bestH = hSample;
+              foundLocal = true;
+            }
+          }
+          if (foundLocal) break;
+        }
+        this.setObserver(bestLon, bestLat, null, foundLocal ? undefined : 'Mariana Abyss');
+      }
+      this.obs.agl = 25;
+      this.eyeZoom = 20;
+      this.pitch = -0.18;
+      this.activePresetLabel = `${this.obsWeather.placeName} · Seabed Diver`;
+    } else if (preset === 'ground') {
       this.obs.agl = 0;
       if (!wasEye) this.eyeZoom = 22;
       this.activePresetLabel = `${this.obsWeather.placeName} · Ground Walk`;
@@ -5374,6 +5600,10 @@ export class EarthEngine {
       this.obs.agl = 10000;
       if (!wasEye) this.eyeZoom = 36;
       this.activePresetLabel = `${this.obsWeather.placeName} · 10 km Airliner`;
+    } else if (preset === 'stratos35km') {
+      this.obs.agl = 35000;
+      if (!wasEye) this.eyeZoom = 44;
+      this.activePresetLabel = `${this.obsWeather.placeName} · 35 km Stratos (Baumgartner)`;
     } else {
       this.obs.agl = 400000;
       if (!wasEye) this.eyeZoom = 52;
@@ -6987,22 +7217,58 @@ export class EarthEngine {
   private updateAnalemma() {
     const dtUtc = new Date(this.simT);
     const tod = ((this.simT % 864e5) + 864e5) % 864e5;
-    const anaKey = `${dtUtc.getUTCFullYear()}:${Math.floor(tod / 60000)}`;
+    const year = dtUtc.getUTCFullYear();
+    const anaKey = `${year}:${Math.floor(tod / 60000)}`;
     if (anaKey === this.lastAnaKey) return;
     this.lastAnaKey = anaKey;
 
-    const t0 = utcYearStartMs(dtUtc.getUTCFullYear()) + tod;
+    const t0 = utcYearStartMs(year) + tod;
     const a = this.anaL.geometry.attributes.position as THREE.BufferAttribute;
     const g = this.anaG.geometry.attributes.position as THREE.BufferAttribute;
+    const dPos = this.anaGDots.geometry.attributes.position as THREE.BufferAttribute;
+    const kPos = this.anaKeyNodes.geometry.attributes.position as THREE.BufferAttribute;
+    const uHS = this.uniforms.uHS.value;
     const p = this._v3;
+    let dotIdx = 0;
     for (let i = 0; i < 366; i++) {
       const q = astro(t0 + i * 864e5);
       gpos(q.sLon, q.sLat, HSUN, p);
       a.setXYZ(i, p.x, p.y, p.z);
-      g.setXYZ(i, p.x, 3, p.z);
+      const groundY = Math.max(3.0, this.effectiveH(this.hAt(q.sLon, q.sLat)) * uHS + 2.2);
+      g.setXYZ(i, p.x, groundY, p.z);
+      if (i % 7 === 0 && dotIdx < 53) {
+        dPos.setXYZ(dotIdx, p.x, groundY + 0.5, p.z);
+        dotIdx++;
+      }
     }
     a.needsUpdate = true;
     g.needsUpdate = true;
+    dPos.needsUpdate = true;
+
+    // Place Cancer (+23.4°), Mar Equinox (0°), Capricorn (-23.4°), Sep Equinox (0°) ground turning nodes
+    const ev = computeAnalemmaTropicEvents(year);
+    const alignDayTod = (eventMs: number) => {
+      const d = new Date(eventMs);
+      return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 0, 0, 0, 0) + tod;
+    };
+    const keyEntries: Array<{ ms: number; dateStr: string; label: string; kind: 'cancer' | 'equinox' | 'capricorn' }> = [
+      { ms: alignDayTod(ev.cancerMs), dateStr: ev.cancerLabel, label: `Cancer Turn · ${ev.cancerLabel}`, kind: 'cancer' },
+      { ms: alignDayTod(ev.vernalMs), dateStr: ev.vernalLabel, label: `Equinox · ${ev.vernalLabel}`, kind: 'equinox' },
+      { ms: alignDayTod(ev.capricornMs), dateStr: ev.capricornLabel, label: `Capricorn Turn · ${ev.capricornLabel}`, kind: 'capricorn' },
+      { ms: alignDayTod(ev.autumnMs), dateStr: ev.autumnLabel, label: `Equinox · ${ev.autumnLabel}`, kind: 'equinox' },
+    ];
+    keyEntries.forEach((ke, idx) => {
+      const q = astro(ke.ms);
+      gpos(q.sLon, q.sLat, HSUN, p);
+      const gy = Math.max(3.2, this.effectiveH(this.hAt(q.sLon, q.sLat)) * uHS + 3.0);
+      kPos.setXYZ(idx, p.x, gy, p.z);
+      if (this.anaKeyMeta[idx]) {
+        this.anaKeyMeta[idx].pos.set(p.x, gy + 2, p.z);
+        this.anaKeyMeta[idx].label = ke.label;
+        this.anaKeyMeta[idx].dateStr = ke.dateStr;
+      }
+    });
+    kPos.needsUpdate = true;
   }
 
   private updateMoonAnalemma() {
@@ -7359,6 +7625,11 @@ export class EarthEngine {
       this.auroraSystem.uniforms.uMagEnabled.value = showMagDots ? 1 : 0;
       this.auroraSystem.uniforms.uGlobe.value = this.gm;
 
+      const waterFade = raceActive && this.raceSystem.needsSeabedWaterFade();
+      const waterMat = this.water.material as THREE.ShaderMaterial;
+      if (waterMat.uniforms?.uAlpha) {
+        waterMat.uniforms.uAlpha.value = waterFade ? 0.045 : 0.22;
+      }
       this.water.visible =
         !isMagOnly &&
         !isBathy &&
@@ -7797,11 +8068,13 @@ export class EarthEngine {
               const modeText =
                 underside
                   ? 'Exploring Seabed'
-                  : this.obs.agl <= 50
-                    ? 'Walking Terrain'
-                    : this.obs.agl >= 1000
-                      ? `Flying ${this.obs.agl >= 10000 ? Math.round(this.obs.agl / 1000) : (this.obs.agl / 1000).toFixed(1)} km`
-                      : `Hovering ${Math.round(this.obs.agl)} m`;
+                  : this.mode === 'bathymetry' && this.obs.ground < -100 && this.obs.agl <= 120
+                    ? `Diving Seabed (${Math.round(this.obs.ground).toLocaleString('en-US')} m)`
+                    : this.obs.agl <= 50
+                      ? 'Walking Terrain'
+                      : this.obs.agl >= 1000
+                        ? `Flying ${this.obs.agl >= 10000 ? Math.round(this.obs.agl / 1000) : (this.obs.agl / 1000).toFixed(1)} km`
+                        : `Hovering ${Math.round(this.obs.agl)} m`;
               this.npcHintEl.textContent = `🏮 ${modeText} · WASD to move`;
               this.npcHintEl.style.zIndex = '110000';
               this.npcHintEl.style.transform = `translate(${(topWorld.x * 0.5 + 0.5) * window.innerWidth}px,${
@@ -7933,6 +8206,106 @@ export class EarthEngine {
       this.setRing(this.moonRing, ((90 - a.mLat) / 180) * DISK_RAD, HMOON);
       this.setPin(this.sunPin, this._sunPos);
       this.setPin(this.moonPin, this._moonPos);
+
+      // Pulse live Sun ground hotspot along the Analemma & project Cancer / Equinox / Capricorn date labels
+      if (this.trackG.visible) {
+        const hsGroundY = Math.max(3.2, this.effectiveH(this.hAt(a.sLon, a.sLat)) * this.uniforms.uHS.value + 3.2);
+        this.anaSunHotspot.position.set(this._sunPos.x, hsGroundY + 1.5, this._sunPos.z);
+        const hsPulse = 1 + 0.26 * Math.sin(timeSec * 5.2);
+        this.anaSunHotspot.scale.set(28 * hsPulse, 28 * hsPulse, 1);
+        this.anaSunHotspotRing.position.set(this._sunPos.x, hsGroundY, this._sunPos.z);
+        this.anaSunHotspotRing.scale.setScalar(1 + 0.22 * Math.sin(timeSec * 5.2));
+
+        const tropicNow = computeAnalemmaTropicState(this.simT, a.sLat);
+        this.celestialPivot.updateMatrixWorld();
+        for (const km of this.anaKeyMeta) {
+          this._v3.copy(km.pos).applyMatrix4(this.celestialPivot.matrixWorld);
+          this._v3.project(this.camera);
+          const inV = this._v3.z < 1 && Math.abs(this._v3.x) < 1.02 && Math.abs(this._v3.y) < 1.02;
+          km.el.style.display = inV && this.gm < 0.001 ? 'block' : 'none';
+          if (inV) {
+            const isFlashing =
+              tropicNow.flashKind === km.kind &&
+              (km.kind !== 'equinox' || tropicNow.phaseLabel.includes(km.dateStr));
+            km.el.textContent = isFlashing ? `✦ ${km.label} ✦` : km.label;
+            km.el.style.backgroundColor = isFlashing ? 'rgba(245,158,11,0.9)' : 'rgba(6,11,22,0.78)';
+            km.el.style.color = isFlashing ? '#020617' : km.kind === 'cancer' ? '#fdba74' : km.kind === 'capricorn' ? '#93c5fd' : '#67e8f9';
+            km.el.style.padding = isFlashing ? '2px 7px' : '1px 5px';
+            km.el.style.borderRadius = '6px';
+            km.el.style.border = isFlashing ? '1px solid #fef08a' : '1px solid rgba(148,163,184,0.35)';
+            const sc = isFlashing ? 1.02 + 0.06 * Math.sin(timeSec * 7.5) : 0.85;
+            km.el.style.transform = `translate(${(this._v3.x * 0.5 + 0.5) * window.innerWidth}px,${
+              (-this._v3.y * 0.5 + 0.5) * window.innerHeight
+            }px) translate(-50%,-100%) scale(${sc})`;
+          }
+        }
+      } else {
+        for (const km of this.anaKeyMeta) {
+          if (km.el.style.display !== 'none') km.el.style.display = 'none';
+        }
+      }
+
+      // Real-time 3D Lighthouse NPC Daylight Sun Shadow + 1x Height Vitamin D Threshold Ring
+      const showShadowRig =
+        this.leuchtturm.group.visible &&
+        !isMagOnly &&
+        !underside &&
+        !raceActive &&
+        this.obs.agl <= 1200;
+      if (showShadowRig) {
+        const gObsS = this.obsGeo();
+        const sAzAlt = azAlt(gObsS.lat, gObsS.lon, a.sLat, a.sLon);
+        const vitInfo = computeVitaminDInfo(sAzAlt.alt);
+        const lScale = this.leuchtturm.group.scale.x;
+        const shadowAnchor =
+          this.obs.agl > 25 ? this.npcGroundRing.position : this.leuchtturm.group.position;
+        this.npcVitDRing.visible = true;
+        this.npcVitDRing.position.copy(shadowAnchor);
+        this.npcVitDRing.quaternion.copy(this.leuchtturm.group.quaternion);
+        this.npcVitDRing.scale.setScalar(lScale);
+        this.npcVitDRingMat.color.setHex(
+          sAzAlt.alt <= 0.1 ? 0x64748b : vitInfo.vitDActive ? 0x34d399 : 0xf59e0b
+        );
+        this.npcVitDRingMat.opacity = sAzAlt.alt <= 0.1 ? 0.35 : 0.78;
+
+        if (sAzAlt.alt > 0.2) {
+          this.npcShadowGroup.visible = true;
+          const sObs = ((90 - gObsS.lat) / 180) * DISK_RAD;
+          const surfN = morphNormal(sObs, gObsS.lon, this.gK, this._v3b).normalize();
+          const lonRad = gObsS.lon * RAD_DEG;
+          const th = this.gK * sObs;
+          const nLoc = this._v3c
+            .set(-Math.cos(th) * Math.sin(lonRad), Math.sin(th), -Math.cos(th) * Math.cos(lonRad));
+          nLoc.addScaledVector(surfN, -nLoc.dot(surfN));
+          if (nLoc.lengthSq() < 1e-6) nLoc.set(0, 0, -1);
+          else nLoc.normalize();
+          const eLoc = this._v3d.set(Math.cos(lonRad), 0, -Math.sin(lonRad));
+          eLoc.addScaledVector(surfN, -eLoc.dot(surfN));
+          eLoc.addScaledVector(nLoc, -eLoc.dot(nLoc));
+          if (eLoc.lengthSq() < 1e-6) eLoc.crossVectors(nLoc, surfN);
+          eLoc.normalize();
+
+          const azRad = sAzAlt.az * RAD_DEG;
+          const shadowDir = this._v3e
+            .copy(nLoc)
+            .multiplyScalar(-Math.cos(azRad))
+            .addScaledVector(eLoc, -Math.sin(azRad))
+            .normalize();
+          const shadowRight = this._v3f.crossVectors(surfN, shadowDir).normalize();
+          const shBasis = new THREE.Matrix4().makeBasis(shadowRight, surfN, shadowDir);
+          this.npcShadowGroup.position.copy(shadowAnchor);
+          this.npcShadowGroup.quaternion.setFromRotationMatrix(shBasis);
+          const lenScale = THREE.MathUtils.clamp(vitInfo.obsShadowRatio, 0.05, 7.5);
+          this.npcShadowGroup.scale.set(lScale, lScale, lScale * lenScale);
+          this.npcShadowMat.color.setHex(vitInfo.vitDActive ? 0x062c22 : 0x1e1b2e);
+          this.npcShadowMat.opacity = vitInfo.vitDActive ? 0.72 : 0.56;
+        } else {
+          this.npcShadowGroup.visible = false;
+        }
+      } else {
+        this.npcShadowGroup.visible = false;
+        this.npcVitDRing.visible = false;
+      }
 
       const moonMat = this.moon.material as THREE.ShaderMaterial;
       moonMat.uniforms.uE.value = a.e;
@@ -8677,6 +9050,8 @@ export class EarthEngine {
 
     const rulerStats = this.computeRulerStats();
     const auroraRange = getAuroraLatRange(this.auroraSystem.getIntensity());
+    const vitD = computeVitaminDInfo(S.alt);
+    const tropicState = computeAnalemmaTropicState(this.simT, a.sLat);
 
     this.callbacks.onSnapshot({
       loaded: this.loaded,
@@ -8747,8 +9122,15 @@ export class EarthEngine {
       obsSunAz: S.az,
       obsSunDayMin: mn,
       obsSunDayMax: mx,
+      obsShadowRatio: vitD.obsShadowRatio,
+      vitDActive: vitD.vitDActive,
+      vitDRatePct: vitD.vitDRatePct,
+      vitDWindowLabel: vitD.vitDWindowLabel,
       obsMoonAlt: M.alt,
       obsMoonAz: M.az,
+      analemmaTropicPhase: tropicState.phaseLabel,
+      analemmaFlashKind: tropicState.flashKind,
+      analemmaFlashDateLabel: tropicState.flashDateLabel,
       dataMin: this.stats.min,
       dataMax: this.stats.max,
       compassDeg: telem.compassDeg,
@@ -8828,6 +9210,23 @@ export class EarthEngine {
     this.cuspLabelEl.remove();
     this.cernLabelEl.remove();
     this.npcHintEl.remove();
+    for (const km of this.anaKeyMeta) {
+      km.el.remove();
+    }
+    this.anaKeyMeta = [];
+    this.anaGDots.geometry.dispose();
+    (this.anaGDots.material as THREE.Material).dispose();
+    this.anaKeyNodes.geometry.dispose();
+    (this.anaKeyNodes.material as THREE.Material).dispose();
+    this.anaSunHotspot.material.dispose();
+    this.anaSunHotspotRing.geometry.dispose();
+    (this.anaSunHotspotRing.material as THREE.Material).dispose();
+    this.npcShadowGroup.traverse((obj) => {
+      if ((obj as THREE.Mesh).geometry) (obj as THREE.Mesh).geometry.dispose();
+    });
+    this.npcShadowMat.dispose();
+    this.npcVitDRing.geometry.dispose();
+    this.npcVitDRingMat.dispose();
     if (this.obsWeatherDebounceTimer !== null) {
       window.clearTimeout(this.obsWeatherDebounceTimer);
       this.obsWeatherDebounceTimer = null;

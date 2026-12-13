@@ -53,7 +53,7 @@ const INITIAL_SNAPSHOT: EngineSnapshot = {
   flipped: false,
   flipDeg: 0,
   flipAxis: 'x',
-  eyeView: true,
+  eyeView: false,
   wasdTarget: 'lighthouse',
   ride: null,
   speedValue: '1',
@@ -65,29 +65,29 @@ const INITIAL_SNAPSHOT: EngineSnapshot = {
   exaggeration: 101,
   wireframeColor: DEFAULT_WIREFRAME_COLOR,
   bandStep: 500,
-  agl: 1000,
+  agl: 0,
   meshDetail: 1024,
   autoMeshLod: true,
   polarityDir: 1,
   sunLat: 0,
-  sunLon: 0,
+  sunLon: -34,
   moonLat: 0,
-  moonLon: 0,
+  moonLon: -34,
   moonPhaseName: 'New moon',
   moonIllumPct: 0,
   lunarAgeDays: 0,
   lunarElongDeg: 0,
   sunMoonSepDeg: 90,
-  obsLat: 27.988,
-  obsLon: 86.925,
-  obsGroundAlt: 8849,
-  obsAlt: 9849,
-  obsLocationLabel: 'Mt. Everest',
+  obsLat: 14.95,
+  obsLon: -24.35,
+  obsGroundAlt: 2829,
+  obsAlt: 2829,
+  obsLocationLabel: 'Fogo · Cape Verde',
   obsWeather: {
     status: 'idle',
-    placeName: 'Mt. Everest',
-    lat: 27.988,
-    lon: 86.925,
+    placeName: 'Fogo · Cape Verde',
+    lat: 14.95,
+    lon: -24.35,
     tempC: null,
     humidityPct: null,
     pressureHpa: null,
@@ -101,19 +101,26 @@ const INITIAL_SNAPSHOT: EngineSnapshot = {
   obsSunAlt: 0,
   obsSunAz: 180,
   obsSunDayMin: -20,
-  obsSunDayMax: 45,
+  obsSunDayMax: 75,
+  obsShadowRatio: 1.0,
+  vitDActive: false,
+  vitDRatePct: 0,
+  vitDWindowLabel: 'Waiting for sun ≥ 45°',
   obsMoonAlt: 0,
   obsMoonAz: 180,
+  analemmaTropicPhase: 'Equator → Tropic of Cancer',
+  analemmaFlashKind: null,
+  analemmaFlashDateLabel: null,
   dataMin: -11000,
   dataMax: 8849,
   compassDeg: 0,
-  compassHeading: '28.0° 86.9°',
+  compassHeading: '1.0° -34.0°',
   compassEastLabel: 'E',
   compassWestLabel: 'W',
   compassHeadingDeg: 0,
   compassCardinal: 'N',
-  compassFocusLat: 27.9881,
-  compassFocusLon: 86.925,
+  compassFocusLat: 1.0,
+  compassFocusLon: -34.0,
   gyroPitchDeg: -45,
   gyroRollDeg: 0,
   gyroCamAltM: 550000,
@@ -122,7 +129,7 @@ const INITIAL_SNAPSHOT: EngineSnapshot = {
   analemmaForegroundLock: false,
   analemmaEarthSpinDeg: 0,
   analemmaEarthSpinAuto: false,
-  activePresetLabel: 'Mt. Everest · NW Lighthouse',
+  activePresetLabel: 'Atlantic Sun Analemma · Tropic Cycle',
   activeEclipseId: null,
   layers: {
     water: true,
@@ -616,17 +623,25 @@ export default function App() {
   const handleToggleEyeAltitudePreset = useCallback((p: EyeAltitudePreset) => {
     const cur = snapRef.current;
     const presetAgl =
-      p === 'ground'
-        ? 0
-        : p === 'lighthouse'
-          ? 1000
-          : p === 'airliner'
-            ? 10000
-            : 400000;
+      p === 'diver'
+        ? 25
+        : p === 'ground'
+          ? 0
+          : p === 'lighthouse'
+            ? 1000
+            : p === 'airliner'
+              ? 10000
+              : p === 'stratos35km'
+                ? 35000
+                : 400000;
     const isActive =
       !cur.localGround.active &&
       cur.eyeView &&
-      Math.abs(cur.agl - presetAgl) < (presetAgl >= 10000 ? 1500 : 120);
+      (p === 'diver'
+        ? cur.mode === 'bathymetry' && cur.obsGroundAlt < -100 && Math.abs(cur.agl - 25) < 40
+        : p === 'ground'
+          ? cur.agl < 10 && cur.mode !== 'bathymetry'
+          : Math.abs(cur.agl - presetAgl) < (presetAgl >= 10000 ? 2000 : 120));
 
     if (isActive) {
       engineRef.current?.toggleEyeView(false);
@@ -938,6 +953,7 @@ export default function App() {
           onToggleEyeView={() => engineRef.current?.toggleEyeView()}
           onToggleEyeAltitudePreset={handleToggleEyeAltitudePreset}
           onToggleMode={handleToggleMode}
+          onAnalemmaPreset={(opts) => engineRef.current?.activateAnalemmaCleanPreset(opts)}
           onToggleGlobe={() => engineRef.current?.toggleGlobe()}
           onToggleFlip={() => engineRef.current?.toggleFlip()}
           onCameraPresetView={(v) => engineRef.current?.setCameraPresetView(v)}
@@ -950,6 +966,26 @@ export default function App() {
           onTogglePointWeather={() => engineRef.current?.togglePointWeather()}
         />
       )}
+
+      {/* Non-blocking Sun Analemma Tropic Turn & Equator Equinox Date Flash Banner */}
+      {!snap.race.active &&
+        !isFullscreen &&
+        snap.layers.sunTrack &&
+        snap.analemmaFlashDateLabel && (
+          <div className="fixed top-[54px] left-1/2 -translate-x-1/2 z-20 pointer-events-none px-3">
+            <div
+              className={`px-3 py-1 rounded-lg border shadow-lg text-[11px] font-semibold tracking-tight backdrop-blur-sm animate-pulse whitespace-nowrap ${
+                snap.analemmaFlashKind === 'equinox'
+                  ? 'bg-emerald-950/90 border-emerald-400/80 text-emerald-100'
+                  : snap.analemmaFlashKind === 'cancer'
+                    ? 'bg-amber-950/90 border-amber-400/80 text-amber-100'
+                    : 'bg-orange-950/90 border-orange-400/80 text-orange-100'
+              }`}
+            >
+              {snap.analemmaFlashDateLabel}
+            </div>
+          </div>
+        )}
 
       {/* iOS-Style Full-Width Bottom Navbar & Expandable Horizontal Control Trays */}
       {!isFullscreen && (
@@ -1038,6 +1074,7 @@ export default function App() {
         onDayOfYear={(d) => engineRef.current?.setDayOfYear(d)}
         onSeason={(s) => engineRef.current?.setSeason(s)}
         onAnalemmaPreset={(opts) => engineRef.current?.activateAnalemmaCleanPreset(opts)}
+        onJumpToVitDPeak={(mode) => engineRef.current?.jumpToVitDPeak(mode)}
         onSetAnalemmaStepSpeed={(kind) => {
           engineRef.current?.stopRide();
           engineRef.current?.setSpeed(kind);
@@ -1276,6 +1313,7 @@ export default function App() {
       <RaceHudOverlay
         race={snap.race}
         isFullscreen={isFullscreen}
+        getMinimapCanvas={() => engineRef.current?.getMinimapCanvas() ?? null}
         onToggleFullscreen={handleToggleFullscreen}
         onStartRace={handleStartRace}
         onFastSwapOrbit={handleFastSwapOrbit}

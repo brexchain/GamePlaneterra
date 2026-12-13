@@ -35,8 +35,13 @@ const IR_PALETTE = [
   [0.5, 0.2, 0.9],
 ];
 
-const COMPASS_TICKS = Array.from({ length: 36 }, (_, i) => i * 10);
-const COMPASS_NUMBERS = [0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330];
+const COMPASS_TICKS = Array.from({ length: 24 }, (_, i) => i * 15);
+const CARDINAL_DIRS: Array<{ deg: number; label: string }> = [
+  { deg: 0, label: 'N' },
+  { deg: 90, label: 'E' },
+  { deg: 180, label: 'S' },
+  { deg: 270, label: 'W' },
+];
 const PITCH_RUNGS = [-60, -45, -30, -15, 15, 30, 45, 60];
 const BANK_TICKS = [-60, -45, -30, -15, 0, 15, 30, 45, 60];
 
@@ -404,76 +409,48 @@ export const CompassAndLegend: React.FC<CompassAndLegendProps> = ({
                         strokeWidth="1.2"
                       />
 
-                      {/* Rotating 360° graduated ring with degree numbers */}
+                      {/* Rotating compass ring: clean N / E / S / W cardinal letters without outer degree clutter */}
                       <g transform={`rotate(${snap.compassDeg} 60 60)`}>
                         {COMPASS_TICKS.map((deg) => {
-                          const isMajor = deg % 30 === 0;
+                          const isCardinal = deg % 90 === 0;
+                          const isMajor = deg % 45 === 0;
                           const tickColor =
                             deg === 0
                               ? '#fb7185'
-                              : isMajor
+                              : isCardinal
                                 ? '#7dd3fc'
-                                : 'rgba(148,163,184,0.45)';
+                                : isMajor
+                                  ? 'rgba(125,211,252,0.55)'
+                                  : 'rgba(148,163,184,0.35)';
                           return (
                             <line
                               key={deg}
                               x1="60"
-                              y1={isMajor ? 4 : 5.5}
+                              y1={isCardinal ? 3.5 : 5}
                               x2="60"
-                              y2={isMajor ? 9.5 : 8}
+                              y2={isCardinal ? 9.5 : 7.5}
                               stroke={tickColor}
-                              strokeWidth={deg === 0 ? 1.6 : isMajor ? 1.15 : 0.75}
+                              strokeWidth={deg === 0 ? 1.8 : isCardinal ? 1.25 : 0.75}
                               transform={`rotate(${deg} 60 60)`}
                             />
                           );
                         })}
 
-                        {COMPASS_NUMBERS.map((deg) => {
-                          const cardinal =
-                            deg === 0
-                              ? 'N'
-                              : deg === 90
-                                ? 'E'
-                                : deg === 180
-                                  ? 'S'
-                                  : deg === 270
-                                    ? 'W'
-                                    : null;
-                          return (
-                            <g key={deg} transform={`rotate(${deg} 60 60)`}>
-                              <text
-                                x="60"
-                                y="15.8"
-                                textAnchor="middle"
-                                fontSize="6.1"
-                                fontWeight={deg % 90 === 0 ? '700' : '600'}
-                                fontFamily="JetBrains Mono, ui-monospace, monospace"
-                                fill={
-                                  deg === 0
-                                    ? '#fb7185'
-                                    : deg % 90 === 0
-                                      ? '#e0f2fe'
-                                      : '#94a3b8'
-                                }
-                              >
-                                {deg}
-                              </text>
-                              {cardinal && (
-                                <text
-                                  x="60"
-                                  y="23.4"
-                                  textAnchor="middle"
-                                  fontSize="6.8"
-                                  fontWeight="800"
-                                  fontFamily="Plus Jakarta Sans, system-ui, sans-serif"
-                                  fill={deg === 0 ? '#fda4af' : '#38bdf8'}
-                                >
-                                  {cardinal}
-                                </text>
-                              )}
-                            </g>
-                          );
-                        })}
+                        {CARDINAL_DIRS.map(({ deg, label }) => (
+                          <g key={deg} transform={`rotate(${deg} 60 60)`}>
+                            <text
+                              x="60"
+                              y="20.2"
+                              textAnchor="middle"
+                              fontSize="9.2"
+                              fontWeight="800"
+                              fontFamily="Plus Jakarta Sans, system-ui, sans-serif"
+                              fill={deg === 0 ? '#fb7185' : '#7dd3fc'}
+                            >
+                              {label}
+                            </text>
+                          </g>
+                        ))}
                       </g>
 
                       {/* Inner stationary navigation core with Heading + Lat / Lon inside */}

@@ -32,6 +32,7 @@ const KUGEL_ORBIT_CYCLE: Array<{
   { trackId: 'tropics-bus', subRouteId: 'cancer-tour', label: '23°N' },
   { trackId: 'tropics-bus', subRouteId: 'capricorn-tour', label: '23°S' },
   { trackId: 'tropics-bus', subRouteId: 'triple-belt-grand', label: '3-Belt' },
+  { trackId: 'history-wonders', subRouteId: '10-wonders-grand', label: '10 Wonders' },
   { trackId: 'analemma-africa', subRouteId: 'africa-analemma-plane', label: 'Analemma' },
   { trackId: 'eclipse-chase', subRouteId: 'eclipse-2027-luxor', label: 'Eclipse' },
   { trackId: 'antarctica-circle', subRouteId: 'antarctica-665', label: 'Antarc' },

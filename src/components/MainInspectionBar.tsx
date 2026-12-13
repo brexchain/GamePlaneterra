@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowUp,
   CalendarClock,
   ChevronDown,
   ChevronUp,
@@ -28,6 +29,7 @@ import {
   RefreshCw,
   Search,
   Sun,
+  Waves,
   Wind,
   X,
 } from 'lucide-react';
@@ -48,6 +50,11 @@ interface MainInspectionBarProps {
   onToggleEyeView: () => void;
   onToggleEyeAltitudePreset: (preset: EyeAltitudePreset) => void;
   onToggleMode: (mode: TerrainMode) => void;
+  onAnalemmaPreset?: (opts?: {
+    target?: 'sun' | 'moon' | 'both';
+    viewPreset?: 'top' | 'oblique' | 'groundUp' | 'horizon' | 'fromEurope' | 'foregroundSpin';
+    clearDistractions?: boolean;
+  }) => void;
   onToggleGlobe: () => void;
   onToggleFlip: () => void;
   onCameraPresetView: (v: 'top' | 'tilt' | 'edge') => void;
@@ -69,12 +76,12 @@ interface SearchPlaceItem {
 
 const INSPECT_MODES: Array<{ id: TerrainMode; label: string; title: string }> = [
   { id: 'terrain', label: 'Terrain', title: 'Topographic elevation & ocean depth shader' },
+  { id: 'infrared', label: 'Infrared', title: 'Altitude bands relative to Lighthouse elevation' },
+  { id: 'bathymetry', label: 'Sea Depths', title: 'Submerged seafloor bathymetry & ocean ridges' },
+  { id: 'lidarXray', label: 'LiDAR', title: 'NASA canopy-stripped bare-earth archaeological X-Ray' },
+  { id: 'reliefSlope', label: 'Slope', title: 'Tectonic scarp gradient & relief contrast' },
   { id: 'seasons', label: 'Seasons', title: 'Animated winter snowpack & summer melt cycle' },
   { id: 'weather', label: 'Weather', title: 'Live global clouds, wind vectors & precipitation' },
-  { id: 'lidarXray', label: 'LiDAR', title: 'NASA canopy-stripped bare-earth archaeological X-Ray' },
-  { id: 'bathymetry', label: 'Sea Depths', title: 'Submerged seafloor bathymetry & ocean ridges' },
-  { id: 'reliefSlope', label: 'Slope', title: 'Tectonic scarp gradient & relief contrast' },
-  { id: 'infrared', label: 'Infrared', title: 'Altitude bands relative to Lighthouse elevation' },
   { id: 'sight', label: 'Sight', title: '360° line-of-sight horizon visibility from Lighthouse' },
   { id: 'twilight', label: 'Twilight', title: 'Darkened night & civil/nautical/astronomical Dämmerung glow' },
   { id: 'magneticOnly', label: 'Mag Only', title: 'Hide Earth surface and isolate magnetic flux' },
@@ -86,9 +93,11 @@ const VIEW_ALTITUDE_PRESETS: Array<{
   title: string;
   agl: number;
 }> = [
+  { id: 'diver', label: 'Diver', title: 'Ocean depths seabed diver (~25 m above seafloor)', agl: 25 },
   { id: 'ground', label: 'Walk 0m', title: 'Ground surface walk (0 m AGL)', agl: 0 },
   { id: 'lighthouse', label: '1 km', title: '1 km Lighthouse lookout height', agl: 1000 },
   { id: 'airliner', label: '10 km', title: 'Airliner altitude (10 km AGL)', agl: 10000 },
+  { id: 'stratos35km', label: '35 km', title: 'Felix Baumgartner Stratos height (35 km AGL)', agl: 35000 },
   { id: 'iss', label: 'ISS 400k', title: 'ISS orbital height (400 km AGL)', agl: 400000 },
 ];
 
@@ -223,6 +232,7 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
   onToggleEyeView,
   onToggleEyeAltitudePreset,
   onToggleMode,
+  onAnalemmaPreset,
   onToggleGlobe,
   onToggleFlip,
   onCameraPresetView,
@@ -859,17 +869,27 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
               className={`inline-flex items-center gap-1 min-h-[30px] px-2.5 py-1 rounded-lg border text-[11px] font-bold whitespace-nowrap cursor-pointer transition-colors ${
                 snap.eyeView
                   ? 'bg-emerald-500 text-slate-950 border-emerald-300 shadow'
-                  : 'bg-amber-500/18 text-amber-100 border-amber-400/55 hover:border-amber-300'
+                  : 'bg-sky-500/20 text-sky-100 border-sky-400/55 hover:border-emerald-400'
               }`}
             >
-              <LighthouseIcon className="w-3.5 h-3.5 shrink-0" />
-              <span>Lighthouse</span>
+              {snap.eyeView ? (
+                <LighthouseIcon className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <Globe2 className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span>{snap.eyeView ? 'Lighthouse' : 'Map'}</span>
             </button>
 
             {VIEW_ALTITUDE_PRESETS.map((p) => {
               const active =
                 snap.eyeView &&
-                Math.abs(snap.agl - p.agl) < (p.agl >= 10000 ? 1500 : 120);
+                (p.id === 'diver'
+                  ? snap.mode === 'bathymetry' &&
+                    snap.obsGroundAlt < -100 &&
+                    Math.abs(snap.agl - 25) < 40
+                  : p.id === 'ground'
+                    ? snap.agl < 10 && snap.mode !== 'bathymetry'
+                    : Math.abs(snap.agl - p.agl) < (p.agl >= 10000 ? 2000 : 120));
               return (
                 <button
                   key={p.id}
@@ -882,13 +902,17 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
                   }}
                   className={`inline-flex items-center gap-1 min-h-[30px] px-2 py-1 rounded-lg border text-[10.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
                     active
-                      ? 'bg-amber-500 text-slate-950 border-amber-300'
+                      ? p.id === 'diver'
+                        ? 'bg-cyan-400 text-slate-950 border-cyan-200'
+                        : 'bg-amber-500 text-slate-950 border-amber-300'
                       : 'bg-slate-800/80 text-slate-200 border-slate-600/50 hover:border-amber-400/60'
                   }`}
                 >
+                  {p.id === 'diver' && <Waves className="w-3 h-3 shrink-0" />}
                   {p.id === 'ground' && <Footprints className="w-3 h-3 shrink-0" />}
                   {p.id === 'lighthouse' && <LighthouseIcon className="w-3 h-3 shrink-0" />}
                   {p.id === 'airliner' && <Plane className="w-3 h-3 shrink-0" />}
+                  {p.id === 'stratos35km' && <ArrowUp className="w-3 h-3 shrink-0" />}
                   {p.id === 'iss' && <Orbit className="w-3 h-3 shrink-0" />}
                   <span>{p.label}</span>
                 </button>
@@ -975,7 +999,7 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
 
             {INSPECT_MODES.map((m) => {
               const active = snap.mode === m.id;
-              return (
+              const btn = (
                 <button
                   key={m.id}
                   type="button"
@@ -998,6 +1022,35 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
                   {m.label}
                 </button>
               );
+
+              if (m.id === 'infrared' && onAnalemmaPreset) {
+                return (
+                  <React.Fragment key={m.id}>
+                    {btn}
+                    <button
+                      type="button"
+                      aria-pressed={snap.layers.sunTrack}
+                      title="Sun Analemma Figure-8 projection & tropic turning nodes"
+                      onClick={(e) => {
+                        onAnalemmaPreset({
+                          target: 'sun',
+                          viewPreset: 'oblique',
+                          clearDistractions: true,
+                        });
+                        blurOnDone(e);
+                      }}
+                      className={`min-h-[30px] px-2.5 py-1 rounded-lg border text-[10.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                        snap.layers.sunTrack
+                          ? 'bg-amber-500 text-slate-950 border-amber-300 shadow'
+                          : 'bg-slate-800/80 text-amber-200 border-amber-500/40 hover:border-amber-400'
+                      }`}
+                    >
+                      Analemma
+                    </button>
+                  </React.Fragment>
+                );
+              }
+              return btn;
             })}
 
             <span aria-hidden="true" className="w-px h-5 bg-slate-700/80 mx-0.5 shrink-0" />

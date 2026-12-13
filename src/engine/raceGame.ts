@@ -84,6 +84,7 @@ export interface RaceSystem {
   getCelestialSyncTimeMs: () => { kind: 'analemma' | 'eclipse'; simTimeMs: number } | null;
   needsFlatOceans: () => boolean;
   needsReliefOceans: () => boolean;
+  needsSeabedWaterFade: () => boolean;
   needsUndersideFlip: () => boolean;
   getSnapshot: () => RaceSnapshot;
   startRace: (trackId?: RaceTrackId, subRouteId?: string) => void;
@@ -537,7 +538,7 @@ function buildVehicleMesh(
     const lampBar = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.22, 0.2), glowMat);
     lampBar.position.set(0, 0.62, 2.15);
     g.add(lampBar);
-  } else if (trackId === 'tropics-bus') {
+  } else if (trackId === 'tropics-bus' || trackId === 'history-wonders') {
     // Open-Deck Double-Decker Sightseeing Tourist Bus
     const lowerBodyMat = new THREE.MeshStandardMaterial({
       color: isPlayer ? 0xf43f5e : colorHex,
@@ -987,15 +988,19 @@ export function createRaceSystem(): RaceSystem {
       return depthM * uHS - 5.2;
     }
     if (seabedBlend > 0.001) {
-      // Zealandia & Tasman seabed leg: tracks deep ocean floor (~ -3,000 m), elevated +1 km (+1,000 m) above seabed relief, then transitions onto ground level
+      // Seabed highway: Zealandia (+1,000 m) or 10 Wonders Atlantic (+10 m above seabed floor)
+      const seabedOffsetM = spec.seabedOffsetM ?? 1000;
+      const minFloor = seabedOffsetM <= 100 ? -6200 : -4500;
+      const fallbackFloor = seabedOffsetM <= 100 ? -4200 : -3000;
       const seaFloorM = Math.max(
-        -4500,
-        Math.min(-1800, Number.isFinite(rawM) && rawM < -500 ? rawM : -3000)
+        minFloor,
+        Math.min(-800, Number.isFinite(rawM) && rawM < -300 ? rawM : fallbackFloor)
       );
-      const seabedRoadM = seaFloorM + 1000;
-      const groundRoadM = Math.max(0, Math.min(280, rawM));
+      const seabedRoadM = seaFloorM + seabedOffsetM;
+      const groundCap = spec.allowMountainGround ? 4200 : 280;
+      const groundRoadM = Math.max(0, Math.min(groundCap, rawM));
       const roadM = THREE.MathUtils.lerp(groundRoadM, seabedRoadM, seabedBlend);
-      const clearance = THREE.MathUtils.lerp(1.15, 0.45, seabedBlend);
+      const clearance = THREE.MathUtils.lerp(1.35, seabedOffsetM <= 100 ? 0.32 : 0.45, seabedBlend);
       return roadM * uHS + clearance;
     }
     if (spec.isCableHighway) {
@@ -1192,7 +1197,13 @@ export function createRaceSystem(): RaceSystem {
             { id: 'npc-2', name: 'No-Brakes Hop-On', color: '#34d399', pace: 0.985, lane: 0.56, freq: 0.68 },
             { id: 'npc-3', name: 'Selfie Express', color: '#a78bfa', pace: 0.958, lane: 0.04, freq: 0.44 },
           ]
-        : nextTrackId === 'analemma-africa'
+        : nextTrackId === 'history-wonders'
+          ? [
+              { id: 'npc-1', name: 'Babylon Heritage', color: '#38bdf8', pace: 1.01, lane: -0.58, freq: 0.52 },
+              { id: 'npc-2', name: 'Pyramids & Andes', color: '#34d399', pace: 0.986, lane: 0.56, freq: 0.64 },
+              { id: 'npc-3', name: 'Abyssal Hopper', color: '#f472b6', pace: 0.96, lane: 0.04, freq: 0.46 },
+            ]
+          : nextTrackId === 'analemma-africa'
           ? [
               { id: 'npc-1', name: 'Solstice Baron', color: '#38bdf8', pace: 1.012, lane: -0.55, freq: 0.52 },
               { id: 'npc-2', name: 'Equinox Clipper', color: '#34d399', pace: 0.986, lane: 0.54, freq: 0.66 },
@@ -1433,11 +1444,14 @@ export function createRaceSystem(): RaceSystem {
       playerIsSeabedSection = sbBlend > 0.35;
       playerAltM = spec.isOrbital ? 408000 : Math.round(rawGroundM);
       if (playerIsSeabedSection) {
+        const seabedOffsetM = spec.seabedOffsetM ?? 1000;
+        const minFloor = seabedOffsetM <= 100 ? -6200 : -4500;
+        const fallbackFloor = seabedOffsetM <= 100 ? -4200 : -3000;
         const seaFloorM = Math.max(
-          -4500,
-          Math.min(-1800, Number.isFinite(rawGroundM) && rawGroundM < -500 ? rawGroundM : -3000)
+          minFloor,
+          Math.min(-800, Number.isFinite(rawGroundM) && rawGroundM < -300 ? rawGroundM : fallbackFloor)
         );
-        playerSeabedRoadAltM = Math.round(seaFloorM + 1000);
+        playerSeabedRoadAltM = Math.round(seaFloorM + seabedOffsetM);
       } else {
         playerSeabedRoadAltM = undefined;
       }
@@ -1461,6 +1475,8 @@ export function createRaceSystem(): RaceSystem {
     needsFlatOceans: () => active && spec.isWaterCurrent === true,
 
     needsReliefOceans: () => active && spec.hasSeabedRelief === true,
+
+    needsSeabedWaterFade: () => active && spec.trackId === 'history-wonders' && playerIsSeabedSection,
 
     needsUndersideFlip: () => active && spec.isUnderside === true,
 
