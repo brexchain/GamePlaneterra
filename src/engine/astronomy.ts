@@ -12,6 +12,46 @@ export const M_PER_UNIT = (Math.PI * EARTH_RADIUS_M) / DISK_RAD;
 export const HSUN = 240;
 export const HMOON = 200;
 
+export const NPC_MOON_AGL_M = Math.round(HMOON * M_PER_UNIT); // ~4,003 km (exact Moon orbit height)
+export const NPC_SUN_AGL_M = Math.round(HSUN * M_PER_UNIT); // ~4,804 km (exact Sun orbit height)
+export const NPC_MAX_AGL_M = 6_000_000; // 6,000 km (above Sun & Moon dome)
+
+export function aglToSliderValue(aglM: number): number {
+  const a = Math.max(0, Math.min(NPC_MAX_AGL_M, aglM));
+  if (a <= 12000) return Math.round(Math.sqrt(a / 12000) * 350);
+  if (a <= 400000) {
+    const t = (Math.log(a) - Math.log(12000)) / (Math.log(400000) - Math.log(12000));
+    return Math.round(350 + t * 300);
+  }
+  const t = (Math.log(a) - Math.log(400000)) / (Math.log(NPC_MAX_AGL_M) - Math.log(400000));
+  return Math.round(650 + t * 350);
+}
+
+export function sliderValueToAgl(val: number): number {
+  const v = Math.max(0, Math.min(1000, val));
+  if (v <= 350) {
+    const t = v / 350;
+    return Math.round(12000 * t * t);
+  }
+  if (v <= 650) {
+    const t = (v - 350) / 300;
+    const raw = Math.exp(Math.log(12000) + t * (Math.log(400000) - Math.log(12000)));
+    return raw >= 100000 ? Math.round(raw / 1000) * 1000 : Math.round(raw / 100) * 100;
+  }
+  const t = (v - 650) / 350;
+  const raw = Math.exp(Math.log(400000) + t * (Math.log(NPC_MAX_AGL_M) - Math.log(400000)));
+  return Math.round(raw / 1000) * 1000;
+}
+
+export function formatAglDistance(aglM: number): string {
+  if (aglM >= 10000) return `${Math.round(aglM / 1000).toLocaleString('en-US')} km`;
+  if (aglM >= 1000) {
+    const km = aglM / 1000;
+    return `${km % 1 === 0 ? km.toFixed(0) : km.toFixed(1)} km`;
+  }
+  return `${Math.round(aglM).toLocaleString('en-US')} m`;
+}
+
 export const SUN_DIST = 7.474e6;
 export const SUN_RADIUS = 34759;
 export const MOON_DIST = 19205;

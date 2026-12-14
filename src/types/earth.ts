@@ -259,7 +259,9 @@ export type EyeAltitudePreset =
   | 'lighthouse'
   | 'airliner'
   | 'stratos35km'
-  | 'iss';
+  | 'iss'
+  | 'moon'
+  | 'sun';
 
 export interface ObsWeatherInfo {
   status: 'idle' | 'loading' | 'live' | 'error';

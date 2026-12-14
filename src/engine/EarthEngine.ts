@@ -51,6 +51,7 @@ import {
   saveGlobalDemCache,
 } from './offlineCache';
 import {
+  aglToSliderValue,
   astro,
   azAlt,
   computeAnalemmaTropicEvents,
@@ -74,11 +75,15 @@ import {
   morphNormal,
   morphPos,
   normLon,
+  NPC_MAX_AGL_M,
+  NPC_MOON_AGL_M,
+  NPC_SUN_AGL_M,
   OMEGA_MOON_REL_DEG_PER_DAY,
   phaseName,
   PLANE_W,
   planeXYToLonLat,
   RAD_DEG,
+  sliderValueToAgl,
   sphDir,
   SUN_DIST,
   SUN_RADIUS,
@@ -717,6 +722,8 @@ export class EarthEngine {
   private cernVortexTwist = true;
   private cernLabelEl: HTMLDivElement;
   private leuchtturm: LeuchtturmHandle;
+  private npcAltHandle: THREE.Group;
+  private npcAltHandleMat: THREE.MeshBasicMaterial;
   private npcGroundRing: THREE.Line;
   private npcPlumbLine: THREE.Line;
   private npcHintEl: HTMLDivElement;
@@ -841,7 +848,12 @@ export class EarthEngine {
 
   private keys: Record<string, boolean> = {};
   private pointerDownPos: [number, number] | null = null;
+  private rightPointerDownPos: [number, number] | null = null;
   private lastPointerPos: [number, number] | null = null;
+  private npcDragMode: 'none' | 'move' | 'lift' = 'none';
+  private npcDragMoved = false;
+  private npcDragStartY = 0;
+  private npcDragStartSlider = 0;
   private activeTouches: Map<number, { x: number; y: number }> = new Map();
   private prevPinchDist: number | null = null;
   private prevPinchMid: [number, number] | null = null;
@@ -1696,6 +1708,23 @@ export class EarthEngine {
     this.npcPlumbLine.visible = false;
     this.disk.add(this.npcPlumbLine);
 
+    // Interactive 3D Altitude Lift Orb hovering directly above the Lighthouse spire in Map Orbit mode
+    this.npcAltHandle = new THREE.Group();
+    this.npcAltHandle.position.set(0, 21.6, 0);
+    this.npcAltHandleMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.9,
+    });
+    const altOrb = new THREE.Mesh(new THREE.SphereGeometry(0.95, 16, 12), this.npcAltHandleMat);
+    const altHalo = new THREE.Mesh(
+      new THREE.TorusGeometry(1.65, 0.12, 8, 28),
+      new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.72 })
+    );
+    altHalo.rotation.x = Math.PI / 2;
+    this.npcAltHandle.add(altOrb, altHalo);
+    this.leuchtturm.group.add(this.npcAltHandle);
+
     // 3D NPC Sun Shadow + 1x Tower Height (45 deg) Vitamin D threshold ring
     this.npcShadowGroup = new THREE.Group();
     this.npcShadowMat = new THREE.MeshBasicMaterial({
@@ -1853,11 +1882,39 @@ export class EarthEngine {
         }
         return;
       }
+      if (e.button === 2) {
+        this.rightPointerDownPos = [e.clientX, e.clientY];
+        return;
+      }
       if (e.button === 0) {
         this.lookYawVel = 0;
         this.lookPitchVel = 0;
         this.pointerDownPos = [e.clientX, e.clientY];
         this.lastPointerPos = [e.clientX, e.clientY];
+        const raceRunning = this.raceSystem.isActive() && !this.raceSystem.isPaused();
+        if (!this.eyeView && !this.localGroundState.active && !raceRunning && !this.rulerActive) {
+          const hit = this.pickNpcScreenTarget(e.clientX, e.clientY);
+          if (hit === 'lift' || (hit === 'move' && (e.shiftKey || e.altKey))) {
+            this.npcDragMode = 'lift';
+            this.npcDragMoved = false;
+            this.npcDragStartY = e.clientY;
+            this.npcDragStartSlider = aglToSliderValue(this.obs.agl);
+            this.controls.enabled = false;
+            this.goal = null;
+            if (this.ride) this.stopRide();
+            this.npcAltHandleMat.color.setHex(0xfbbf24);
+            dom.style.cursor = 'ns-resize';
+            e.stopPropagation();
+          } else if (hit === 'move') {
+            this.npcDragMode = 'move';
+            this.npcDragMoved = false;
+            this.controls.enabled = false;
+            this.goal = null;
+            if (this.ride) this.stopRide();
+            dom.style.cursor = 'grabbing';
+            e.stopPropagation();
+          }
+        }
       }
     };
 
@@ -1886,6 +1943,21 @@ export class EarthEngine {
         }
       } else {
         this.lastPointerPos = null;
+        if (e.button === 0 && this.npcDragMode !== 'none') {
+          const wasMoved = this.npcDragMoved;
+          this.npcDragMode = 'none';
+          this.npcDragMoved = false;
+          this.controls.enabled = true;
+          this.controls.update();
+          this.npcAltHandleMat.color.setHex(0x38bdf8);
+          dom.style.cursor = '';
+          this.pointerDownPos = null;
+          if (wasMoved) {
+            this.scheduleObserverWeather(true);
+            this.emitSnapshot();
+            return;
+          }
+        }
         if (e.button !== 0) return;
       }
       const raceRunning = this.raceSystem.isActive() && !this.raceSystem.isPaused();
@@ -1949,6 +2021,14 @@ export class EarthEngine {
 
     const onContextMenu = (e: MouseEvent) => {
       e.preventDefault();
+      if (this.rightPointerDownPos) {
+        const moveDist = Math.hypot(
+          e.clientX - this.rightPointerDownPos[0],
+          e.clientY - this.rightPointerDownPos[1]
+        );
+        this.rightPointerDownPos = null;
+        if (moveDist > 5) return; // Allow smooth right-drag map panning without opening menu
+      }
       const raceRunning = this.raceSystem.isActive() && !this.raceSystem.isPaused();
       if (this.eyeView || this.localGroundState.active || raceRunning) return;
       const hit = this.raycastTerrain(e.clientX, e.clientY);
@@ -2138,9 +2218,46 @@ export class EarthEngine {
         return;
       }
 
+      if (this.npcDragMode === 'lift') {
+        const dyPx = this.npcDragStartY - e.clientY;
+        if (Math.abs(dyPx) > 3) this.npcDragMoved = true;
+        const nextSlider = THREE.MathUtils.clamp(this.npcDragStartSlider + dyPx * 2.15, 0, 1000);
+        this.setAgl(sliderValueToAgl(nextSlider), false);
+        return;
+      }
+      if (this.npcDragMode === 'move') {
+        if (this.pointerDownPos) {
+          const md = Math.hypot(e.clientX - this.pointerDownPos[0], e.clientY - this.pointerDownPos[1]);
+          if (md > 3) this.npcDragMoved = true;
+        }
+        const hit = this.raycastTerrain(e.clientX, e.clientY);
+        if (hit) {
+          this.obs.u = hit.u;
+          this.obs.v = hit.v;
+          this.obs.bonus = 0;
+          this.applyObserver();
+          this.emitSnapshot();
+        }
+        return;
+      }
+
       const dragging = (e.buttons & 1) !== 0;
       if (!dragging) {
         this.lastPointerPos = null;
+        const raceRunning = this.raceSystem.isActive() && !this.raceSystem.isPaused();
+        if (!this.eyeView && !this.localGroundState.active && !raceRunning && !this.rulerActive) {
+          const hover = this.pickNpcScreenTarget(e.clientX, e.clientY);
+          if (hover === 'lift') {
+            dom.style.cursor = 'ns-resize';
+            this.npcAltHandleMat.color.setHex(0xfbbf24);
+          } else if (hover === 'move') {
+            dom.style.cursor = 'grab';
+            this.npcAltHandleMat.color.setHex(0x7dd3fc);
+          } else {
+            dom.style.cursor = '';
+            this.npcAltHandleMat.color.setHex(0x38bdf8);
+          }
+        }
         return;
       }
       const dx =
@@ -2168,6 +2285,15 @@ export class EarthEngine {
     };
 
     const onWheel = (e: WheelEvent) => {
+      if (e.shiftKey) {
+        // Shift + Mouse Wheel raises/lowers NPC altitude across all modes up to Sun height (6,000 km)
+        const dir = e.deltaY < 0 ? 1 : -1;
+        const step = Math.min(85, Math.max(8, Math.abs(e.deltaY) * 0.35));
+        const curSlider = aglToSliderValue(this.obs.agl);
+        const nextSlider = THREE.MathUtils.clamp(curSlider + dir * step, 0, 1000);
+        this.setAgl(sliderValueToAgl(nextSlider), true);
+        return;
+      }
       if (this.localGroundState.active) {
         const factor = THREE.MathUtils.clamp(Math.exp(e.deltaY * 0.0022), 0.68, 1.46);
         this.localEyeAglM = THREE.MathUtils.clamp(this.localEyeAglM * factor, 15, 22000);
@@ -2226,9 +2352,11 @@ export class EarthEngine {
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (isTextTyping()) return;
+      if (e.code === 'Space' || e.code === 'PageUp' || e.code === 'PageDown') {
+        e.preventDefault();
+      }
       if (this.raceSystem.isActive()) {
         if (
-          e.code === 'Space' ||
           e.code === 'ArrowUp' ||
           e.code === 'ArrowDown' ||
           e.code === 'ArrowLeft' ||
@@ -2327,6 +2455,72 @@ export class EarthEngine {
       window.removeEventListener('blur', onBlur);
       window.removeEventListener('resize', onResize);
     });
+  }
+
+  private pickNpcScreenTarget(clientX: number, clientY: number): 'lift' | 'move' | null {
+    this.disk.updateMatrixWorld();
+    const baseWorld = this._v3
+      .copy(this.leuchtturm.group.position)
+      .applyMatrix4(this.disk.matrixWorld);
+    const orbWorld = this._v3b.set(0, 21.6, 0).applyMatrix4(this.leuchtturm.group.matrixWorld);
+
+    orbWorld.project(this.camera);
+    if (orbWorld.z < 1) {
+      const ox = (orbWorld.x * 0.5 + 0.5) * window.innerWidth;
+      const oy = (-orbWorld.y * 0.5 + 0.5) * window.innerHeight;
+      if (Math.hypot(clientX - ox, clientY - oy) <= 22) return 'lift';
+    }
+
+    baseWorld.project(this.camera);
+    if (baseWorld.z < 1) {
+      const bx = (baseWorld.x * 0.5 + 0.5) * window.innerWidth;
+      const by = (-baseWorld.y * 0.5 + 0.5) * window.innerHeight;
+      if (Math.hypot(clientX - bx, clientY - by) <= 26) return 'move';
+      if (orbWorld.z < 1) {
+        const ox = (orbWorld.x * 0.5 + 0.5) * window.innerWidth;
+        const oy = (-orbWorld.y * 0.5 + 0.5) * window.innerHeight;
+        const mx = (bx + ox) * 0.5;
+        const my = (by + oy) * 0.5;
+        if (Math.hypot(clientX - mx, clientY - my) <= 24) return 'move';
+      }
+    }
+    return null;
+  }
+
+  private syncOrbitDeltaWithNpc(prevNpcWorld: THREE.Vector3) {
+    if (this.eyeView || this.localGroundState.active) return;
+    this.disk.updateMatrixWorld();
+    const curWorld = this._v3f
+      .copy(this.leuchtturm.group.position)
+      .applyMatrix4(this.disk.matrixWorld);
+    const dx = curWorld.x - prevNpcWorld.x;
+    const dy = curWorld.y - prevNpcWorld.y;
+    const dz = curWorld.z - prevNpcWorld.z;
+    if (dx * dx + dy * dy + dz * dz > 1e-6) {
+      this.controls.target.x += dx;
+      this.controls.target.y += dy;
+      this.controls.target.z += dz;
+      this.camera.position.x += dx;
+      this.camera.position.y += dy;
+      this.camera.position.z += dz;
+    }
+  }
+
+  public focusNpcOrbit() {
+    if (this.eyeView) this.toggleEyeView(false, true);
+    if (this.localGroundState.active) this.exitLocalGroundExplorer(true);
+    this.stopRide();
+    this.disk.updateMatrixWorld();
+    const npcW = this.getNpcWorldPos(new THREE.Vector3());
+    const off = this._v3.copy(this.camera.position).sub(this.controls.target);
+    const dist = THREE.MathUtils.clamp(off.length(), 85, 950);
+    const dir = off.lengthSq() > 1 ? off.normalize() : new THREE.Vector3(0, 0.48, 0.88).normalize();
+    this.goal = {
+      pos: npcW.clone().addScaledVector(dir, dist),
+      tgt: npcW,
+      n: 0,
+    };
+    this.emitSnapshot();
   }
 
   private bearingYawAtLon(lonDeg: number, bearingDeg: number): number {
@@ -2738,7 +2932,25 @@ export class EarthEngine {
   private npcSceneOffset(aglM: number, HS: number): number {
     if (aglM <= 0) return 0;
     if (aglM <= 12000) return aglM * HS;
-    return 12000 * HS + Math.sqrt((aglM - 12000) / 388000) * 115;
+    const base12 = 12000 * HS;
+    const issUnits = Math.max(base12 + 30, 115);
+    if (aglM <= 400000) {
+      const t = Math.sqrt((aglM - 12000) / 388000);
+      return base12 + t * (issUnits - base12);
+    }
+    const moonUnits = Math.max(issUnits + 25, HMOON);
+    if (aglM <= NPC_MOON_AGL_M) {
+      const t = (aglM - 400000) / Math.max(1, NPC_MOON_AGL_M - 400000);
+      return issUnits + t * (moonUnits - issUnits);
+    }
+    const sunUnits = Math.max(moonUnits + 20, HSUN);
+    if (aglM <= NPC_SUN_AGL_M) {
+      const t = (aglM - NPC_MOON_AGL_M) / Math.max(1, NPC_SUN_AGL_M - NPC_MOON_AGL_M);
+      return moonUnits + t * (sunUnits - moonUnits);
+    }
+    const maxUnits = Math.max(sunUnits + 30, 300);
+    const t = Math.min(1, (aglM - NPC_SUN_AGL_M) / Math.max(1, NPC_MAX_AGL_M - NPC_SUN_AGL_M));
+    return sunUnits + t * (maxUnits - sunUnits);
   }
 
   private applyObserver(walkBobUnits = 0) {
@@ -4501,9 +4713,11 @@ export class EarthEngine {
     }
 
     const dist = this.camera.position.distanceTo(this.controls.target);
-    const uvStep = this.obs.agl <= 50 ? 0.004 : 0.012;
+    const uvStep = this.obs.agl <= 50 ? 0.004 : this.obs.agl <= 400000 ? 0.012 : 0.028;
     if (this.eyeView || this.wasdTarget === 'lighthouse') {
+      const prevNpc = !this.eyeView ? this.getNpcWorldPos(new THREE.Vector3()) : null;
       this.moveLighthouseAlongCamera(f, sd, uvStep * stepMult);
+      if (prevNpc) this.syncOrbitDeltaWithNpc(prevNpc);
       this.emitSnapshot();
       return;
     }
@@ -4917,16 +5131,20 @@ export class EarthEngine {
     this.emitSnapshot();
   }
 
-  public setAgl(v: number) {
+  public setAgl(v: number, followCamera = true) {
     if (this.localGroundState.active) {
       this.localEyeAglM = THREE.MathUtils.clamp(Math.max(15, v), 15, 22000);
       this.localGroundState = { ...this.localGroundState, eyeAglM: this.localEyeAglM };
       this.emitSnapshot();
       return;
     }
-    this.obs.agl = v;
+    const prevNpc = !this.eyeView && followCamera ? this.getNpcWorldPos(new THREE.Vector3()) : null;
+    this.obs.agl = THREE.MathUtils.clamp(v, 0, NPC_MAX_AGL_M);
     this.obs.bonus = 0;
     this.applyObserver();
+    if (prevNpc) {
+      this.syncOrbitDeltaWithNpc(prevNpc);
+    }
     this.emitSnapshot();
   }
 
@@ -6070,13 +6288,33 @@ export class EarthEngine {
       this.obs.agl = 35000;
       if (!wasEye) this.eyeZoom = 44;
       this.activePresetLabel = `${this.obsWeather.placeName} · 35 km Stratos (Baumgartner)`;
-    } else {
+    } else if (preset === 'iss') {
       this.obs.agl = 400000;
       if (!wasEye) this.eyeZoom = 52;
       this.activePresetLabel = `${this.obsWeather.placeName} · 400 km ISS Orbit`;
+    } else if (preset === 'moon') {
+      this.obs.agl = NPC_MOON_AGL_M;
+      if (!wasEye) this.eyeZoom = 64;
+      this.activePresetLabel = `${this.obsWeather.placeName} · Moon Height (${Math.round(NPC_MOON_AGL_M / 1000).toLocaleString('en-US')} km)`;
+    } else {
+      this.obs.agl = NPC_SUN_AGL_M;
+      if (!wasEye) this.eyeZoom = 72;
+      this.activePresetLabel = `${this.obsWeather.placeName} · Sun Height (${Math.round(NPC_SUN_AGL_M / 1000).toLocaleString('en-US')} km)`;
     }
     this.obs.bonus = 0;
     this.applyObserver();
+    if (preset === 'sun' || preset === 'moon') {
+      // Gently face toward the Sun or Moon at eye level so user immediately sees it nearby
+      this.disk.updateMatrixWorld();
+      const targetWorld = (preset === 'sun' ? this.sun.position : this.moon.position)
+        .clone()
+        .applyMatrix4(this.disk.matrixWorld);
+      const npcWorld = this.getNpcWorldPos(this._v3d);
+      const dirToBody = targetWorld.sub(npcWorld);
+      if (dirToBody.lengthSq() > 1e-4) {
+        this.syncEyeYawPitchFromWorldDir(dirToBody.normalize());
+      }
+    }
     this.emitSnapshot();
   }
 
@@ -6745,16 +6983,18 @@ export class EarthEngine {
           this.moveLighthouseAlongCamera(dy, dx, uvBase * moveMag * speedMult * dt);
         }
         if (Math.abs(dz) > 1e-4) {
-          const factor = 1 + Math.abs(dz) * 2.1 * speedMult * dt;
+          const prevNpc = !this.eyeView ? this.getNpcWorldPos(new THREE.Vector3()) : null;
+          const factor = 1 + Math.abs(dz) * 2.4 * speedMult * dt;
           if (dz > 0) {
-            const nextAgl = this.obs.agl < 12 ? 12 : this.obs.agl * factor;
-            this.obs.agl = THREE.MathUtils.clamp(Math.round(nextAgl), 0, 400000);
+            const nextAgl = this.obs.agl < 18 ? 18 : this.obs.agl * factor;
+            this.obs.agl = THREE.MathUtils.clamp(Math.round(nextAgl), 0, NPC_MAX_AGL_M);
           } else {
             const nextAgl = this.obs.agl / factor;
-            this.obs.agl = nextAgl < 8 ? 0 : Math.round(nextAgl);
+            this.obs.agl = nextAgl < 10 ? 0 : Math.round(nextAgl);
           }
           this.obs.bonus = 0;
           this.applyObserver();
+          if (prevNpc) this.syncOrbitDeltaWithNpc(prevNpc);
         }
         this.emitSnapshot();
         return;
@@ -8558,6 +8798,36 @@ export class EarthEngine {
         this.lookPitchVel *= damp;
       }
 
+      // Universal Space / PageUp (Climb) & C / PageDown (Descend) vertical NPC thruster across all modes
+      const vertCmd =
+        (this.keys.Space || this.keys.PageUp ? 1 : 0) -
+        (((!raceActive && this.keys.KeyC) || this.keys.PageDown) ? 1 : 0);
+      if (vertCmd !== 0 && (!raceActive || racePaused)) {
+        const boost = this.keys.ShiftLeft || this.keys.ShiftRight ? 2.4 : 1.0;
+        if (this.localGroundState.active) {
+          const factor = Math.exp(vertCmd * 1.35 * boost * dt);
+          this.localEyeAglM = THREE.MathUtils.clamp(
+            this.localEyeAglM * factor + vertCmd * 45 * boost * dt,
+            15,
+            22000
+          );
+          this.localGroundState = { ...this.localGroundState, eyeAglM: this.localEyeAglM };
+        } else {
+          const prevNpc = !this.eyeView ? this.getNpcWorldPos(new THREE.Vector3()) : null;
+          if (vertCmd > 0) {
+            const base = Math.max(28, this.obs.agl);
+            const nextAgl = base * Math.exp(1.55 * boost * dt) + 55 * boost * dt;
+            this.obs.agl = THREE.MathUtils.clamp(Math.round(nextAgl), 0, NPC_MAX_AGL_M);
+          } else {
+            const nextAgl = this.obs.agl * Math.exp(-1.55 * boost * dt) - 45 * boost * dt;
+            this.obs.agl = nextAgl < 10 ? 0 : Math.max(0, Math.round(nextAgl));
+          }
+          this.obs.bonus = 0;
+          this.applyObserver();
+          if (prevNpc) this.syncOrbitDeltaWithNpc(prevNpc);
+        }
+      }
+
       // Always-active WASD / Arrows / Q-E / R-F navigation across all zoom levels (paused while Race owns WASD/Arrows)
       if (raceActive && !racePaused) {
         // RaceSystem owns WASD/Arrow controls while race is actively running
@@ -8580,7 +8850,9 @@ export class EarthEngine {
               ? 28
               : this.obs.agl <= 20000
                 ? 58
-                : 130) *
+                : this.obs.agl <= 450000
+                  ? 145
+                  : 340) *
           (1 + Math.min(10, this.eyeZoom / 180));
         const sp = (this.keys.ShiftLeft || this.keys.ShiftRight ? baseSpeed * 3.0 : baseSpeed) * dt;
         const f =
@@ -8747,6 +9019,7 @@ export class EarthEngine {
             camWorld.z + lookFwd.z * 180
           );
           this.leuchtturm.group.visible = this.eyeZoom > 6;
+          this.npcAltHandle.visible = false;
           if (this.eyeZoom > 6) {
             this.leuchtturm.update(timeSec, Math.max(22, this.eyeZoom));
           }
@@ -8784,8 +9057,42 @@ export class EarthEngine {
 
       if (!this.eyeView && !flightSnapNow.cockpitView && !yachtSnapNow.bowView && !issSnapNow.cockpitView) {
         this.leuchtturm.group.visible = true;
+        this.npcAltHandle.visible = true;
         const camDist = this.camera.position.distanceTo(this.leuchtturm.group.position);
         this.leuchtturm.update(timeSec, camDist);
+
+        // Show clean floating altitude badge while user drags/lifts the NPC directly in Map Orbit
+        if (this.npcDragMode !== 'none' || this.obs.agl >= 500000) {
+          this.disk.updateMatrixWorld();
+          const topWorld = this._v3
+            .set(0, 23.5, 0)
+            .applyMatrix4(this.leuchtturm.group.matrixWorld);
+          topWorld.project(this.camera);
+          const inView = topWorld.z < 1 && Math.abs(topWorld.x) < 1.02 && Math.abs(topWorld.y) < 1.02;
+          this.npcHintEl.style.display = inView ? 'block' : 'none';
+          if (inView) {
+            const altStr =
+              this.obs.agl >= 1000
+                ? `${Math.round(this.obs.agl / 1000).toLocaleString('en-US')} km`
+                : `${Math.round(this.obs.agl)} m`;
+            const tag =
+              Math.abs(this.obs.agl - NPC_SUN_AGL_M) < 180000
+                ? ' · Sun Level'
+                : Math.abs(this.obs.agl - NPC_MOON_AGL_M) < 180000
+                  ? ' · Moon Level'
+                  : '';
+            this.npcHintEl.textContent =
+              this.npcDragMode === 'lift'
+                ? `↕ ${altStr}${tag}`
+                : `🏮 ${altStr}${tag} · Drag to slide · Orb to lift`;
+            this.npcHintEl.style.zIndex = '110000';
+            this.npcHintEl.style.transform = `translate(${(topWorld.x * 0.5 + 0.5) * window.innerWidth}px,${
+              (-topWorld.y * 0.5 + 0.5) * window.innerHeight
+            }px) translate(-50%,-120%) scale(0.92)`;
+          }
+        } else {
+          this.npcHintEl.style.display = 'none';
+        }
 
         const f =
           (this.keys.KeyW || this.keys.ArrowUp ? 1 : 0) -
@@ -8803,9 +9110,11 @@ export class EarthEngine {
           const boost = this.keys.ShiftLeft || this.keys.ShiftRight ? 3.0 : 1.0;
 
           if ((f || sd) && this.wasdTarget === 'lighthouse') {
-            // Walk the Lighthouse NPC smoothly across the terrain surface relative to camera heading
-            const stepScale = THREE.MathUtils.clamp(dist / 2200, 0.015, 0.12) * boost * dt;
+            // Walk/fly the Lighthouse NPC smoothly across the surface and glide the orbit camera with it
+            const prevNpc = this.getNpcWorldPos(new THREE.Vector3());
+            const stepScale = THREE.MathUtils.clamp(dist / 2200, 0.015, 0.14) * boost * dt;
             this.moveLighthouseAlongCamera(f, sd, stepScale);
+            this.syncOrbitDeltaWithNpc(prevNpc);
           }
 
           if (this.gm > 0.5) {
@@ -9607,9 +9916,12 @@ export class EarthEngine {
         ? THREE.MathUtils.clamp((sAltObs + 14) / 30, 0, 1)
         : THREE.MathUtils.clamp((sAltObs + 10) / 38, 0, 1);
       const racePlayerGeo = raceActive ? this.raceSystem.getPlayerLatLon() : null;
+      const eyeAtmoFade = this.eyeView
+        ? 1 - THREE.MathUtils.smoothstep(this.obs.agl, 35000, 550000)
+        : 1;
       const lowCamSky =
         this.eyeView
-          ? 0.96
+          ? 0.96 * eyeAtmoFade
           : raceActive && !racePaused
             ? this.raceSystem.getTrackId() === 'iss-orbit'
               ? 0
@@ -9649,14 +9961,17 @@ export class EarthEngine {
 
       this.constellationSystem.setSiderealRotation(this.simT);
       this.constellationSystem.setVisible(this.layers.constellations);
-      if (this.layers.constellations || (this.gm <= 1e-4 && this.eyeView && dayFactor < 0.78)) {
+      if (this.layers.constellations || (this.gm <= 1e-4 && this.eyeView && (dayFactor < 0.78 || this.obs.agl > 180000))) {
         const starsMat = this.stars.material as THREE.PointsMaterial;
         this.farG.visible = true;
         this.stars.visible = true;
         if (this.gm <= 1e-4) this.sunFar.visible = false;
+        const orbitalStarBoost = this.eyeView
+          ? THREE.MathUtils.smoothstep(this.obs.agl, 120000, 600000) * 0.92
+          : 0;
         starsMat.opacity = this.layers.constellations
           ? Math.max(0.72, THREE.MathUtils.clamp((0.88 - dayFactor) / 0.5, 0.35, 0.95))
-          : THREE.MathUtils.clamp((0.78 - dayFactor) / 0.55, 0, 0.95);
+          : Math.max(orbitalStarBoost, THREE.MathUtils.clamp((0.78 - dayFactor) / 0.55, 0, 0.95));
       }
 
       // Project constellation labels when Constellation Sky layer is enabled

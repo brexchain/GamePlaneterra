@@ -27,7 +27,12 @@ import {
   X,
   ZoomIn,
 } from 'lucide-react';
-import { WIREFRAME_COLOR_SWATCHES } from '../engine/astronomy';
+import {
+  WIREFRAME_COLOR_SWATCHES,
+  aglToSliderValue,
+  formatAglDistance,
+  sliderValueToAgl,
+} from '../engine/astronomy';
 import { useDraggablePanel } from '../hooks/useDraggablePanel';
 import { LighthouseIcon } from './LighthouseIcon';
 import {
@@ -620,19 +625,17 @@ export const NavigatorRig: React.FC<NavigatorRigProps> = ({
                   Lighthouse Height
                 </span>
                 <span className="font-mono-tabular text-[10.5px] text-amber-300">
-                  {agl >= 1000
-                    ? `${agl >= 10000 ? Math.round(agl / 1000).toLocaleString('en-US') : (agl / 1000).toFixed(1)} km`
-                    : `${agl} m`}
+                  {formatAglDistance(agl)}
                 </span>
               </div>
               <input
                 type="range"
                 aria-label="Lighthouse eye height slider"
                 min={0}
-                max={40000}
-                step={100}
-                value={Math.min(40000, agl)}
-                onChange={(e) => onSetAgl(Number(e.target.value))}
+                max={1000}
+                step={1}
+                value={aglToSliderValue(agl)}
+                onChange={(e) => onSetAgl(sliderValueToAgl(Number(e.target.value)))}
                 onPointerUp={(e) => (e.currentTarget as HTMLElement).blur()}
                 className="w-full accent-amber-400 h-1.5 cursor-pointer"
               />

@@ -48,7 +48,13 @@ import {
   X,
 } from 'lucide-react';
 import { makeRecordKey, RACE_TRACK_METAS } from '../data/raceTracks';
-import { WIREFRAME_COLOR_SWATCHES } from '../engine/astronomy';
+import {
+  NPC_MOON_AGL_M,
+  NPC_SUN_AGL_M,
+  WIREFRAME_COLOR_SWATCHES,
+  aglToSliderValue,
+  sliderValueToAgl,
+} from '../engine/astronomy';
 import { HISTORICAL_MAPS } from '../engine/historicalMaps';
 import { useDraggablePanel } from '../hooks/useDraggablePanel';
 import {
@@ -195,6 +201,8 @@ const EYE_ALT_PRESETS: Array<{
   { id: 'airliner', label: '10 km', title: 'Plane View (10 km AGL)', agl: 10000 },
   { id: 'stratos35km', label: '35 km', title: 'Felix Baumgartner Stratos Height (35 km AGL)', agl: 35000 },
   { id: 'iss', label: 'ISS 400k', title: 'ISS Orbital View (400 km AGL)', agl: 400000 },
+  { id: 'moon', label: 'Moon', title: 'Moon Orbit Height (~4,003 km AGL)', agl: NPC_MOON_AGL_M },
+  { id: 'sun', label: 'Sun', title: 'Sun Orbit Height (~4,804 km AGL)', agl: NPC_SUN_AGL_M },
 ];
 
 const LIVE_OVERLAY_LAYERS: Array<[keyof LayerToggles, string]> = [
@@ -646,8 +654,9 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
             <div className="text-[10px] uppercase tracking-wider font-semibold text-slate-400">
               Walk · Plane · ISS Travel Views
             </div>
-            <div className="grid grid-cols-3 gap-1">
+            <div className="grid grid-cols-4 gap-1">
               {EYE_ALT_PRESETS.map((p) => {
+                const tol = p.agl >= 1000000 ? 200000 : p.agl >= 10000 ? 2000 : 120;
                 const active =
                   snap.eyeView &&
                   (p.id === 'diver'
@@ -656,7 +665,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                       Math.abs(snap.agl - 25) < 40
                     : p.id === 'ground'
                       ? snap.agl < 10 && snap.mode !== 'bathymetry'
-                      : Math.abs(snap.agl - p.agl) < (p.agl >= 10000 ? 2000 : 120));
+                      : Math.abs(snap.agl - p.agl) < tol);
                 return (
                   <button
                     key={p.id}
@@ -677,6 +686,8 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                     {p.id === 'airliner' && <Plane className="w-3 h-3 shrink-0" />}
                     {p.id === 'stratos35km' && <ArrowUp className="w-3 h-3 shrink-0" />}
                     {p.id === 'iss' && <Orbit className="w-3 h-3 shrink-0" />}
+                    {p.id === 'moon' && <Moon className="w-3 h-3 shrink-0" />}
+                    {p.id === 'sun' && <Sun className="w-3 h-3 shrink-0" />}
                     <span className="truncate w-full text-center">{p.label}</span>
                   </button>
                 );
@@ -924,17 +935,17 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
 
             <div className="px-2 py-1.5 rounded bg-slate-900/70 border border-slate-700/55">
               <div className="flex justify-between text-[10.5px] text-slate-300">
-                <span>Lighthouse Height</span>
+                <span>Lighthouse Height (Z)</span>
                 <span className="font-mono-tabular text-amber-300">{formatAglReadout(snap.agl)}</span>
               </div>
               <input
                 type="range"
                 aria-label="Context menu Lighthouse height slider"
                 min={0}
-                max={40000}
-                step={100}
-                value={Math.min(40000, snap.agl)}
-                onChange={(e) => onSetAgl(Number(e.target.value))}
+                max={1000}
+                step={1}
+                value={aglToSliderValue(snap.agl)}
+                onChange={(e) => onSetAgl(sliderValueToAgl(Number(e.target.value)))}
                 className="w-full h-1.5 accent-amber-400 cursor-pointer"
               />
             </div>

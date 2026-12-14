@@ -60,10 +60,14 @@ import { makeRecordKey, RACE_TRACK_METAS } from '../data/raceTracks';
 import { WORLD_RECORD_YACHTS } from '../data/yachts';
 import { DiversionRouteComparator } from './DiversionRouteComparator';
 import {
+  NPC_MOON_AGL_M,
+  NPC_SUN_AGL_M,
   WIREFRAME_COLOR_SWATCHES,
+  aglToSliderValue,
   formatSimUtc,
   formatTimeSpeedLabel,
   ratioFromWarpSpeed,
+  sliderValueToAgl,
   warpSpeedFromRatio,
 } from '../engine/astronomy';
 import { CARTOGRAPHY_KNOWLEDGE, HISTORICAL_MAPS } from '../engine/historicalMaps';
@@ -257,6 +261,8 @@ const TRAVEL_ALTITUDES: Array<{
   { id: 'airliner', label: '10 km', title: 'Commercial airliner altitude (10 km)', agl: 10000 },
   { id: 'stratos35km', label: '35 km', title: 'Felix Baumgartner Stratos jump height (35 km AGL)', agl: 35000 },
   { id: 'iss', label: 'ISS 400k', title: 'ISS orbital height (400 km)', agl: 400000 },
+  { id: 'moon', label: 'Moon', title: 'Moon orbit height (~4,003 km AGL)', agl: NPC_MOON_AGL_M },
+  { id: 'sun', label: 'Sun', title: 'Sun orbit height (~4,804 km AGL)', agl: NPC_SUN_AGL_M },
 ];
 
 const MAG_PRESETS: Array<{ id: MagneticPresetId; label: string }> = [
@@ -783,6 +789,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                   </button>
 
                   {TRAVEL_ALTITUDES.map((p) => {
+                    const tol = p.agl >= 1000000 ? 200000 : p.agl >= 10000 ? 2000 : 120;
                     const active =
                       snap.eyeView &&
                       (p.id === 'diver'
@@ -791,7 +798,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                           Math.abs(snap.agl - 25) < 40
                         : p.id === 'ground'
                           ? snap.agl < 10 && snap.mode !== 'bathymetry'
-                          : Math.abs(snap.agl - p.agl) < (p.agl >= 10000 ? 2000 : 120));
+                          : Math.abs(snap.agl - p.agl) < tol);
                     return (
                       <button
                         key={p.id}
@@ -816,6 +823,8 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                         {p.id === 'airliner' && <Plane className="w-3 h-3 shrink-0" />}
                         {p.id === 'stratos35km' && <ArrowUp className="w-3 h-3 shrink-0" />}
                         {p.id === 'iss' && <Orbit className="w-3 h-3 shrink-0" />}
+                        {p.id === 'moon' && <Moon className="w-3 h-3 shrink-0" />}
+                        {p.id === 'sun' && <Sun className="w-3 h-3 shrink-0" />}
                         <span>{p.label}</span>
                       </button>
                     );
@@ -1058,10 +1067,10 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                       type="range"
                       aria-label="Lighthouse Eye Altitude AGL"
                       min={0}
-                      max={40000}
-                      step={100}
-                      value={Math.min(40000, snap.agl)}
-                      onChange={(e) => onSetAgl(Number(e.target.value))}
+                      max={1000}
+                      step={1}
+                      value={aglToSliderValue(snap.agl)}
+                      onChange={(e) => onSetAgl(sliderValueToAgl(Number(e.target.value)))}
                       onPointerUp={blurOnDone}
                       className="w-full accent-amber-400 h-1.5 cursor-pointer"
                     />
@@ -3571,8 +3580,9 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-3 gap-1">
+                    <div className="grid grid-cols-4 gap-1">
                       {TRAVEL_ALTITUDES.map((p) => {
+                        const tol = p.agl >= 1000000 ? 200000 : p.agl >= 10000 ? 2000 : 120;
                         const active =
                           snap.eyeView &&
                           (p.id === 'diver'
@@ -3581,7 +3591,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                               Math.abs(snap.agl - 25) < 40
                             : p.id === 'ground'
                               ? snap.agl < 10 && snap.mode !== 'bathymetry'
-                              : Math.abs(snap.agl - p.agl) < (p.agl >= 10000 ? 2000 : 120));
+                              : Math.abs(snap.agl - p.agl) < tol);
                         return (
                           <button
                             key={p.id}
@@ -3605,8 +3615,11 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
-                        aria-label="Descend 500 m"
-                        onClick={() => onSetAgl(Math.max(0, snap.agl - 500))}
+                        aria-label="Descend Z altitude"
+                        title="Descend NPC height (or press C)"
+                        onClick={() =>
+                          onSetAgl(sliderValueToAgl(Math.max(0, aglToSliderValue(snap.agl) - 45)))
+                        }
                         className="px-1.5 py-1 rounded bg-slate-800 border border-slate-600/55 text-[10px] cursor-pointer"
                       >
                         −Z
@@ -3615,16 +3628,19 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                         type="range"
                         aria-label="Eye Altitude Z height slider"
                         min={0}
-                        max={40000}
-                        step={100}
-                        value={Math.min(40000, snap.agl)}
-                        onChange={(e) => onSetAgl(Number(e.target.value))}
+                        max={1000}
+                        step={1}
+                        value={aglToSliderValue(snap.agl)}
+                        onChange={(e) => onSetAgl(sliderValueToAgl(Number(e.target.value)))}
                         className="w-full accent-amber-400 h-2 cursor-pointer"
                       />
                       <button
                         type="button"
-                        aria-label="Climb 500 m"
-                        onClick={() => onSetAgl(Math.min(40000, snap.agl + 500))}
+                        aria-label="Climb Z altitude"
+                        title="Climb NPC height (or press Space)"
+                        onClick={() =>
+                          onSetAgl(sliderValueToAgl(Math.min(1000, aglToSliderValue(snap.agl) + 45)))
+                        }
                         className="px-1.5 py-1 rounded bg-slate-800 border border-slate-600/55 text-[10px] cursor-pointer"
                       >
                         +Z

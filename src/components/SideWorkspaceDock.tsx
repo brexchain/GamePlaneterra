@@ -32,7 +32,14 @@ import {
   Waves,
   X,
 } from 'lucide-react';
-import { WIREFRAME_COLOR_SWATCHES } from '../engine/astronomy';
+import {
+  NPC_MOON_AGL_M,
+  NPC_SUN_AGL_M,
+  WIREFRAME_COLOR_SWATCHES,
+  aglToSliderValue,
+  formatAglDistance,
+  sliderValueToAgl,
+} from '../engine/astronomy';
 import { useDraggablePanel } from '../hooks/useDraggablePanel';
 import {
   EngineSnapshot,
@@ -112,6 +119,8 @@ const TRAVEL_ALTITUDES: Array<{
   { id: 'airliner', label: '10 km', title: 'Commercial airliner altitude (10 km)', agl: 10000 },
   { id: 'stratos35km', label: '35 km', title: 'Felix Baumgartner Stratos jump height (35 km)', agl: 35000 },
   { id: 'iss', label: 'ISS 400k', title: 'ISS orbital height (400 km)', agl: 400000 },
+  { id: 'moon', label: 'Moon', title: 'Moon orbit height (~4,003 km AGL)', agl: NPC_MOON_AGL_M },
+  { id: 'sun', label: 'Sun', title: 'Sun orbit height (~4,804 km AGL)', agl: NPC_SUN_AGL_M },
 ];
 
 export const SideWorkspaceDock: React.FC<SideWorkspaceDockProps> = ({
@@ -716,8 +725,9 @@ export const SideWorkspaceDock: React.FC<SideWorkspaceDockProps> = ({
                 <div className="text-[9.5px] uppercase tracking-wider font-semibold text-slate-400">
                   Walk · Plane · ISS Heights (Click = On / Off)
                 </div>
-                <div className="grid grid-cols-3 gap-1">
+                <div className="grid grid-cols-4 gap-1">
                   {TRAVEL_ALTITUDES.map((p) => {
+                    const tol = p.agl >= 1000000 ? 200000 : p.agl >= 10000 ? 2000 : 120;
                     const active =
                       snap.eyeView &&
                       (p.id === 'diver'
@@ -726,7 +736,7 @@ export const SideWorkspaceDock: React.FC<SideWorkspaceDockProps> = ({
                           Math.abs(snap.agl - 25) < 40
                         : p.id === 'ground'
                           ? snap.agl < 10 && snap.mode !== 'bathymetry'
-                          : Math.abs(snap.agl - p.agl) < (p.agl >= 10000 ? 2000 : 120));
+                          : Math.abs(snap.agl - p.agl) < tol);
                     return (
                       <button
                         key={p.id}
@@ -751,6 +761,8 @@ export const SideWorkspaceDock: React.FC<SideWorkspaceDockProps> = ({
                         {p.id === 'airliner' && <Plane className="w-3 h-3 shrink-0" />}
                         {p.id === 'stratos35km' && <ArrowUp className="w-3 h-3 shrink-0" />}
                         {p.id === 'iss' && <Orbit className="w-3 h-3 shrink-0" />}
+                        {p.id === 'moon' && <Moon className="w-3 h-3 shrink-0" />}
+                        {p.id === 'sun' && <Sun className="w-3 h-3 shrink-0" />}
                         <span className="truncate w-full text-center">{p.label}</span>
                       </button>
                     );
@@ -792,19 +804,17 @@ export const SideWorkspaceDock: React.FC<SideWorkspaceDockProps> = ({
                     <div className="flex justify-between text-[10px] text-slate-300">
                       <span>Eye Altitude AGL</span>
                       <span className="font-mono-tabular text-amber-300">
-                        {snap.agl >= 1000
-                          ? `${(snap.agl / 1000).toFixed(1)} km`
-                          : `${Math.round(snap.agl)} m`}
+                        {formatAglDistance(snap.agl)}
                       </span>
                     </div>
                     <input
                       type="range"
                       aria-label="Viewpoint eye altitude AGL"
                       min={0}
-                      max={40000}
-                      step={100}
-                      value={Math.min(40000, snap.agl)}
-                      onChange={(e) => onSetAgl(Number(e.target.value))}
+                      max={1000}
+                      step={1}
+                      value={aglToSliderValue(snap.agl)}
+                      onChange={(e) => onSetAgl(sliderValueToAgl(Number(e.target.value)))}
                       onPointerUp={blurOnDone}
                       className="w-full accent-amber-400 h-1.5 cursor-pointer"
                     />

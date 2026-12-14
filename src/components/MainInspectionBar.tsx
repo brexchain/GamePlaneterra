@@ -35,8 +35,22 @@ import {
 } from 'lucide-react';
 import { LIDAR_ARCHAEOLOGY_SITES } from '../data/lidarSites';
 import { CITIES_BY_CONTINENT, PEAKS, TRENCHES } from '../data/places';
-import { EARTH_RADIUS_KM, formatSimUtc } from '../engine/astronomy';
-import { EngineSnapshot, EyeAltitudePreset, ObsWeatherInfo, TerrainMode } from '../types/earth';
+import {
+  EARTH_RADIUS_KM,
+  NPC_MOON_AGL_M,
+  NPC_SUN_AGL_M,
+  aglToSliderValue,
+  formatAglDistance,
+  formatSimUtc,
+  sliderValueToAgl,
+} from '../engine/astronomy';
+import {
+  EngineSnapshot,
+  EyeAltitudePreset,
+  ObsWeatherInfo,
+  TerrainMode,
+  WasdTarget,
+} from '../types/earth';
 import { LighthouseIcon } from './LighthouseIcon';
 import { PWAInstallButton } from './PWAInstallButton';
 import { RulerHud } from './RulerHud';
@@ -65,6 +79,9 @@ interface MainInspectionBarProps {
   onFinishRulerPlacing: () => void;
   onClearRuler: () => void;
   onTogglePointWeather: () => void;
+  onSetAgl?: (agl: number) => void;
+  onSetWasdTarget?: (target: WasdTarget) => void;
+  onFocusNpcOrbit?: () => void;
 }
 
 interface SearchPlaceItem {
@@ -99,20 +116,13 @@ const VIEW_ALTITUDE_PRESETS: Array<{
   { id: 'airliner', label: '10 km', title: 'Airliner altitude (10 km AGL)', agl: 10000 },
   { id: 'stratos35km', label: '35 km', title: 'Felix Baumgartner Stratos height (35 km AGL)', agl: 35000 },
   { id: 'iss', label: 'ISS 400k', title: 'ISS orbital height (400 km AGL)', agl: 400000 },
+  { id: 'moon', label: 'Moon', title: 'Moon orbit height (~4,003 km AGL)', agl: NPC_MOON_AGL_M },
+  { id: 'sun', label: 'Sun', title: 'Sun orbit height (~4,804 km AGL)', agl: NPC_SUN_AGL_M },
 ];
 
 function degToCompass(deg: number): string {
   const dirs = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
   return dirs[Math.round((((deg % 360) + 360) % 360) / 22.5) % 16];
-}
-
-function formatAglDistance(aglM: number): string {
-  if (aglM >= 10000) return `${Math.round(aglM / 1000).toLocaleString('en-US')} km`;
-  if (aglM >= 1000) {
-    const km = aglM / 1000;
-    return `${km % 1 === 0 ? km.toFixed(0) : km.toFixed(1)} km`;
-  }
-  return `${Math.round(aglM).toLocaleString('en-US')} m`;
 }
 
 function formatLocalSolarTime(simTimeMs: number, lonDeg: number): string {
@@ -243,6 +253,9 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
   onFinishRulerPlacing,
   onClearRuler,
   onTogglePointWeather,
+  onSetAgl,
+  onSetWasdTarget,
+  onFocusNpcOrbit,
 }) => {
   const [jumpOpen, setJumpOpen] = useState(false);
   const [telemetryExpanded, setTelemetryExpanded] = useState(false);
@@ -881,6 +894,7 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
             </button>
 
             {VIEW_ALTITUDE_PRESETS.map((p) => {
+              const tol = p.agl >= 1000000 ? 200000 : p.agl >= 10000 ? 2000 : 120;
               const active =
                 snap.eyeView &&
                 (p.id === 'diver'
@@ -889,7 +903,7 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
                     Math.abs(snap.agl - 25) < 40
                   : p.id === 'ground'
                     ? snap.agl < 10 && snap.mode !== 'bathymetry'
-                    : Math.abs(snap.agl - p.agl) < (p.agl >= 10000 ? 2000 : 120));
+                    : Math.abs(snap.agl - p.agl) < tol);
               return (
                 <button
                   key={p.id}
@@ -914,10 +928,76 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
                   {p.id === 'airliner' && <Plane className="w-3 h-3 shrink-0" />}
                   {p.id === 'stratos35km' && <ArrowUp className="w-3 h-3 shrink-0" />}
                   {p.id === 'iss' && <Orbit className="w-3 h-3 shrink-0" />}
+                  {p.id === 'moon' && (
+                    <Moon className={`w-3 h-3 shrink-0 ${active ? 'text-slate-950' : 'text-indigo-300'}`} />
+                  )}
+                  {p.id === 'sun' && (
+                    <Sun className={`w-3 h-3 shrink-0 ${active ? 'text-slate-950' : 'text-amber-300'}`} />
+                  )}
                   <span>{p.label}</span>
                 </button>
               );
             })}
+
+            {onSetAgl && (
+              <div
+                title="NPC Height Z (0 m to 6,000 km · Space/C or Shift+Wheel or drag Spire Orb)"
+                className="inline-flex items-center gap-1 min-h-[30px] px-1.5 py-0.5 rounded-lg bg-slate-900/85 border border-slate-600/50 shrink-0"
+              >
+                <span className="text-[9.5px] font-semibold text-amber-300 select-none">Z</span>
+                <input
+                  type="range"
+                  aria-label="Quick NPC altitude slider"
+                  min={0}
+                  max={1000}
+                  step={1}
+                  value={aglToSliderValue(snap.agl)}
+                  onChange={(e) => onSetAgl(sliderValueToAgl(Number(e.target.value)))}
+                  onPointerUp={blurOnDone}
+                  className="w-16 sm:w-20 h-1.5 accent-amber-400 cursor-pointer"
+                />
+                <span className="font-mono-tabular text-[9.5px] text-amber-200 min-w-[38px] text-right">
+                  {formatAglDistance(snap.agl)}
+                </span>
+              </div>
+            )}
+
+            {onSetWasdTarget && (
+              <button
+                type="button"
+                title={
+                  snap.wasdTarget === 'lighthouse'
+                    ? 'WASD/Arrows currently steer Lighthouse NPC (with camera following). Click to pan Map instead.'
+                    : 'WASD/Arrows currently pan Map camera. Click to steer Lighthouse NPC instead.'
+                }
+                onClick={(e) => {
+                  onSetWasdTarget(snap.wasdTarget === 'lighthouse' ? 'map' : 'lighthouse');
+                  blurOnDone(e);
+                }}
+                className={`inline-flex items-center gap-1 min-h-[30px] px-2 py-1 rounded-lg border text-[10px] font-semibold whitespace-nowrap cursor-pointer ${
+                  snap.wasdTarget === 'lighthouse'
+                    ? 'bg-emerald-500/20 text-emerald-100 border-emerald-400/55 hover:border-emerald-300'
+                    : 'bg-sky-500/20 text-sky-100 border-sky-400/55 hover:border-sky-300'
+                }`}
+              >
+                <span>WASD: {snap.wasdTarget === 'lighthouse' ? 'NPC' : 'Map'}</span>
+              </button>
+            )}
+
+            {onFocusNpcOrbit && (
+              <button
+                type="button"
+                title="Center orbit camera on Lighthouse NPC at its current height (Drag Spire = Slide · Drag Cyan Orb / Space & C = Lift)"
+                onClick={(e) => {
+                  onFocusNpcOrbit();
+                  blurOnDone(e);
+                }}
+                className="inline-flex items-center gap-1 min-h-[30px] px-2 py-1 rounded-lg border bg-slate-800/80 border-slate-600/50 hover:border-cyan-400 text-[10px] font-semibold text-cyan-200 whitespace-nowrap cursor-pointer"
+              >
+                <LocateFixed className="w-3 h-3 shrink-0" />
+                <span>NPC</span>
+              </button>
+            )}
 
             <span aria-hidden="true" className="w-px h-5 bg-slate-700/80 mx-0.5 shrink-0" />
 

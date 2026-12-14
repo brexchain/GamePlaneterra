@@ -20,7 +20,11 @@ import { WeatherPanel } from './components/WeatherPanel';
 import { YachtJourneyCard } from './components/YachtJourneyCard';
 import { getRaceTrackMeta, loadRaceRecords } from './data/raceTracks';
 import { EarthEngine } from './engine/EarthEngine';
-import { DEFAULT_WIREFRAME_COLOR } from './engine/astronomy';
+import {
+  DEFAULT_WIREFRAME_COLOR,
+  NPC_MOON_AGL_M,
+  NPC_SUN_AGL_M,
+} from './engine/astronomy';
 import {
   ContextMenuState,
   EngineSnapshot,
@@ -645,7 +649,12 @@ export default function App() {
               ? 10000
               : p === 'stratos35km'
                 ? 35000
-                : 400000;
+                : p === 'iss'
+                  ? 400000
+                  : p === 'moon'
+                    ? NPC_MOON_AGL_M
+                    : NPC_SUN_AGL_M;
+    const tol = presetAgl >= 1000000 ? 200000 : presetAgl >= 10000 ? 2000 : 120;
     const isActive =
       !cur.localGround.active &&
       cur.eyeView &&
@@ -653,7 +662,7 @@ export default function App() {
         ? cur.mode === 'bathymetry' && cur.obsGroundAlt < -100 && Math.abs(cur.agl - 25) < 40
         : p === 'ground'
           ? cur.agl < 10 && cur.mode !== 'bathymetry'
-          : Math.abs(cur.agl - presetAgl) < (presetAgl >= 10000 ? 2000 : 120));
+          : Math.abs(cur.agl - presetAgl) < tol);
 
     if (isActive) {
       engineRef.current?.toggleEyeView(false);
@@ -994,6 +1003,9 @@ export default function App() {
           onFinishRulerPlacing={() => engineRef.current?.setRulerActive(false)}
           onClearRuler={() => engineRef.current?.clearRuler()}
           onTogglePointWeather={() => engineRef.current?.togglePointWeather()}
+          onSetAgl={(agl) => engineRef.current?.setAgl(agl)}
+          onSetWasdTarget={(target) => engineRef.current?.setWasdTarget(target)}
+          onFocusNpcOrbit={() => engineRef.current?.focusNpcOrbit()}
         />
       )}
 

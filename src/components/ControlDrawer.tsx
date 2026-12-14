@@ -69,10 +69,14 @@ import { WORLD_RECORDS, WorldRecordCategory } from '../data/worldRecords';
 import { WORLD_RECORD_YACHTS } from '../data/yachts';
 import { DiversionRouteComparator } from './DiversionRouteComparator';
 import {
+  NPC_MOON_AGL_M,
+  NPC_SUN_AGL_M,
   WIREFRAME_COLOR_SWATCHES,
+  aglToSliderValue,
   formatSimUtc,
   formatTimeSpeedLabel,
   ratioFromWarpSpeed,
+  sliderValueToAgl,
   warpSpeedFromRatio,
 } from '../engine/astronomy';
 import { CARTOGRAPHY_KNOWLEDGE, HISTORICAL_MAPS } from '../engine/historicalMaps';
@@ -270,6 +274,8 @@ const EYE_ALT_PRESETS: Array<{
   { id: 'airliner', label: '10 km', title: 'Plane View (10 km AGL)', agl: 10000 },
   { id: 'stratos35km', label: '35 km', title: 'Felix Baumgartner Stratos Height (35 km AGL)', agl: 35000 },
   { id: 'iss', label: 'ISS 400k', title: 'ISS Orbital View (400 km AGL)', agl: 400000 },
+  { id: 'moon', label: 'Moon', title: 'Moon Orbit Height (~4,003 km AGL)', agl: NPC_MOON_AGL_M },
+  { id: 'sun', label: 'Sun', title: 'Sun Orbit Height (~4,804 km AGL)', agl: NPC_SUN_AGL_M },
 ];
 
 function formatAglLabel(agl: number): string {
@@ -1347,11 +1353,15 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
 
           {/* Eye Z Altitude & Camera Angles */}
           <div className="p-2.5 rounded-lg bg-slate-800/70 border border-slate-600/40 space-y-2">
-            <div className="text-[10.5px] font-semibold text-slate-200">
-              Eye Z Altitude Presets &amp; Camera
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-[10.5px] font-semibold text-slate-200">
+                Eye Z Altitude Presets &amp; Camera
+              </div>
+              <span className="text-[9.5px] text-slate-400">Space / C = Up / Down</span>
             </div>
-            <div className="grid grid-cols-3 gap-1">
+            <div className="grid grid-cols-4 gap-1">
               {EYE_ALT_PRESETS.map((p) => {
+                const tol = p.agl >= 1000000 ? 200000 : p.agl >= 10000 ? 2000 : 120;
                 const active =
                   snap.eyeView &&
                   (p.id === 'diver'
@@ -1360,7 +1370,7 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                       Math.abs(snap.agl - 25) < 40
                     : p.id === 'ground'
                       ? snap.agl < 10 && snap.mode !== 'bathymetry'
-                      : Math.abs(snap.agl - p.agl) < (p.agl >= 10000 ? 2000 : 120));
+                      : Math.abs(snap.agl - p.agl) < tol);
                 return (
                   <button
                     key={p.id}
@@ -1381,6 +1391,8 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                     {p.id === 'airliner' && <Plane className="w-3 h-3" />}
                     {p.id === 'stratos35km' && <ArrowUp className="w-3 h-3" />}
                     {p.id === 'iss' && <Orbit className="w-3 h-3" />}
+                    {p.id === 'moon' && <Moon className="w-3 h-3" />}
+                    {p.id === 'sun' && <Sun className="w-3 h-3" />}
                     <span className="truncate w-full text-center">{p.label}</span>
                   </button>
                 );
@@ -1389,17 +1401,17 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
 
             <div>
               <div className="flex justify-between text-[10.5px] text-slate-300 mb-0.5">
-                <span>Lighthouse Height (Z)</span>
+                <span>Lighthouse Height (Z · 0m – 6,000 km)</span>
                 <span className="font-mono-tabular text-amber-300">{formatAglLabel(snap.agl)}</span>
               </div>
               <input
                 type="range"
                 aria-label="Move tab Lighthouse Z height slider"
                 min={0}
-                max={40000}
-                step={100}
-                value={Math.min(40000, snap.agl)}
-                onChange={(e) => onSetAgl(Number(e.target.value))}
+                max={1000}
+                step={1}
+                value={aglToSliderValue(snap.agl)}
+                onChange={(e) => onSetAgl(sliderValueToAgl(Number(e.target.value)))}
                 onPointerUp={blurOnDone}
                 className="w-full h-1.5 accent-amber-400 cursor-pointer"
               />
@@ -3841,16 +3853,18 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                 </div>
                 <input
                   type="range"
+                  aria-label="Camera tab Lighthouse Z height slider"
                   min={0}
-                  max={40000}
-                  step={100}
-                  value={Math.min(40000, snap.agl)}
-                  onChange={(e) => onSetAgl(Number(e.target.value))}
+                  max={1000}
+                  step={1}
+                  value={aglToSliderValue(snap.agl)}
+                  onChange={(e) => onSetAgl(sliderValueToAgl(Number(e.target.value)))}
                   onPointerUp={blurOnDone}
                   className="w-full accent-amber-400 h-1.5 cursor-pointer"
                 />
-                <div className="grid grid-cols-3 gap-1 pt-1.5">
+                <div className="grid grid-cols-4 gap-1 pt-1.5">
                   {EYE_ALT_PRESETS.map((p) => {
+                    const tol = p.agl >= 1000000 ? 200000 : p.agl >= 10000 ? 2000 : 120;
                     const active =
                       snap.eyeView &&
                       (p.id === 'diver'
@@ -3859,7 +3873,7 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                           Math.abs(snap.agl - 25) < 40
                         : p.id === 'ground'
                           ? snap.agl < 10 && snap.mode !== 'bathymetry'
-                          : Math.abs(snap.agl - p.agl) < (p.agl >= 10000 ? 2000 : 120));
+                          : Math.abs(snap.agl - p.agl) < tol);
                     return (
                       <button
                         key={p.id}
