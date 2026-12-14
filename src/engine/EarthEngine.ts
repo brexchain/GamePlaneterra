@@ -14,6 +14,7 @@ import { WORLD_RECORD_YACHTS } from '../data/yachts';
 import {
   CernMagneticMode,
   ContextMenuState,
+  EclipseCauseMode,
   EclipseEntry,
   EngineSnapshot,
   EyeAltitudePreset,
@@ -96,6 +97,8 @@ import { createMagneticSystem, MagneticSystem } from './magnetism';
 import {
   computeLunarEclipseState,
   computeLunarParallacticAngleDeg,
+  computePolarVortexAlignment,
+  computeSolarEclipseState,
   getLunarSurfaceTexture,
 } from './moonSurface';
 import { createRaceSystem, RaceSystem } from './raceGame';
@@ -652,6 +655,18 @@ export class EarthEngine {
   private cuspRays: THREE.LineSegments;
   private cuspLabelEl: HTMLDivElement;
 
+  // Polar Dielectric Vortex Beam & Globe Umbral Shadow Cone
+  private eclipseCauseMode: EclipseCauseMode = 'globeUmbra';
+  private polarVortexGroup: THREE.Group;
+  private sunMoonChordLine: THREE.Line;
+  private sunMoonGroundLine: THREE.Line;
+  private polarPinchColumn: THREE.Mesh;
+  private polarPinchRing: THREE.Mesh;
+  private polarPinchHalo: THREE.Sprite;
+  private polarCrossMarker: THREE.Mesh;
+  private globeUmbraGroup: THREE.Group;
+  private globeUmbraCone: THREE.Mesh;
+
   private magSystem: MagneticSystem;
   private auroraSystem: AuroraSystem;
   private bathymetryFlow: BathymetryFlowSystem;
@@ -814,6 +829,7 @@ export class EarthEngine {
     constellations: false,
     coffeeCup: false,
     secondSunCusp: false,
+    polarEclipseBeam: false,
     altitudeSlice: true,
     faceted: false,
     wireframe: true,
@@ -1427,6 +1443,108 @@ export class EarthEngine {
     );
     this.constellationSystem = createConstellationSystem(1.44e7);
     this.farG.add(this.stars, this.sunFar, this.constellationSystem.group);
+
+    // Polar Dielectric Vortex Chord Beam & Central North Pole Pinch Column
+    this.polarVortexGroup = new THREE.Group();
+    this.polarVortexGroup.visible = false;
+    this.celestialPivot.add(this.polarVortexGroup);
+
+    this.sunMoonChordLine = new THREE.Line(
+      new THREE.BufferGeometry().setAttribute(
+        'position',
+        new THREE.Float32BufferAttribute(new Float32Array(2 * 3), 3)
+      ),
+      new THREE.LineBasicMaterial({
+        color: 0xfbbf24,
+        transparent: true,
+        opacity: 0.92,
+      })
+    );
+    this.sunMoonChordLine.frustumCulled = false;
+
+    this.sunMoonGroundLine = new THREE.Line(
+      new THREE.BufferGeometry().setAttribute(
+        'position',
+        new THREE.Float32BufferAttribute(new Float32Array(2 * 3), 3)
+      ),
+      new THREE.LineBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.52,
+      })
+    );
+    this.sunMoonGroundLine.frustumCulled = false;
+
+    this.polarPinchColumn = new THREE.Mesh(
+      new THREE.CylinderGeometry(14, 28, 360, 28, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.24,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    this.polarPinchColumn.position.set(0, 180, 0);
+
+    this.polarPinchRing = new THREE.Mesh(
+      new THREE.TorusGeometry(24, 3.2, 12, 48),
+      new THREE.MeshBasicMaterial({
+        color: 0xf59e0b,
+        transparent: true,
+        opacity: 0.78,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    this.polarPinchRing.rotation.x = Math.PI / 2;
+    this.polarPinchRing.position.set(0, (HSUN + HMOON) * 0.5, 0);
+
+    this.polarPinchHalo = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: createGlowTexture('rgba(249,115,22,1)'),
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        transparent: true,
+        opacity: 0.35,
+      })
+    );
+    this.polarPinchHalo.position.set(0, (HSUN + HMOON) * 0.5, 0);
+    this.polarPinchHalo.scale.set(160, 160, 1);
+
+    this.polarCrossMarker = new THREE.Mesh(
+      new THREE.SphereGeometry(6.5, 16, 12),
+      new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.95 })
+    );
+
+    this.polarVortexGroup.add(
+      this.sunMoonChordLine,
+      this.sunMoonGroundLine,
+      this.polarPinchColumn,
+      this.polarPinchRing,
+      this.polarPinchHalo,
+      this.polarCrossMarker
+    );
+
+    // Globe Umbral Shadow Cone (extends anti-solar from Globe Earth out to MOON_DIST)
+    this.globeUmbraGroup = new THREE.Group();
+    this.globeUmbraGroup.visible = false;
+    this.celestialPivot.add(this.globeUmbraGroup);
+    const rEarthGlobe = DISK_RAD / Math.PI;
+    const coneLen = MOON_DIST + 1400;
+    this.globeUmbraCone = new THREE.Mesh(
+      new THREE.CylinderGeometry(230, rEarthGlobe, coneLen, 48, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0xb91c1c,
+        transparent: true,
+        opacity: 0.14,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    this.globeUmbraCone.position.set(0, coneLen * 0.5, 0);
+    this.globeUmbraGroup.add(this.globeUmbraCone);
 
     // 2nd Sun Caustic Cusp group inside main 3D disk
     this.cuspGroup = new THREE.Group();
@@ -4697,6 +4815,19 @@ export class EarthEngine {
     this.emitSnapshot();
   }
 
+  public setEclipseCauseMode(mode: EclipseCauseMode) {
+    this.eclipseCauseMode = mode;
+    if (mode === 'polarVortex') {
+      this.layers.polarEclipseBeam = true;
+      if (this.gTarget) {
+        this.toggleGlobe(false);
+      }
+    } else if (mode === 'globeUmbra' && !this.gTarget) {
+      this.toggleGlobe(true);
+    }
+    this.emitSnapshot();
+  }
+
   public setLayer<K extends keyof LayerToggles>(key: K, value: LayerToggles[K]) {
     this.layers[key] = value;
     if (key === 'graticule') this.uniforms.uGrat.value = value ? 1 : 0;
@@ -7392,6 +7523,29 @@ export class EarthEngine {
           placeLabel: 'Vienna',
           fovDeg: 44,
           lookAtSky: true,
+          target: 'moon',
+        });
+        return;
+      case 'eclipse-2021-vienna-solar-ir':
+        this.focusMoonFromObserver({
+          utcIso: '2021-06-10T10:34:00Z',
+          lat: 48.21,
+          lon: 16.37,
+          placeLabel: 'Vienna',
+          fovDeg: 38,
+          lookAtSky: true,
+          target: 'sun',
+        });
+        return;
+      case 'eclipse-2018-vienna-blood-moon':
+        this.focusMoonFromObserver({
+          utcIso: '2018-07-27T20:02:00Z',
+          lat: 48.21,
+          lon: 16.37,
+          placeLabel: 'Vienna',
+          fovDeg: 42,
+          lookAtSky: true,
+          target: 'moon',
         });
         return;
       case 'antarcticaGlobe':
@@ -7491,6 +7645,7 @@ export class EarthEngine {
     placeLabel?: string;
     fovDeg?: number;
     lookAtSky?: boolean;
+    target?: 'moon' | 'sun';
   }) {
     if (this.localGroundState.active) this.exitLocalGroundExplorer(true);
     this.stopRide();
@@ -7526,22 +7681,38 @@ export class EarthEngine {
 
     const a = astro(this.simT);
     const ecl = computeLunarEclipseState(this.simT, a);
-    this.activeEclipseId =
-      ecl.active && ecl.kind !== 'none'
-        ? Math.abs(this.simT - Date.parse('2019-01-21T05:12:16Z')) < 12 * 36e5
-          ? 'lunar-2019-01-21'
-          : this.activeEclipseId
-        : null;
-    this.activePresetLabel =
-      ecl.active && ecl.kind !== 'none'
-        ? `${ecl.label} · ${this.obsWeather.placeName}`
-        : `Moon Observation · ${phaseName(a.k, a.waxing)}`;
+    const gObsCur = this.obsGeo();
+    const sol = computeSolarEclipseState(this.simT, gObsCur.lat, gObsCur.lon, a);
+    const targetKind = opts?.target ?? (sol.active ? 'sun' : 'moon');
+
+    if (targetKind === 'sun' && sol.active) {
+      this.activeEclipseId = opts?.utcIso?.startsWith('2021-06-10') ? 'solar-2021-06-10' : this.activeEclipseId;
+      this.activePresetLabel = `Solar Eclipse (${Math.round(sol.obscurationPct)}%) · ${this.obsWeather.placeName}`;
+    } else if (ecl.active && ecl.kind !== 'none') {
+      this.activeEclipseId = Math.abs(this.simT - Date.parse('2019-01-21T05:12:16Z')) < 12 * 36e5
+        ? 'lunar-2019-01-21'
+        : Math.abs(this.simT - Date.parse('2018-07-27T20:21:44Z')) < 12 * 36e5
+          ? 'lunar-2018-07-27'
+          : this.activeEclipseId;
+      this.activePresetLabel = `${ecl.label} · ${this.obsWeather.placeName}`;
+    } else {
+      this.activeEclipseId = null;
+      this.activePresetLabel =
+        targetKind === 'sun'
+          ? `Sun Observation · ${this.obsWeather.placeName}`
+          : `Moon Observation · ${phaseName(a.k, a.waxing)}`;
+    }
 
     if (opts?.lookAtSky !== false) {
       const prevAgl = this.obs.agl;
       if (!this.eyeView) {
         this.toggleEyeView(true, true);
-        if (prevAgl <= 0 || opts?.utcIso?.startsWith('2019-01-21')) {
+        if (
+          prevAgl <= 0 ||
+          opts?.utcIso?.startsWith('2019-01-21') ||
+          opts?.utcIso?.startsWith('2018-07-27') ||
+          opts?.utcIso?.startsWith('2021-06-10')
+        ) {
           this.obs.agl = 0;
           this.eyeZoom = 22;
           this.applyObserver();
@@ -7552,20 +7723,27 @@ export class EarthEngine {
       this.camera.updateProjectionMatrix();
 
       this.disk.updateMatrixWorld();
+      const sstep = (a0: number, b0: number, x: number) => {
+        const t = Math.max(0, Math.min(1, (x - a0) / (b0 - a0)));
+        return t * t * (3 - 2 * t);
+      };
+      gpos(a.sLon, a.sLat, HSUN, this._sunPos);
       gpos(a.mLon, a.mLat, HMOON, this._moonPos);
       if (this.gm > 1e-4) {
+        const ds = sphDir(a.sLat, a.sLon, this._ds).applyQuaternion(this.disk.quaternion);
         const dm = sphDir(a.mLat, a.mLon, this._dm).applyQuaternion(this.disk.quaternion);
-        const sstep = (a0: number, b0: number, x: number) => {
-          const t = Math.max(0, Math.min(1, (x - a0) / (b0 - a0)));
-          return t * t * (3 - 2 * t);
-        };
+        const fs = sstep(0.75, 1, this.gm);
         const fm = sstep(0.55, 1, this.gm);
+        morphPos(((90 - a.sLat) / 180) * DISK_RAD, a.sLon, HSUN, this.gK, this.gY, this.sun.position);
+        this.sun.position.lerp(ds.clone().multiplyScalar(SUN_DIST), fs);
         morphPos(((90 - a.mLat) / 180) * DISK_RAD, a.mLon, HMOON, this.gK, this.gY, this.moon.position);
         this.moon.position.lerp(dm.clone().multiplyScalar(MOON_DIST), fm);
       } else {
+        this.sun.position.copy(this._sunPos);
         this.moon.position.copy(this._moonPos);
       }
-      const targetWorld = this.moon.position.clone().applyMatrix4(this.disk.matrixWorld);
+      const bodyLocal = targetKind === 'sun' ? this.sun.position : this.moon.position;
+      const targetWorld = bodyLocal.clone().applyMatrix4(this.disk.matrixWorld);
       const npcWorld = this.getNpcWorldPos(this._v3d);
       const dirToBody = targetWorld.sub(npcWorld);
       if (dirToBody.lengthSq() > 1e-4) {
@@ -8703,7 +8881,9 @@ export class EarthEngine {
       this.uniforms.uMoon.value.set(a.mLat * RAD_DEG, (a.mLon + shaderLonOff) * RAD_DEG);
       this.uniforms.uMoonK.value = a.k;
 
-      const showSM = this.layers.sunMoon && !isMagOnly;
+      const showSM =
+        (this.layers.sunMoon && !isMagOnly) ||
+        (isMagOnly && this.layers.polarEclipseBeam);
       this.smGroup.forEach((o) => {
         o.visible = showSM;
       });
@@ -8721,6 +8901,100 @@ export class EarthEngine {
       this.setRing(this.moonRing, ((90 - a.mLat) / 180) * DISK_RAD, HMOON);
       this.setPin(this.sunPin, this._sunPos);
       this.setPin(this.moonPin, this._moonPos);
+
+      // Update 3D Sun -> North Pole -> Moon Vortex Beam & Globe Umbral Cone
+      const pvNow = computePolarVortexAlignment(this.simT, a);
+      const showPolarBeam =
+        (this.layers.polarEclipseBeam || this.eclipseCauseMode === 'polarVortex') &&
+        this.gm < 0.08 &&
+        !underside;
+      this.polarVortexGroup.visible = showPolarBeam;
+      if (showPolarBeam) {
+        const chordAttr = this.sunMoonChordLine.geometry.attributes.position as THREE.BufferAttribute;
+        chordAttr.setXYZ(0, this._sunPos.x, this._sunPos.y, this._sunPos.z);
+        chordAttr.setXYZ(1, this._moonPos.x, this._moonPos.y, this._moonPos.z);
+        chordAttr.needsUpdate = true;
+
+        const groundAttr = this.sunMoonGroundLine.geometry.attributes.position as THREE.BufferAttribute;
+        groundAttr.setXYZ(0, this._sunPos.x, 4, this._sunPos.z);
+        groundAttr.setXYZ(1, this._moonPos.x, 4, this._moonPos.z);
+        groundAttr.needsUpdate = true;
+
+        const cx = THREE.MathUtils.lerp(this._sunPos.x, this._moonPos.x, pvNow.crossU);
+        const cy = THREE.MathUtils.lerp(this._sunPos.y, this._moonPos.y, pvNow.crossU);
+        const cz = THREE.MathUtils.lerp(this._sunPos.z, this._moonPos.z, pvNow.crossU);
+        this.polarCrossMarker.position.set(cx, cy, cz);
+
+        const isPinch = pvNow.status === 'polar-pinch';
+        const isClearPass = pvNow.status === 'clear-pass';
+        const isDirect = pvNow.status === 'direct-occultation';
+
+        const chordMat = this.sunMoonChordLine.material as THREE.LineBasicMaterial;
+        const groundMat = this.sunMoonGroundLine.material as THREE.LineBasicMaterial;
+        const colMat = this.polarPinchColumn.material as THREE.MeshBasicMaterial;
+        const ringMat = this.polarPinchRing.material as THREE.MeshBasicMaterial;
+        const haloMat = this.polarPinchHalo.material as THREE.SpriteMaterial;
+        const markerMat = this.polarCrossMarker.material as THREE.MeshBasicMaterial;
+
+        const pulse = 0.85 + 0.15 * Math.sin(timeSec * 4.5);
+        if (isPinch) {
+          chordMat.color.setHex(0xf97316);
+          groundMat.color.setHex(0xef4444);
+          colMat.color.setHex(0xef4444);
+          colMat.opacity = (0.34 + 0.24 * pvNow.pinchIntensity) * pulse;
+          ringMat.color.setHex(0xfb7185);
+          ringMat.opacity = 0.92;
+          haloMat.opacity = (0.48 + 0.35 * pvNow.pinchIntensity) * pulse;
+          markerMat.color.setHex(0xf87171);
+          this.polarPinchRing.position.y = cy;
+          this.polarPinchHalo.position.y = cy;
+        } else if (isClearPass) {
+          chordMat.color.setHex(0xfacc15);
+          groundMat.color.setHex(0xf59e0b);
+          colMat.color.setHex(0x38bdf8);
+          colMat.opacity = 0.22;
+          ringMat.color.setHex(0xfde047);
+          ringMat.opacity = 0.72;
+          haloMat.opacity = 0.18;
+          markerMat.color.setHex(0xfde047);
+          this.polarPinchRing.position.y = cy;
+          this.polarPinchHalo.position.y = cy;
+        } else if (isDirect) {
+          chordMat.color.setHex(0xf43f5e);
+          groundMat.color.setHex(0xfb7185);
+          colMat.color.setHex(0x38bdf8);
+          colMat.opacity = 0.16;
+          ringMat.color.setHex(0x38bdf8);
+          ringMat.opacity = 0.45;
+          haloMat.opacity = 0.12;
+          markerMat.color.setHex(0xf43f5e);
+          this.polarPinchRing.position.y = (HSUN + HMOON) * 0.5;
+          this.polarPinchHalo.position.y = (HSUN + HMOON) * 0.5;
+        } else {
+          chordMat.color.setHex(0x38bdf8);
+          groundMat.color.setHex(0x0ea5e9);
+          colMat.color.setHex(0x38bdf8);
+          colMat.opacity = 0.18;
+          ringMat.color.setHex(0x38bdf8);
+          ringMat.opacity = 0.55;
+          haloMat.opacity = 0.14;
+          markerMat.color.setHex(0x38bdf8);
+          this.polarPinchRing.position.y = (HSUN + HMOON) * 0.5;
+          this.polarPinchHalo.position.y = (HSUN + HMOON) * 0.5;
+        }
+      }
+
+      const showGlobeCone =
+        this.eclipseCauseMode === 'globeUmbra' &&
+        this.gm > 0.75 &&
+        a.e / RAD_DEG > 158;
+      this.globeUmbraGroup.visible = showGlobeCone;
+      if (showGlobeCone) {
+        const antiSun = sphDir(-a.sLat, normLon(a.sLon + 180), this._v3b).normalize();
+        this.globeUmbraGroup.quaternion.setFromUnitVectors(this._up, antiSun);
+        const coneMat = this.globeUmbraCone.material as THREE.MeshBasicMaterial;
+        coneMat.opacity = pvNow.status === 'polar-pinch' ? 0.24 : 0.12;
+      }
 
       // Pulse live Sun ground hotspot along the Analemma & project Cancer / Equinox / Capricorn date labels
       if (this.trackG.visible) {
@@ -9625,6 +9899,8 @@ export class EarthEngine {
     const tropicState = computeAnalemmaTropicState(this.simT, a.sLat);
     const eclState = computeLunarEclipseState(this.simT, a);
     const moonParDeg = computeLunarParallacticAngleDeg(g.lat, g.lon, a.mLat, a.mLon);
+    const pvAlign = computePolarVortexAlignment(this.simT, a, eclState);
+    const solState = computeSolarEclipseState(this.simT, g.lat, g.lon, a);
 
     this.callbacks.onSnapshot({
       loaded: this.loaded,
@@ -9682,6 +9958,11 @@ export class EarthEngine {
       lunarEclipseIntensity: eclState.intensity,
       lunarEclipseLabel: eclState.label,
       moonParallacticDeg: Math.round(moonParDeg * 10) / 10,
+      eclipseCauseMode: this.eclipseCauseMode,
+      polarVortexMissKm: Math.round(pvAlign.poleMissKm),
+      polarVortexLatSumDeg: Math.round(pvAlign.latSumDeg * 10) / 10,
+      polarVortexStatus: pvAlign.status,
+      solarEclipsePct: Math.round(solState.obscurationPct * 10) / 10,
       obsLat: g.lat,
       obsLon: g.lon,
       obsGroundAlt: this.localGroundState.active && this.localStage.getPack()

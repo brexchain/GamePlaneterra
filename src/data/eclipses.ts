@@ -94,6 +94,20 @@ export const ECLIPSES: EclipseEntry[] = [
     summary: 'Rare southern polar 100% totality visible along the Antarctic rim.',
   },
   {
+    id: 'solar-2021-06-10',
+    kind: 'solar',
+    era: 'historical',
+    title: '2021 Vienna "Devil\'s Horns" & Arctic Ring of Fire',
+    dateLabel: '2021-06-10 · 10:34 UTC (12:34 CEST)',
+    utcIso: '2021-06-10T10:34:00Z',
+    lat: 48.21,
+    lon: 16.37,
+    region: 'Vienna, Europe (top notch) · Greenland & North Pole Annular',
+    duration: '3m 51s annular · 13% top bite in Vienna',
+    summary:
+      'Dark New Moon passed +0.5° above the Sun from Vienna (64.4°S high), carving top devil\'s horns visible cleanly through an IR filter.',
+  },
+  {
     id: 'solar-2024-04-08',
     kind: 'solar',
     era: 'historical',

@@ -69,6 +69,7 @@ import {
 import { CARTOGRAPHY_KNOWLEDGE, HISTORICAL_MAPS } from '../engine/historicalMaps';
 import {
   CernMagneticMode,
+  EclipseCauseMode,
   EngineSnapshot,
   EyeAltitudePreset,
   FlipAxis,
@@ -197,7 +198,10 @@ interface IosBottomDockProps {
     placeLabel?: string;
     fovDeg?: number;
     lookAtSky?: boolean;
+    target?: 'moon' | 'sun';
   }) => void;
+  onSetEclipseCauseMode?: (mode: EclipseCauseMode) => void;
+  onTogglePolarBeam?: () => void;
   onNudgeWasd: (code: 'KeyW' | 'KeyA' | 'KeyS' | 'KeyD', fast?: boolean) => void;
   onVirtualKey: (code: string, down: boolean) => void;
   onSetZoomDistance: (dist: number) => void;
@@ -399,6 +403,8 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
   onViewConstellationHemisphere,
   onJumpLunarPhase,
   onFocusMoonSky,
+  onSetEclipseCauseMode,
+  onTogglePolarBeam,
   onNudgeWasd,
   onVirtualKey,
   onSetZoomDistance,
@@ -1999,6 +2005,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                       ['aurora', 'Arctic Aurora'],
                       ['seaDots', 'Sea Depth Dots'],
                       ['seaLines', 'Sea Depth Lines'],
+                      ['polarEclipseBeam', 'Sun–Pole–Moon Beam'],
                     ] as Array<[keyof LayerToggles, string]>
                   ).map(([k, lbl]) => (
                     <button
@@ -2911,13 +2918,15 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                   </button>
                 </div>
 
-                {/* Live Moon Phase, Tycho/Plato Craters, NPC Parallactic Rotation & 2019 Vienna Blood Moon */}
+                {/* Live Dual Sun/Moon Eyepiece, P900 IR Filter, Polar Vortex Telemetry & Vienna Catalog */}
                 <div className="pt-2">
                   <LunarEyepiecePanel
                     snap={snap}
                     compact
                     onJumpLunarPhase={onJumpLunarPhase}
                     onFocusMoonSky={onFocusMoonSky}
+                    onSetEclipseCauseMode={onSetEclipseCauseMode}
+                    onTogglePolarBeam={onTogglePolarBeam}
                   />
                 </div>
               </>

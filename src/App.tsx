@@ -82,6 +82,11 @@ const INITIAL_SNAPSHOT: EngineSnapshot = {
   lunarEclipseIntensity: 0,
   lunarEclipseLabel: 'New moon',
   moonParallacticDeg: 0,
+  eclipseCauseMode: 'globeUmbra',
+  polarVortexMissKm: 0,
+  polarVortexLatSumDeg: 0,
+  polarVortexStatus: 'normal',
+  solarEclipsePct: 0,
   obsLat: 14.95,
   obsLon: -24.35,
   obsGroundAlt: 2829,
@@ -169,6 +174,7 @@ const INITIAL_SNAPSHOT: EngineSnapshot = {
     constellations: false,
     coffeeCup: false,
     secondSunCusp: false,
+    polarEclipseBeam: false,
     altitudeSlice: true,
     faceted: false,
     wireframe: true,
@@ -903,6 +909,10 @@ export default function App() {
           engineRef.current?.jumpToLunarPhase(elongDeg, offsetDays, lookAtSky)
         }
         onFocusMoonSky={(opts) => engineRef.current?.focusMoonFromObserver(opts)}
+        onSetEclipseCauseMode={(mode) => engineRef.current?.setEclipseCauseMode(mode)}
+        onTogglePolarBeam={() =>
+          engineRef.current?.setLayer('polarEclipseBeam', !snapRef.current.layers.polarEclipseBeam)
+        }
         onSetMode={handleToggleMode}
         onSetMagnetismEnabled={(en) => engineRef.current?.setMagnetismEnabled(en)}
         onSetMagneticPreset={(p) => engineRef.current?.setMagneticPreset(p)}
@@ -1108,6 +1118,10 @@ export default function App() {
           engineRef.current?.jumpToLunarPhase(elongDeg, offsetDays, lookAtSky)
         }
         onFocusMoonSky={(opts) => engineRef.current?.focusMoonFromObserver(opts)}
+        onSetEclipseCauseMode={(mode) => engineRef.current?.setEclipseCauseMode(mode)}
+        onTogglePolarBeam={() =>
+          engineRef.current?.setLayer('polarEclipseBeam', !snapRef.current.layers.polarEclipseBeam)
+        }
         onNudgeWasd={(code, fast) => engineRef.current?.nudgeWasd(code, fast)}
         onVirtualKey={(code, down) => engineRef.current?.setVirtualKey(code, down)}
         onSetZoomDistance={(d) => engineRef.current?.setCameraZoomDistance(d)}

@@ -55,6 +55,10 @@ export type HistoricalMapId =
 
 export type MagneticFlowMode = 'dc' | 'ac';
 
+export type EclipseCauseMode = 'globeUmbra' | 'polarVortex';
+
+export type PolarVortexStatus = 'normal' | 'polar-pinch' | 'clear-pass' | 'direct-occultation';
+
 export type FlipAxis = 'x' | 'z';
 
 export type CernMagneticMode = 'oneRing' | 'twoNested' | 'fourPole';
@@ -447,6 +451,7 @@ export interface LayerToggles {
   constellations: boolean;
   coffeeCup: boolean;
   secondSunCusp: boolean;
+  polarEclipseBeam: boolean;
   altitudeSlice: boolean;
   faceted: boolean;
   wireframe: boolean;
@@ -624,6 +629,11 @@ export interface EngineSnapshot {
   lunarEclipseIntensity: number;
   lunarEclipseLabel: string;
   moonParallacticDeg: number;
+  eclipseCauseMode: EclipseCauseMode;
+  polarVortexMissKm: number;
+  polarVortexLatSumDeg: number;
+  polarVortexStatus: PolarVortexStatus;
+  solarEclipsePct: number;
   obsLat: number;
   obsLon: number;
   obsGroundAlt: number;

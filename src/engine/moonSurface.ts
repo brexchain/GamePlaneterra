@@ -1,5 +1,16 @@
 import * as THREE from 'three';
-import { astro, AstroSnapshot, phaseName, RAD_DEG } from './astronomy';
+import {
+  astro,
+  AstroSnapshot,
+  azAlt,
+  DISK_RAD,
+  EARTH_RADIUS_KM,
+  lonLatToPlaneXY,
+  normLon,
+  phaseName,
+  RAD_DEG,
+} from './astronomy';
+import { PolarVortexStatus } from '../types/earth';
 
 export interface LunarLandmark {
   id: string;
@@ -129,8 +140,10 @@ export function computeLunarEclipseState(
   const dLatDeg = a.mLat + a.sLat;
   const antiSepDeg = Math.hypot(dLonDeg, dLatDeg);
 
-  // Moon angular radius ~0.27 deg -> offset in Moon-radius units
-  const umbraOffsetX = THREE.MathUtils.clamp(-dLonDeg / 0.27, -12, 12);
+  // Moon angular radius ~0.27 deg -> offset in Moon-radius units.
+  // Celestial East (+dLon) is Oceanus Procellarum (-X on naked-eye face), so ingress begins on left (-X)
+  // before rotating by the observer's parallactic angle q.
+  const umbraOffsetX = THREE.MathUtils.clamp(dLonDeg / 0.27, -12, 12);
   const umbraOffsetY = THREE.MathUtils.clamp(-dLatDeg / 0.27, -12, 12);
 
   if (antiSepDeg > 1.58) {
@@ -207,6 +220,128 @@ export function computeLunarParallacticAngleDeg(
   const sinH = Math.sin(H);
   if (Math.abs(denom) < 1e-6 && Math.abs(sinH) < 1e-6) return 0;
   return Math.atan2(sinH, denom) / RAD_DEG;
+}
+
+export interface PolarVortexAlignment {
+  status: PolarVortexStatus;
+  poleMissKm: number;
+  dLonDeg: number;
+  latSumDeg: number;
+  crossU: number; // 0..1 fraction from Sun -> Moon closest to North Pole
+  pinchIntensity: number; // 0..1
+}
+
+const KM_PER_DISK_UNIT = (Math.PI * EARTH_RADIUS_KM) / DISK_RAD;
+
+/**
+ * Computes flat-disk Azimuthal Equidistant alignment of the Sun -> Moon ray relative to the North Pole center.
+ * Classifies Blood Moon polar pinch crossings (<= 1.58 deg nodal balance) vs 180-deg clear passes (e.g. 2018-09-25 157 km)
+ * vs 0-deg direct solar occultations (e.g. 2021-06-10 Vienna).
+ */
+export function computePolarVortexAlignment(
+  simTimeMs: number,
+  aInput?: AstroSnapshot,
+  eclInput?: LunarEclipseState
+): PolarVortexAlignment {
+  const a = aInput ?? astro(simTimeMs);
+  const ecl = eclInput ?? computeLunarEclipseState(simTimeMs, a);
+  const [sx, sy] = lonLatToPlaneXY(a.sLon, a.sLat);
+  const [mx, my] = lonLatToPlaneXY(a.mLon, a.mLat);
+  const dx = mx - sx;
+  const dy = my - sy;
+  const len2 = dx * dx + dy * dy;
+  const crossU = len2 > 1e-5 ? THREE.MathUtils.clamp(-(sx * dx + sy * dy) / len2, 0, 1) : 0.5;
+  const cx = sx + crossU * dx;
+  const cy = sy + crossU * dy;
+  const poleMissKm = Math.hypot(cx, cy) * KM_PER_DISK_UNIT;
+
+  const dLonDeg = normLon(a.mLon - a.sLon);
+  const latSumDeg = a.sLat + a.mLat;
+  const sunMoonSepDeg = a.e / RAD_DEG;
+
+  let status: PolarVortexStatus = 'normal';
+  if (sunMoonSepDeg <= 2.4) {
+    status = 'direct-occultation';
+  } else if (ecl.active) {
+    status = 'polar-pinch';
+  } else if (Math.abs(Math.abs(dLonDeg) - 180) <= 14) {
+    status = 'clear-pass';
+  }
+
+  return {
+    status,
+    poleMissKm,
+    dLonDeg,
+    latSumDeg,
+    crossU,
+    pinchIntensity: ecl.active ? ecl.intensity : 0,
+  };
+}
+
+export interface SolarEclipseState {
+  active: boolean;
+  obscurationPct: number;
+  moonOffsetX: number; // Sun-radius units (+right East horizon, -left West)
+  moonOffsetY: number; // Sun-radius units (+up Alt, -down Alt)
+  moonRelRadius: number;
+  sepDeg: number;
+  sunAltDeg: number;
+  sunAzDeg: number;
+}
+
+/**
+ * Computes topocentric apparent position of the dark New Moon relative to the Sun in the observer's sky.
+ * Includes Moon horizontal parallax (~0.95 deg * cos(alt)) so partial notches like Vienna 2021-06-10 align to the horizon.
+ */
+export function computeSolarEclipseState(
+  simTimeMs: number,
+  obsLat: number,
+  obsLon: number,
+  aInput?: AstroSnapshot
+): SolarEclipseState {
+  const a = aInput ?? astro(simTimeMs);
+  const sunSky = azAlt(obsLat, obsLon, a.sLat, a.sLon);
+  const moonSky = azAlt(obsLat, obsLon, a.mLat, a.mLon);
+
+  const rightDeg = normLon(moonSky.az - sunSky.az) * Math.cos(sunSky.alt * RAD_DEG);
+  const daysJ2000 = (simTimeMs - Date.UTC(2000, 0, 1, 12)) / 864e5;
+  const meanAnomalyRad = (134.963 + 13.064993 * daysJ2000) * RAD_DEG;
+  const parDeg = 0.951 + 0.052 * Math.cos(meanAnomalyRad);
+  const parallaxAltDeg = -parDeg * Math.cos(Math.max(0, sunSky.alt) * RAD_DEG);
+  const upDeg = moonSky.alt - sunSky.alt + parallaxAltDeg;
+
+  const rSunDeg = 0.266;
+  const rMoonDeg = 0.258;
+  const sepDeg = Math.hypot(rightDeg, upDeg);
+
+  let obscurationPct = 0;
+  if (sepDeg < rSunDeg + rMoonDeg) {
+    if (sepDeg <= Math.abs(rSunDeg - rMoonDeg)) {
+      obscurationPct = Math.min(100, ((rMoonDeg * rMoonDeg) / (rSunDeg * rSunDeg)) * 100);
+    } else {
+      const r1 = rSunDeg;
+      const r2 = rMoonDeg;
+      const d = sepDeg;
+      const a1 =
+        r1 * r1 * Math.acos(THREE.MathUtils.clamp((d * d + r1 * r1 - r2 * r2) / (2 * d * r1), -1, 1));
+      const a2 =
+        r2 * r2 * Math.acos(THREE.MathUtils.clamp((d * d + r2 * r2 - r1 * r1) / (2 * d * r2), -1, 1));
+      const a3 =
+        0.5 * Math.sqrt(Math.max(0, (-d + r1 + r2) * (d + r1 - r2) * (d - r1 + r2) * (d + r1 + r2)));
+      obscurationPct = THREE.MathUtils.clamp(((a1 + a2 - a3) / (Math.PI * r1 * r1)) * 100, 0, 100);
+    }
+  }
+
+  return {
+    active: obscurationPct > 0.1,
+    obscurationPct,
+    moonOffsetX: THREE.MathUtils.clamp(rightDeg / rSunDeg, -8, 8),
+    moonOffsetY: THREE.MathUtils.clamp(upDeg / rSunDeg, -8, 8),
+    moonRelRadius: rMoonDeg / rSunDeg,
+    sepDeg,
+    sunAltDeg: sunSky.alt,
+    sunAzDeg: sunSky.az,
+  };
 }
 
 // Deterministic hash noise for crisp lunar highlands & crater field
@@ -659,5 +794,140 @@ export function renderLunarEyepieceCanvas(
       ctx.fillStyle = pin.color;
       ctx.fillText(pin.short, lx + 1, ly);
     }
+  }
+}
+
+export interface SkyEyepieceOptions {
+  simTimeMs: number;
+  obsLat: number;
+  obsLon: number;
+  target: 'moon' | 'sun';
+  irFilter: boolean;
+  showFeaturePins?: boolean;
+}
+
+/**
+ * Dual Moon / Solar Eyepiece renderer supporting optional Nikon P900 Infrared (IR) filter mode
+ * and topocentric solar occultations (e.g. 2021-06-10 Vienna Devil's Horns notch).
+ */
+export function renderSkyEyepieceCanvas(cv: HTMLCanvasElement, opts: SkyEyepieceOptions) {
+  if (opts.target === 'moon' && !opts.irFilter) {
+    renderLunarEyepieceCanvas(
+      cv,
+      opts.simTimeMs,
+      opts.obsLat,
+      opts.obsLon,
+      opts.showFeaturePins ?? true
+    );
+    return;
+  }
+
+  const ctx = cv.getContext('2d');
+  if (!ctx) return;
+  const S = cv.width;
+  const cx = S / 2;
+  const cy = S / 2;
+  const R = S * 0.41;
+
+  if (opts.target === 'moon') {
+    // Render normal lunar image then apply high-contrast IR monochrome/warm passband tint
+    renderLunarEyepieceCanvas(
+      cv,
+      opts.simTimeMs,
+      opts.obsLat,
+      opts.obsLon,
+      opts.showFeaturePins ?? true
+    );
+    if (opts.irFilter) {
+      const img = ctx.getImageData(0, 0, S, S);
+      const d = img.data;
+      for (let i = 0; i < d.length; i += 4) {
+        const lum = (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]) / 255;
+        const c = Math.pow(lum, 0.85);
+        d[i] = Math.min(255, Math.round(c * 255));
+        d[i + 1] = Math.min(255, Math.round(c * 95));
+        d[i + 2] = Math.min(255, Math.round(c * 98));
+      }
+      ctx.putImageData(img, 0, 0);
+    }
+    return;
+  }
+
+  // Solar eyepiece (visible filter or Nikon P900 720nm/850nm IR crimson passband)
+  const a = astro(opts.simTimeMs);
+  const sol = computeSolarEclipseState(opts.simTimeMs, opts.obsLat, opts.obsLon, a);
+  const ir = opts.irFilter;
+
+  ctx.clearRect(0, 0, S, S);
+  ctx.fillStyle = ir ? '#140306' : '#030816';
+  ctx.fillRect(0, 0, S, S);
+
+  // Solar atmospheric halo / IR cloud scatter glow
+  const halo = ctx.createRadialGradient(cx, cy, R * 0.78, cx, cy, R * 1.32);
+  if (ir) {
+    halo.addColorStop(0, 'rgba(239, 35, 60, 0.62)');
+    halo.addColorStop(0.55, 'rgba(153, 27, 27, 0.28)');
+    halo.addColorStop(1, 'rgba(20, 3, 6, 0)');
+  } else {
+    halo.addColorStop(0, 'rgba(253, 224, 71, 0.48)');
+    halo.addColorStop(0.6, 'rgba(245, 158, 11, 0.16)');
+    halo.addColorStop(1, 'rgba(3, 8, 22, 0)');
+  }
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(cx, cy, R * 1.32, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Solar photosphere disc with realistic limb darkening
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, R, 0, Math.PI * 2);
+  ctx.clip();
+
+  const discGrad = ctx.createRadialGradient(cx, cy, R * 0.08, cx, cy, R);
+  if (ir) {
+    discGrad.addColorStop(0, '#fff7f7');
+    discGrad.addColorStop(0.62, '#ffe4e6');
+    discGrad.addColorStop(0.88, '#fb7185');
+    discGrad.addColorStop(1, '#be123c');
+  } else {
+    discGrad.addColorStop(0, '#fffef0');
+    discGrad.addColorStop(0.66, '#fde68a');
+    discGrad.addColorStop(0.9, '#f59e0b');
+    discGrad.addColorStop(1, '#b45309');
+  }
+  ctx.fillStyle = discGrad;
+  ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
+
+  // Subtle limb darkening texture & tiny sunspot group
+  ctx.fillStyle = ir ? 'rgba(136, 19, 55, 0.55)' : 'rgba(120, 53, 15, 0.55)';
+  ctx.beginPath();
+  ctx.arc(cx - R * 0.26, cy + R * 0.14, 1.9, 0, Math.PI * 2);
+  ctx.arc(cx - R * 0.21, cy + R * 0.16, 1.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Opaque dark New Moon occultation notch (stays pitch-black even through IR filter!)
+  const mx = cx + sol.moonOffsetX * R;
+  const my = cy - sol.moonOffsetY * R;
+  const mr = R * sol.moonRelRadius;
+  if (Math.hypot(sol.moonOffsetX, sol.moonOffsetY) < 2.2) {
+    ctx.fillStyle = ir ? '#120205' : '#020617';
+    ctx.beginPath();
+    ctx.arc(mx, my, mr, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Subtle reticle ring around Sun
+  ctx.strokeStyle = ir ? 'rgba(251, 113, 133, 0.45)' : 'rgba(253, 224, 71, 0.45)';
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.arc(cx, cy, R, 0, Math.PI * 2);
+  ctx.stroke();
+
+  if (ir) {
+    ctx.font = 'bold 9px ui-monospace, SFMono-Regular, monospace';
+    ctx.fillStyle = 'rgba(254, 205, 211, 0.85)';
+    ctx.fillText('IR >720nm', 7, 13);
   }
 }

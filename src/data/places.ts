@@ -447,6 +447,18 @@ export const PRESETS: PresetDefinition[] = [
     subtitle: 'Jan 21 2019 · 04:43 UTC · Copper totality & lunar craters',
     group: 'eclipse',
   },
+  {
+    id: 'eclipse-2021-vienna-solar-ir',
+    label: '2021 Vienna IR Solar Eclipse ("Devil\'s Horns")',
+    subtitle: 'Jun 10 2021 · 10:34 UTC · Top notch + IR New Moon test',
+    group: 'eclipse',
+  },
+  {
+    id: 'eclipse-2018-vienna-blood-moon',
+    label: '2018 Longest Blood Moon (Vienna)',
+    subtitle: 'Jul 27 2018 · 20:02 UTC · 10 km polar pinch alignment',
+    group: 'eclipse',
+  },
   // Antarctica Topography & Globe Views
   {
     id: 'antarcticaGlobe',

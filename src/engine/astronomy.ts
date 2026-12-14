@@ -64,7 +64,14 @@ export function astro(tMs: number): AstroSnapshot {
       0.186 * Math.sin(g) -
       0.059 * Math.sin(2 * D - 2 * M)) *
     RAD_DEG;
-  const mb = (5.128 * Math.sin(F) - 0.173 * Math.sin(F - 2 * D)) * RAD_DEG;
+  const mb =
+    (5.128 * Math.sin(F) +
+      0.281 * Math.sin(M + F) +
+      0.278 * Math.sin(M - F) +
+      0.173 * Math.sin(2 * D - F) +
+      0.055 * Math.sin(2 * D - M + F) +
+      0.046 * Math.sin(2 * D - M - F)) *
+    RAD_DEG;
   const Mo = eq(ml, mb);
   const e = Math.acos(Math.max(-1, Math.min(1, Math.cos(mb) * Math.cos(ml - lam))));
   const elongDeg = ((((ml - lam) / RAD_DEG) % 360) + 360) % 360;

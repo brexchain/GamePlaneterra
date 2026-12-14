@@ -79,6 +79,7 @@ import { CARTOGRAPHY_KNOWLEDGE, HISTORICAL_MAPS } from '../engine/historicalMaps
 import { ISS_TRAIL_COLORS } from '../engine/issOrbit';
 import {
   CernMagneticMode,
+  EclipseCauseMode,
   EclipseEntry,
   EngineSnapshot,
   EyeAltitudePreset,
@@ -214,7 +215,10 @@ interface ControlDrawerProps {
     placeLabel?: string;
     fovDeg?: number;
     lookAtSky?: boolean;
+    target?: 'moon' | 'sun';
   }) => void;
+  onSetEclipseCauseMode?: (mode: EclipseCauseMode) => void;
+  onTogglePolarBeam?: () => void;
   onSetMode: (mode: TerrainMode) => void;
   onSetMagnetismEnabled: (enabled: boolean) => void;
   onSetMagneticPreset: (preset: MagneticPresetId) => void;
@@ -369,6 +373,8 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
   onSelectEclipse,
   onJumpLunarPhase,
   onFocusMoonSky,
+  onSetEclipseCauseMode,
+  onTogglePolarBeam,
   onSetMode,
   onSetMagnetismEnabled,
   onSetMagneticPreset,
@@ -3372,11 +3378,13 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
         </div>
       ) : activeTab === 'lunar' ? (
         <div className="overflow-y-auto drawer-scroll px-3.5 py-3 space-y-3.5 text-xs">
-          {/* Interactive Golden Sunlit Moon Eyepiece, Tycho/Plato Craters, Blood Moon & NPC Parallactic Rotation */}
+          {/* Interactive Dual Moon/Sun Eyepiece, P900 IR Filter, Polar Vortex Telemetry & Cause Switcher */}
           <LunarEyepiecePanel
             snap={snap}
             onJumpLunarPhase={onJumpLunarPhase}
             onFocusMoonSky={onFocusMoonSky}
+            onSetEclipseCauseMode={onSetEclipseCauseMode}
+            onTogglePolarBeam={onTogglePolarBeam}
           />
 
           {/* Live Lunar Cycle Card */}
@@ -3528,38 +3536,118 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
         </div>
       ) : activeTab === 'eclipses' ? (
         <div className="overflow-y-auto drawer-scroll px-3.5 py-3 space-y-3 text-xs">
-          {/* Live Angular Alignment Card */}
-          <div className="p-2.5 rounded-lg bg-slate-900/90 border border-slate-600/40 space-y-1">
+          {/* Live Angular Alignment & Polar Vortex Pinch Card */}
+          <div className="p-2.5 rounded-lg bg-slate-900/90 border border-slate-600/40 space-y-1.5">
             <div className="flex items-center justify-between text-[11px] font-semibold text-amber-300">
-              <span>Live Sun–Moon Alignment</span>
+              <span>Live Sun–Moon &amp; North Pole Line</span>
               <span className="font-mono-tabular">
-                Sep {snap.sunMoonSepDeg.toFixed(2)}°
+                Sep {snap.sunMoonSepDeg.toFixed(1)}° · Pole {snap.polarVortexMissKm.toLocaleString('en-US')} km
               </span>
             </div>
-            <div className="text-[11px] text-slate-300 font-mono-tabular">
-              {snap.moonPhaseName} ({snap.moonIllumPct}%)
+            <div className="flex items-center justify-between text-[11px] text-slate-300 font-mono-tabular">
+              <span>
+                {snap.moonPhaseName} ({snap.moonIllumPct}%)
+              </span>
+              <span className="text-[10px] text-cyan-300">
+                Lat sum {snap.polarVortexLatSumDeg >= 0 ? '+' : ''}
+                {snap.polarVortexLatSumDeg.toFixed(1)}°
+              </span>
             </div>
             <div className="text-[10px] text-slate-400">
-              Solar totality near 0° separation · Lunar totality near 180°. Select any event below to jump to exact UTC peak totality.
+              Total lunar eclipses align within 1–20 km of the North Pole vortex (Lat sum ≈ 0°); non-eclipsed full moons pass offset.
             </div>
-            <button
-              type="button"
-              onClick={(e) => {
-                onFocusMoonSky({
-                  utcIso: '2019-01-21T04:43:00Z',
-                  lat: 48.21,
-                  lon: 16.37,
-                  placeLabel: 'Vienna',
-                  fovDeg: 30,
-                  lookAtSky: true,
-                });
-                blurOnDone(e);
-              }}
-              className="mt-1.5 w-full py-1.5 px-2.5 rounded-lg bg-orange-600/25 hover:bg-orange-500/35 border border-orange-400/75 text-orange-100 font-semibold text-[11px] cursor-pointer text-left flex items-center justify-between"
-            >
-              <span>2019-01-21 Super Blood Wolf Moon · Vienna (Sky View)</span>
-              <span className="font-mono-tabular text-[10px] text-orange-300">04:43 UTC</span>
-            </button>
+            {(onTogglePolarBeam || onSetEclipseCauseMode) && (
+              <div className="grid grid-cols-3 gap-1 pt-0.5">
+                {onTogglePolarBeam && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      onTogglePolarBeam();
+                      blurOnDone(e);
+                    }}
+                    className={`py-1 px-1.5 rounded border text-[10px] font-semibold cursor-pointer ${
+                      snap.layers.polarEclipseBeam
+                        ? 'bg-rose-500/25 border-rose-400/80 text-rose-100'
+                        : 'bg-slate-800/80 border-slate-700 text-slate-300'
+                    }`}
+                  >
+                    3D Beam {snap.layers.polarEclipseBeam ? 'ON' : 'OFF'}
+                  </button>
+                )}
+                {onSetEclipseCauseMode && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        onSetEclipseCauseMode('globeUmbra');
+                        blurOnDone(e);
+                      }}
+                      className={`py-1 px-1.5 rounded border text-[10px] font-semibold cursor-pointer ${
+                        snap.eclipseCauseMode === 'globeUmbra'
+                          ? 'bg-sky-600/35 border-sky-400 text-sky-100'
+                          : 'bg-slate-800/80 border-slate-700 text-slate-300'
+                      }`}
+                    >
+                      Globe Umbra
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        onSetEclipseCauseMode('polarVortex');
+                        blurOnDone(e);
+                      }}
+                      className={`py-1 px-1.5 rounded border text-[10px] font-semibold cursor-pointer ${
+                        snap.eclipseCauseMode === 'polarVortex'
+                          ? 'bg-orange-600/35 border-orange-400 text-orange-100'
+                          : 'bg-slate-800/80 border-slate-700 text-slate-300'
+                      }`}
+                    >
+                      Polar Vortex
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+            <div className="grid grid-cols-1 gap-1 pt-1">
+              <button
+                type="button"
+                onClick={(e) => {
+                  onFocusMoonSky({
+                    utcIso: '2019-01-21T04:43:00Z',
+                    lat: 48.21,
+                    lon: 16.37,
+                    placeLabel: 'Vienna',
+                    fovDeg: 30,
+                    lookAtSky: true,
+                    target: 'moon',
+                  });
+                  blurOnDone(e);
+                }}
+                className="w-full py-1.5 px-2.5 rounded-lg bg-orange-600/25 hover:bg-orange-500/35 border border-orange-400/75 text-orange-100 font-semibold text-[11px] cursor-pointer text-left flex items-center justify-between"
+              >
+                <span>2019-01-21 Super Blood Wolf Moon · Vienna</span>
+                <span className="font-mono-tabular text-[10px] text-orange-300">04:43 UTC</span>
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  onFocusMoonSky({
+                    utcIso: '2021-06-10T10:34:00Z',
+                    lat: 48.21,
+                    lon: 16.37,
+                    placeLabel: 'Vienna',
+                    fovDeg: 22,
+                    lookAtSky: true,
+                    target: 'sun',
+                  });
+                  blurOnDone(e);
+                }}
+                className="w-full py-1.5 px-2.5 rounded-lg bg-rose-600/25 hover:bg-rose-500/35 border border-rose-400/75 text-rose-100 font-semibold text-[11px] cursor-pointer text-left flex items-center justify-between"
+              >
+                <span>2021-06-10 Solar &quot;Devil&apos;s Horns&quot; IR · Vienna</span>
+                <span className="font-mono-tabular text-[10px] text-rose-300">10:34 UTC</span>
+              </button>
+            </div>
           </div>
 
           {/* Kind Filter */}
@@ -4483,6 +4571,7 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                   ['navRig', 'Compass nav rig'],
                   ['coffeeCup', 'Cup caustic'],
                   ['secondSunCusp', '2nd Sun cusp'],
+                  ['polarEclipseBeam', 'Sun–Pole–Moon beam'],
                   ['faceted', 'Faceted mesh'],
                   ['wireframe', 'Wireframe'],
                 ] as Array<[keyof LayerToggles, string]>
