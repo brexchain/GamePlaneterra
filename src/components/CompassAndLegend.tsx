@@ -769,7 +769,7 @@ export const CompassAndLegend: React.FC<CompassAndLegendProps> = ({
                     <input
                       type="range"
                       min={-89}
-                      max={80}
+                      max={88}
                       step={1}
                       value={Math.round(snap.gyroPitchDeg)}
                       onChange={(e) => onSetCameraTilt(Number(e.target.value))}
@@ -779,9 +779,9 @@ export const CompassAndLegend: React.FC<CompassAndLegendProps> = ({
                       {[
                         { label: '−90°', title: 'Top-Down Nadir', val: -89 },
                         { label: '−45°', title: '45° 3D Relief', val: -45 },
-                        { label: '−15°', title: 'Low Horizon', val: -15 },
                         { label: '0°', title: 'Level Horizon', val: 0 },
-                        { label: '+30°', title: 'Skyward Tilt', val: 30 },
+                        { label: '+45°', title: 'Skyward Tilt', val: 45 },
+                        { label: '+88°', title: 'Zenith Overhead', val: 88 },
                       ].map((p) => (
                         <button
                           key={p.label}

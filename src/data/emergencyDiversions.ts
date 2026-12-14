@@ -38,6 +38,8 @@ export interface EmergencyDiversionCase {
   headline: DiversionHeadline;
   globeExplanation: string;
   flatPlaneExplanation: string;
+  verdictFlatVsGlobe: string;
+  howItHappenedSteps: string[];
   keyFacts: string[];
   recommendedViewCenter: { lat: number; lon: number };
   raceSubRouteId?: string;
@@ -171,13 +173,21 @@ export const EMERGENCY_DIVERSION_CASES: EmergencyDiversionCase[] = [
       'On a sphere, the shortest Great Circle from Johannesburg (26°S) to Sydney (34°S) bows southward over the Indian Ocean (~45°S), roughly 1,400 km south of Perth. Diverting north to Perth bends the track shoreward onto Australia’s west coast—adding only ~562 km (+5.1%) to the ~11,043 km direct arc.',
     flatPlaneExplanation:
       'On the North-Pole Azimuthal Flat Disk, the straight ruler chord from South Africa to Sydney cuts dramatically inward toward northern/equatorial latitudes, leaving Perth positioned well south-east of the straight line while the real ocean swell curve wraps outside.',
+    verdictFlatVsGlobe:
+      'On a Flat AE Disk, a straight line from South Africa to Sydney misses Perth to the north because southern oceans stretch outward, yet on a Globe the southern Great Circle bows deep south (~45°S) across open ocean so turning into Perth adds just 5.1%. "16 Emergency Landings" pairs QF64 with QF28 because Southern Hemisphere diversions highlight how flat-disk chords and ocean great circles part ways.',
+    howItHappenedSteps: [
+      'Departure: Qantas Boeing 747-400 QF64 departed Johannesburg (JNB) on the ~11,043 km Indian Ocean crossing to Sydney.',
+      'In-Flight Issue: After reporting a precautionary engineering issue mid-ocean, the crew requested immediate diversion clearance.',
+      'Diversion Landing: Pilots steered northeast to Perth Airport (PER) on Australia’s western coast (~8,313 km into the flight).',
+      'Deviation Reality: On the Globe, Perth is a minor +562 km coastal turn north from the deep-south oceanic arc; on an outer-ring flat chart, South Atlantic/Indian distances stretch outward.',
+    ],
     keyFacts: [
       'Direct JNB → SYD great-circle distance: 11,043 km (~12h 05m scheduled).',
       'Actual flown path JNB → PER (8,313 km) + PER → SYD (3,292 km) = 11,605 km (+5.1%).',
       'Often cited alongside QF28 in the "16 Emergency Landings" comparison of Southern Hemisphere diversion airports.',
     ],
     recommendedViewCenter: { lat: -32, lon: 95 },
-    raceSubRouteId: 'emergency-qantas-southern',
+    raceSubRouteId: 'emergency-qf64-perth',
   },
   {
     id: 'qf28-scl-chc-syd',
@@ -226,6 +236,14 @@ export const EMERGENCY_DIVERSION_CASES: EmergencyDiversionCase[] = [
       'Because Santiago (33°S, 71°W) and Sydney (34°S, 151°E) sit nearly 138° apart in the Southern Hemisphere, the spherical Great Circle arcs steeply south to ~55°S and brushes right beside New Zealand’s South Island. Diverting into Christchurch adds almost ZERO total distance (~5 km / +0.04%!).',
     flatPlaneExplanation:
       'On a Flat Azimuthal Disk centered on the North Pole, Santiago and Sydney lie near opposite sides of the outer southern ring—so a straight ruler line shoots right across the North Pole & Asia (>21,000 km!), completely diverging from the South Pacific track.',
+    verdictFlatVsGlobe:
+      'On a Globe, Santiago → Sydney sweeps south past Antarctica and grazes New Zealand, so landing in Christchurch adds just +5 km (0.04%). On a Flat AE Disk, the straight ruler chord shoots straight over the Arctic & North Pole—over 10,000 km longer and completely missing New Zealand and the South Pacific!',
+    howItHappenedSteps: [
+      'Departure: Qantas Boeing 747 QF28 left Santiago (SCL) heading west-southwest across the empty South Pacific toward Sydney (SYD).',
+      'Engineering Fault: Nearing New Zealand at ~9,233 km flown, an onboard engineering warning required an urgent landing.',
+      'Christchurch Touchdown: QF28 diverted into Christchurch (CHC) with fire crews standing by—sitting almost directly on the 55°S globe arc.',
+      'Globe vs Flat Conflict: If the Earth were a North-Pole flat disk, a straight Santiago–Sydney chord would fly over the Arctic, making a New Zealand stop ~11,000 km off-course!',
+    ],
     keyFacts: [
       'Direct SCL → SYD great-circle distance: 11,354 km (~14h 15m flight time).',
       'Actual flown path SCL → CHC (9,233 km) + CHC → SYD (2,126 km) = 11,359 km (+5 km).',
@@ -281,6 +299,14 @@ export const EMERGENCY_DIVERSION_CASES: EmergencyDiversionCase[] = [
       'On a sphere, San Francisco (122°W) and Dubai (55°E) are separated by 177° of longitude—nearly opposite meridians—so the Great Circle climbs straight over the High Arctic (~77°N near Svalbard) before descending through Western Russia into Dubai.',
     flatPlaneExplanation:
       'Because the Azimuthal Equidistant Flat Disk is centered on the North Pole, any pair of northern cities nearly 180° apart forms a straight ruler chord passing close to the center—putting Moscow very close to the SFO–DXB straight line.',
+    verdictFlatVsGlobe:
+      'On a Flat Disk, drawing a straight ruler line from San Francisco to Dubai runs right beside Moscow, which looks baffling only on a flat Mercator wall map. On a Globe, 122°W to 55°E is 177° apart over the top, so the polar Great Circle ALSO flies across the High Arctic and Russia ("no problem on the globe").',
+    howItHappenedSteps: [
+      'Corridor Geometry: San Francisco (122°W) and Dubai (55°E) lie almost 180° opposite in northern longitude.',
+      'Arctic Crossing: Rather than flying east across the Atlantic and Europe (as flat Mercator maps imply), jets fly north past Greenland and Svalbard.',
+      'Moscow Alignment: Descending southward into Eurasia places Moscow Sheremetyevo (SVO) nearly underneath both the Globe arc and the AE Flat Disk chord (+147 km total).',
+      'Key Insight: Flat AE chords and Globe arcs AGREE closely around the North Pole—only Southern Hemisphere chords (like QF28) diverge drastically.',
+    ],
     keyFacts: [
       'Direct SFO → DXB great circle: 13,040 km crossing ~77°N Arctic latitudes.',
       'Route via Moscow: SFO → SVO (9,465 km) + SVO → DXB (3,722 km) = 13,187 km (+1.1%).',
@@ -336,6 +362,14 @@ export const EMERGENCY_DIVERSION_CASES: EmergencyDiversionCase[] = [
       'The spherical Great Circle from Taipei (25°N, 121°E) to Los Angeles (34°N, 118°W) does NOT cross Hawaii (21°N); it curves north past Japan, Kamchatka, and the Aleutian Islands at ~53°N. Anchorage (61°N) sits just ~900 km north of mid-route, adding only ~360 km (+3.3%) overall.',
     flatPlaneExplanation:
       'On the Flat Azimuthal Disk, the straight ruler chord connecting Taipei and Los Angeles slices northward across the Bering Sea and passes very close to Alaska (~350 km off the straight chord), explaining why Anchorage aligns naturally with trans-Pacific flights.',
+    verdictFlatVsGlobe:
+      'On a Flat AE Disk, a straight line from Taiwan to Los Angeles cuts straight through Alaska, making Anchorage look like an obvious midpoint whereas flat school Mercator maps put Hawaii in the middle. On a Globe, the curved northern Great Circle ALSO arcs up past the Aleutians (~53°N) so diverting into Anchorage adds only +3.3% (1,000 km shorter than going via Honolulu!).',
+    howItHappenedSteps: [
+      'Departure: China Airlines CI-008 took off from Taipei (TPE) heading northeast along Japan and the Kuril–Aleutian corridor toward LAX.',
+      'Mid-Flight Delivery: Roughly 6 hours into the crossing over the North Pacific, a pregnant passenger went into labor and delivered a baby girl at 30,000 ft.',
+      'Diversion to Alaska: Rather than turning south across empty ocean toward Hawaii, pilots diverted north into Ted Stevens Anchorage Airport (ANC).',
+      'Geometric Takeaway: Both the Globe northern arc and the North-Pole Flat Disk chord pull Taipei–LA north near Alaska—confusing only when viewed on a flat rectangular Mercator chart.',
+    ],
     keyFacts: [
       'Direct TPE → LAX great circle: 10,930 km passing near the Aleutian chain (~53°N).',
       'Actual flown path TPE → ANC (7,525 km) + ANC → LAX (3,765 km) = 11,290 km (+3.3%).',
@@ -391,6 +425,14 @@ export const EMERGENCY_DIVERSION_CASES: EmergencyDiversionCase[] = [
       'Paris (49°N) to Los Angeles (34°N) follows a polar Great Circle arching up over southern Greenland (~64°N) and northern Hudson Bay. Goose Bay (53°N, 60°W) sits directly southwest of southern Greenland, adding only ~345 km (+3.8%) to the total route.',
     flatPlaneExplanation:
       'On the Azimuthal Flat Disk, Paris → LA draws an almost straight trans-Atlantic chord passing near southern Greenland and eastern Labrador, placing Goose Bay very close to the planned corridor.',
+    verdictFlatVsGlobe:
+      'On the Flat AE Disk, the straight line from Paris to Los Angeles cuts right past southern Greenland and Labrador—where Goose Bay sits directly along the line. Because this northern track stays around the North Pole, the Globe Great Circle matches that sub-Arctic path (+3.8% detour), even though a rectangular Mercator chart makes Greenland look way off-route.',
+    howItHappenedSteps: [
+      'Departure: Air France A380 AF066 departed Paris CDG carrying 520 people on a polar arc toward Los Angeles.',
+      'Engine Explosion: Over southern Greenland at 37,000 ft, outboard engine #4 suffered an uncontained fan-hub failure and tore off its cowling.',
+      'Drift-Down to Labrador: Crew shut down the damaged engine and descended southwest to the nearest heavy-jet runway—Goose Bay (YYR) in Canada.',
+      'Why It Aligns: Both Globe polar geometry and North-Pole Flat Disk geometry route Paris–LA across Greenland instead of mid-Atlantic.',
+    ],
     keyFacts: [
       'Direct CDG → LAX great circle: 9,104 km arching up to ~64°N over Greenland.',
       'Actual path CDG → YYR (4,117 km) + YYR → LAX (5,332 km) = 9,449 km (+3.8%).',
@@ -445,6 +487,14 @@ export const EMERGENCY_DIVERSION_CASES: EmergencyDiversionCase[] = [
       'London (51°N) to Singapore (1°N) tracks diagonally southeast across Central Europe, the Black/Caspian corridor, northern India, and Myanmar. Bangkok (14°N, 101°E) sits right near the Bay of Bengal exit—adding only ~244 km (+2.2%) to the 10,874 km great circle.',
     flatPlaneExplanation:
       'Because the entire route moves steadily outward from mid-northern latitudes toward the Equator, the Flat Disk line curves mildly eastward relative to the Great Circle, still keeping Bangkok tightly aligned with the Southeast Asian approach.',
+    verdictFlatVsGlobe:
+      'Heading almost radially outward from London (51°N) toward equatorial Singapore (1°N), the Flat AE chord bends slightly eastward over China/Indochina while the Globe Great Circle tracks southwest of the Himalayas over Myanmar. Both paths funnel straight past Bangkok (+1.3% detour), making Suvarnabhumi the natural widebody medical diversion.',
+    howItHappenedSteps: [
+      'Departure: Singapore Airlines SQ321 left London Heathrow southeast-bound across Europe, the Caucasus, and northern India toward Singapore.',
+      'Turbulence Encounter: Roughly 10 hours in at 37,000 ft over Myanmar’s Irrawaddy Basin, severe convective turbulence struck the cabin.',
+      'Bangkok Diversion: Pilots declared a medical emergency and diverted slightly east into Bangkok Suvarnabhumi (BKK), adding just 144 km total.',
+      'Route Difference: On the Flat Disk, the straight radial-spiral chord bends slightly north-east over Central Asia/Tibet compared to the Globe arc.',
+    ],
     keyFacts: [
       'Direct LHR → SIN great circle: 10,874 km.',
       'Actual flown path LHR → BKK (9,586 km) + BKK → SIN (1,432 km) = 11,018 km (+1.3%).',

@@ -620,6 +620,10 @@ export interface EngineSnapshot {
   lunarAgeDays: number;
   lunarElongDeg: number;
   sunMoonSepDeg: number;
+  lunarEclipseKind: 'none' | 'penumbral' | 'partial' | 'total';
+  lunarEclipseIntensity: number;
+  lunarEclipseLabel: string;
+  moonParallacticDeg: number;
   obsLat: number;
   obsLon: number;
   obsGroundAlt: number;

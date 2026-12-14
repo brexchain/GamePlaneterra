@@ -76,6 +76,7 @@ import {
   OMEGA_MOON_REL_DEG_PER_DAY,
   phaseName,
   PLANE_W,
+  planeXYToLonLat,
   RAD_DEG,
   sphDir,
   SUN_DIST,
@@ -92,6 +93,11 @@ import { buildHistoricalMapTexture } from './historicalMaps';
 import { createIssSystem, IssSystem } from './issOrbit';
 import { createLeuchtturm, LeuchtturmHandle } from './lighthouse';
 import { createMagneticSystem, MagneticSystem } from './magnetism';
+import {
+  computeLunarEclipseState,
+  computeLunarParallacticAngleDeg,
+  getLunarSurfaceTexture,
+} from './moonSurface';
 import { createRaceSystem, RaceSystem } from './raceGame';
 import { createSubseaCableSystem, SubseaCableSystem } from './subseaCables';
 import { createWeatherSystem, WeatherSystem } from './weatherClouds';
@@ -867,6 +873,8 @@ export class EarthEngine {
   private _v3f = new THREE.Vector3();
   private _v3g = new THREE.Vector3();
   private _q1 = new THREE.Quaternion();
+  private _q2 = new THREE.Quaternion();
+  private _m4 = new THREE.Matrix4();
   private _sph = new THREE.Spherical();
   private _up = new THREE.Vector3(0, 1, 0);
   private _sunPos = new THREE.Vector3();
@@ -912,7 +920,7 @@ export class EarthEngine {
       uniforms: this.skyUniforms,
       side: THREE.BackSide,
       depthWrite: false,
-      depthTest: false,
+      depthTest: true,
       transparent: true,
       fog: false,
       vertexShader: `
@@ -1129,30 +1137,83 @@ export class EarthEngine {
     this.sunGlow.scale.set(190, 190, 1);
     this.sun.add(this.sunGlow);
 
+    const lunarTex = getLunarSurfaceTexture().texture;
     this.moon = new THREE.Mesh(
-      new THREE.SphereGeometry(11, 24, 16),
+      new THREE.SphereGeometry(11, 48, 32),
       new THREE.ShaderMaterial({
         uniforms: {
           uS: { value: 1 },
           uE: { value: 3 },
           uG: { value: 0 },
           uL: { value: new THREE.Vector3(0, 0, 1) },
+          uMap: { value: lunarTex },
+          uEclipseActive: { value: 0 },
+          uEclipseInt: { value: 0 },
+          uUmbraOff: { value: new THREE.Vector2(0, 0) },
         },
-        vertexShader:
-          'varying vec3 vN, vW; void main() { vN = normalize(normalMatrix * normal); vW = normalize(mat3(modelMatrix) * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-        fragmentShader:
-          'uniform float uS, uE, uG; uniform vec3 uL; varying vec3 vN, vW; void main() { vec3 L = vec3(uS * sin(uE), 0.0, -cos(uE)); float d = uG > 0.5 ? max(dot(normalize(vW), normalize(uL)), 0.0) : max(dot(normalize(vN), normalize(L)), 0.0); gl_FragColor = vec4(mix(vec3(0.07, 0.08, 0.13), vec3(0.95, 0.95, 0.88), smoothstep(0.0, 0.25, d)), 1.0); }',
+        vertexShader: `
+          varying vec2 vUv;
+          varying vec3 vN, vW, vLocalPos;
+          void main() {
+            vUv = uv;
+            vLocalPos = normalize(position);
+            vN = normalize(normalMatrix * normal);
+            vW = normalize(mat3(modelMatrix) * normal);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform float uS, uE, uG, uEclipseActive, uEclipseInt;
+          uniform vec3 uL;
+          uniform vec2 uUmbraOff;
+          uniform sampler2D uMap;
+          varying vec2 vUv;
+          varying vec3 vN, vW, vLocalPos;
+          void main() {
+            vec3 surf = texture2D(uMap, vUv).rgb;
+            vec3 L = vec3(uS * sin(uE), 0.0, -cos(uE));
+            float rawD = uG > 0.5
+              ? dot(normalize(vW), normalize(uL))
+              : dot(normalize(vN), normalize(L));
+            float d = max(rawD, 0.0);
+            float litMask = smoothstep(-0.02, 0.22, rawD);
+            float fullLift = pow(max(d, 0.01), 0.44);
+            float phaseBright = litMask * (0.64 + 0.56 * fullLift);
+
+            vec3 earthshine = surf * vec3(0.09, 0.11, 0.17);
+            vec3 sunlit = surf * vec3(1.06, 0.93, 0.58) * phaseBright;
+            vec3 col = earthshine + sunlit;
+
+            if (uEclipseActive > 0.5 && litMask > 0.02) {
+              float uDist = length(vLocalPos.xy - uUmbraOff);
+              float umbraMask = 1.0 - smoothstep(2.55, 3.35, uDist);
+              float penumbraMask = 1.0 - smoothstep(3.2, 4.7, uDist);
+              float coreDark = clamp(uDist / 2.95, 0.28, 1.0);
+              vec3 bloodCol = surf * vec3(
+                0.64 + 0.58 * coreDark,
+                0.11 + 0.20 * coreDark * coreDark,
+                0.04 + 0.06 * coreDark
+              );
+              col = mix(col, col * vec3(0.72, 0.62, 0.50), penumbraMask * 0.55);
+              float umbraBlend = umbraMask * min(1.0, 0.65 + 0.35 * uEclipseInt);
+              col = mix(col, bloodCol, umbraBlend);
+            }
+
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `,
       })
     );
     this.moonGlow = new THREE.Sprite(
       new THREE.SpriteMaterial({
-        map: createGlowTexture('rgba(200,220,255,1)'),
+        map: createGlowTexture('rgba(255,226,130,1)'),
+        color: 0xffe282,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
-        opacity: 0.5,
+        opacity: 0.45,
       })
     );
-    this.moonGlow.scale.set(80, 80, 1);
+    this.moonGlow.scale.set(76, 76, 1);
     this.moon.add(this.moonGlow);
 
     const mkLine = (n: number, c: number) => {
@@ -1829,7 +1890,9 @@ export class EarthEngine {
               // Swipe 2 fingers UP -> tilt toward horizon/sky (+phi); swipe DOWN -> top-down (-phi). Theta untouched!
               const minPhi = 0.015;
               const maxPhi =
-                this.gm > 0.5 || this.analemmaTiltUnlocked ? Math.PI * 0.95 : Math.PI * 0.482;
+                this.gm > 0.5 || (this.analemmaTiltUnlocked && this.controls.target.y > 40)
+                  ? Math.PI * 0.95
+                  : Math.PI * 0.488;
               this._sph.phi = THREE.MathUtils.clamp(this._sph.phi - mdy * 0.0052, minPhi, maxPhi);
             }
 
@@ -5281,18 +5344,18 @@ export class EarthEngine {
   }
 
   public setCameraTiltDeg(pitchDeg: number) {
-    const clampedPitch = THREE.MathUtils.clamp(pitchDeg, -89.5, 85);
+    const clampedPitch = THREE.MathUtils.clamp(pitchDeg, -89.5, 88.5);
     this.goal = null;
     if (this.ride) this.stopRide();
 
     if (this.localGroundState.active) {
-      this.pitch = THREE.MathUtils.clamp(clampedPitch * RAD_DEG, -1.46, 1.25);
+      this.pitch = THREE.MathUtils.clamp(clampedPitch * RAD_DEG, -1.46, 1.54);
       this.emitSnapshot();
       return;
     }
     if (this.eyeView) {
       this.eyeMorphBearingRad = null;
-      this.pitch = THREE.MathUtils.clamp(clampedPitch * RAD_DEG, -1.52, 1.52);
+      this.pitch = THREE.MathUtils.clamp(clampedPitch * RAD_DEG, -1.54, 1.545);
       this.emitSnapshot();
       return;
     }
@@ -5320,13 +5383,17 @@ export class EarthEngine {
 
     if (clampedPitch > -4) {
       this.analemmaTiltUnlocked = true;
-      if (this.gm <= 0.5 && this.camera.position.y < 12) {
-        this.camera.position.y = 12;
+      if (this.gm <= 0.5 && !this.isUnderside(this.flipDeg)) {
+        const minCamY = Math.max(2.0, this.effectiveH(this.obs.ground) * this.uniforms.uHS.value + 1.8);
+        if (this.camera.position.y < minCamY) {
+          this.camera.position.y = minCamY;
+        }
       }
       this.controls.target.copy(this.camera.position).addScaledVector(desiredLook, dist);
     } else {
-      if (this.gm <= 0.5 && this.controls.target.y > 40) {
-        this.controls.target.y = 2;
+      if (this.gm <= 0.5) {
+        this.analemmaTiltUnlocked = false;
+        if (this.controls.target.y > 40) this.controls.target.y = 2;
       } else if (this.gm > 0.5) {
         const tgtLen = this.controls.target.distanceTo(new THREE.Vector3(0, this.gY, 0));
         const rGlobe = DISK_RAD / Math.PI;
@@ -7317,6 +7384,16 @@ export class EarthEngine {
       case 'eclipse-2026-lunar':
         this.goToEclipseById('lunar-2026-03-03');
         return;
+      case 'eclipse-2019-vienna-blood-moon':
+        this.focusMoonFromObserver({
+          utcIso: '2019-01-21T04:43:00Z',
+          lat: 48.21,
+          lon: 16.37,
+          placeLabel: 'Vienna',
+          fovDeg: 44,
+          lookAtSky: true,
+        });
+        return;
       case 'antarcticaGlobe':
         focusGlobeAntarctica(0.0, -89.8, 2835, 720, 85);
         this.activePresetLabel = 'Antarctica on the Globe';
@@ -7379,17 +7456,121 @@ export class EarthEngine {
     const snapA = astro(finalT);
     this.activePresetLabel = `Lunar Phase · ${phaseName(snapA.k, snapA.waxing)}`;
 
-    if (lookAtSky && !this.gTarget) {
-      this.toggleEyeView(true);
-      const ma = azAlt(g.lat, g.lon, snapA.mLat, snapA.mLon);
-      const dv = this.skyDir(ma.az, ma.alt);
-      this.yaw = Math.atan2(-dv.x, -dv.z);
-      this.pitch = Math.max(-1.4, Math.min(1.4, ma.alt * RAD_DEG));
+    if (lookAtSky) {
+      this.focusMoonFromObserver({ fovDeg: 48, lookAtSky: true });
+      return;
     } else if (this.eyeView) {
-      const ma = azAlt(g.lat, g.lon, snapA.mLat, snapA.mLon);
-      const dv = this.skyDir(ma.az, ma.alt);
-      this.yaw = Math.atan2(-dv.x, -dv.z);
-      this.pitch = Math.max(-1.4, Math.min(1.4, ma.alt * RAD_DEG));
+      this.disk.updateMatrixWorld();
+      gpos(snapA.mLon, snapA.mLat, HMOON, this._moonPos);
+      if (this.gm > 1e-4) {
+        const dm = sphDir(snapA.mLat, snapA.mLon, this._dm).applyQuaternion(this.disk.quaternion);
+        const sstep = (a0: number, b0: number, x: number) => {
+          const t = Math.max(0, Math.min(1, (x - a0) / (b0 - a0)));
+          return t * t * (3 - 2 * t);
+        };
+        const fm = sstep(0.55, 1, this.gm);
+        morphPos(((90 - snapA.mLat) / 180) * DISK_RAD, snapA.mLon, HMOON, this.gK, this.gY, this.moon.position);
+        this.moon.position.lerp(dm.clone().multiplyScalar(MOON_DIST), fm);
+      } else {
+        this.moon.position.copy(this._moonPos);
+      }
+      const targetWorld = this.moon.position.clone().applyMatrix4(this.disk.matrixWorld);
+      const npcWorld = this.getNpcWorldPos(this._v3d);
+      const dirToBody = targetWorld.sub(npcWorld);
+      if (dirToBody.lengthSq() > 1e-4) {
+        this.syncEyeYawPitchFromWorldDir(dirToBody.normalize());
+      }
+    }
+    this.emitSnapshot();
+  }
+
+  public focusMoonFromObserver(opts?: {
+    utcIso?: string;
+    lat?: number;
+    lon?: number;
+    placeLabel?: string;
+    fovDeg?: number;
+    lookAtSky?: boolean;
+  }) {
+    if (this.localGroundState.active) this.exitLocalGroundExplorer(true);
+    this.stopRide();
+    if (this.flightSystem.getStateSnapshot((lon, lat) => this.hAt(lon, lat)).cockpitView) {
+      this.toggleFlightCockpitView(false);
+    }
+    if (this.yachtSystem.getStateSnapshot().bowView) {
+      this.toggleYachtBowView(false);
+    }
+    if (this.issSystem.getSnapshot(this.simT).cockpitView) {
+      this.toggleIssCockpitView(false);
+    }
+    if (this.mode === 'magneticOnly') this.setMode('terrain');
+    this.animateFlipTo(0);
+    this.layers.sunMoon = true;
+    this.layers.dayNight = true;
+    this.uniforms.uDN.value = 1;
+    this.anaMode = false;
+    this.moonAnaMode = false;
+
+    if (opts?.utcIso) {
+      const parsed = Date.parse(opts.utcIso);
+      if (Number.isFinite(parsed)) {
+        this.simT = parsed;
+      }
+    }
+    this.speedValue = '1';
+    this.speed = 1;
+
+    if (opts?.lat !== undefined && opts?.lon !== undefined) {
+      this.setObserver(opts.lon, opts.lat, null, opts.placeLabel);
+    }
+
+    const a = astro(this.simT);
+    const ecl = computeLunarEclipseState(this.simT, a);
+    this.activeEclipseId =
+      ecl.active && ecl.kind !== 'none'
+        ? Math.abs(this.simT - Date.parse('2019-01-21T05:12:16Z')) < 12 * 36e5
+          ? 'lunar-2019-01-21'
+          : this.activeEclipseId
+        : null;
+    this.activePresetLabel =
+      ecl.active && ecl.kind !== 'none'
+        ? `${ecl.label} · ${this.obsWeather.placeName}`
+        : `Moon Observation · ${phaseName(a.k, a.waxing)}`;
+
+    if (opts?.lookAtSky !== false) {
+      const prevAgl = this.obs.agl;
+      if (!this.eyeView) {
+        this.toggleEyeView(true, true);
+        if (prevAgl <= 0 || opts?.utcIso?.startsWith('2019-01-21')) {
+          this.obs.agl = 0;
+          this.eyeZoom = 22;
+          this.applyObserver();
+        }
+      }
+      const targetFov = THREE.MathUtils.clamp(opts?.fovDeg ?? 44, 18, 64);
+      this.camera.fov = targetFov;
+      this.camera.updateProjectionMatrix();
+
+      this.disk.updateMatrixWorld();
+      gpos(a.mLon, a.mLat, HMOON, this._moonPos);
+      if (this.gm > 1e-4) {
+        const dm = sphDir(a.mLat, a.mLon, this._dm).applyQuaternion(this.disk.quaternion);
+        const sstep = (a0: number, b0: number, x: number) => {
+          const t = Math.max(0, Math.min(1, (x - a0) / (b0 - a0)));
+          return t * t * (3 - 2 * t);
+        };
+        const fm = sstep(0.55, 1, this.gm);
+        morphPos(((90 - a.mLat) / 180) * DISK_RAD, a.mLon, HMOON, this.gK, this.gY, this.moon.position);
+        this.moon.position.lerp(dm.clone().multiplyScalar(MOON_DIST), fm);
+      } else {
+        this.moon.position.copy(this._moonPos);
+      }
+      const targetWorld = this.moon.position.clone().applyMatrix4(this.disk.matrixWorld);
+      const npcWorld = this.getNpcWorldPos(this._v3d);
+      const dirToBody = targetWorld.sub(npcWorld);
+      if (dirToBody.lengthSq() > 1e-4) {
+        this.syncEyeYawPitchFromWorldDir(dirToBody.normalize());
+      }
     }
     this.emitSnapshot();
   }
@@ -7626,7 +7807,7 @@ export class EarthEngine {
 
         if (this.activeTouches.size === 0 && (Math.abs(this.lookYawVel) > 0.001 || Math.abs(this.lookPitchVel) > 0.001)) {
           this.yaw += this.lookYawVel * dt;
-          this.pitch = THREE.MathUtils.clamp(this.pitch + this.lookPitchVel * dt, -1.42, 1.25);
+          this.pitch = THREE.MathUtils.clamp(this.pitch + this.lookPitchVel * dt, -1.42, 1.54);
           const damp = Math.exp(-8.5 * dt);
           this.lookYawVel *= damp;
           this.lookPitchVel *= damp;
@@ -7699,7 +7880,7 @@ export class EarthEngine {
         this.camera.position.set(this.localPosX, groundY + eyeUnits + bob, this.localPosZ);
         this.camera.up.set(0, 1, 0);
 
-        const clampedPitch = THREE.MathUtils.clamp(this.pitch, -1.46, 1.25);
+        const clampedPitch = THREE.MathUtils.clamp(this.pitch, -1.46, 1.54);
         const cosP = Math.cos(clampedPitch);
         const lookX = -Math.sin(this.yaw) * cosP;
         const lookY = Math.sin(clampedPitch);
@@ -7837,8 +8018,13 @@ export class EarthEngine {
         (isMagOnly || this.layers.magRings) && this.gm < 0.001;
 
       this.rim.visible = this.gm < 0.001;
+      const undersidePre = this.isUnderside(this.flipDeg);
       this.controls.maxPolarAngle =
-        this.gm > 0.5 || this.analemmaTiltUnlocked ? Math.PI * 0.96 : Math.PI * 0.482;
+        this.gm > 0.5
+          ? Math.PI * 0.96
+          : !undersidePre && this.analemmaTiltUnlocked && this.controls.target.y > 40
+            ? Math.PI * 0.96
+            : Math.PI * 0.488;
       this.controls.minDistance = 8;
       this.controls.maxDistance = 90000;
 
@@ -8162,12 +8348,12 @@ export class EarthEngine {
           if (++this.goal.n > 110) this.goal = null;
         }
         this.controls.update();
-        // Fixed ground floor in flat disk mode (relaxed when Analemma skyward tilt is unlocked)
-        if (!onGlobe) {
+        // Fixed ground floor in flat disk mode (never go below plane of inertia when right-side up)
+        if (!onGlobe && !this.isUnderside(this.flipDeg)) {
           if (this.controls.target.y < -4) this.controls.target.y = -4;
           const minCamY = this.analemmaTiltUnlocked
             ? 1.8
-            : Math.max(1.5, this.controls.target.y + 1.0);
+            : Math.max(1.6, this.controls.target.y + 1.0);
           if (this.camera.position.y < minCamY) {
             this.camera.position.y = minCamY;
           }
@@ -8315,10 +8501,65 @@ export class EarthEngine {
           const baseWorld = this._v3.copy(this.leuchtturm.group.position).applyMatrix4(this.disk.matrixWorld);
           const anchorWorld = this._v3d.copy(baseWorld).addScaledVector(surfUp, 1.5);
 
+          // Keep eyeView camera strictly above the terrain & flat plane of inertia (y = 0)
+          // when tilting upward in Walk 0m / 1 km / 10 km / 35 km / ISS 400k views.
+          const isSeabedDive =
+            this.mode === 'bathymetry' &&
+            this.obs.ground < -100 &&
+            this.obs.agl > 0 &&
+            this.obs.agl <= 120;
+          const lockAboveSurface = !underside && !isSeabedDive;
+
+          const horizFwd = this._v3g
+            .copy(surfNorth)
+            .multiplyScalar(-Math.cos(this.yaw))
+            .addScaledVector(surfRight, -Math.sin(this.yaw));
+          if (horizFwd.lengthSq() < 1e-6) horizFwd.copy(surfNorth).multiplyScalar(-1);
+          else horizFwd.normalize();
+
+          const backoffPitch = lockAboveSurface && this.pitch > 0 ? 0 : this.pitch;
+          const cosBP = Math.cos(backoffPitch);
+          const backoffFwd = new THREE.Vector3()
+            .addScaledVector(horizFwd, cosBP)
+            .addScaledVector(surfUp, Math.sin(backoffPitch))
+            .normalize();
+          const overheadPull =
+            lockAboveSurface && this.pitch > 0.25
+              ? Math.max(0.22, Math.cos((this.pitch - 0.25) * 0.85))
+              : 1;
+          const effEyeZoom = this.eyeZoom * overheadPull;
+
           const camWorld = this._v3e
             .copy(anchorWorld)
-            .addScaledVector(lookFwd, -this.eyeZoom)
-            .addScaledVector(surfUp, Math.min(16, this.eyeZoom * 0.12));
+            .addScaledVector(backoffFwd, -effEyeZoom)
+            .addScaledVector(surfUp, Math.min(16, effEyeZoom * 0.12));
+
+          if (lockAboveSurface) {
+            this.invMatrix.copy(this.disk.matrixWorld).invert();
+            const camLocal = camWorld.clone().applyMatrix4(this.invMatrix);
+            if (this.gm < 0.5) {
+              const [cLon, cLat] = planeXYToLonLat(camLocal.x, -camLocal.z);
+              const camTerrainH =
+                Math.max(0, this.effectiveH(this.hAt(cLon, cLat))) * this.uniforms.uHS.value;
+              const minCamY = Math.max(1.6, camTerrainH + 1.35);
+              if (camLocal.y < minCamY) {
+                camLocal.y = minCamY;
+                camWorld.copy(camLocal).applyMatrix4(this.disk.matrixWorld);
+              }
+            } else {
+              const rGlobe = DISK_RAD / Math.PI;
+              const dyC = camLocal.y - this.gY;
+              const radNow = Math.hypot(camLocal.x, dyC, camLocal.z);
+              const minR = rGlobe + 1.35;
+              if (radNow < minR && radNow > 1e-4) {
+                const sFix = minR / radNow;
+                camLocal.x *= sFix;
+                camLocal.y = this.gY + dyC * sFix;
+                camLocal.z *= sFix;
+                camWorld.copy(camLocal).applyMatrix4(this.disk.matrixWorld);
+              }
+            }
+          }
 
           this.camera.position.copy(camWorld);
           this.camera.up.copy(surfUp);
@@ -8584,7 +8825,56 @@ export class EarthEngine {
       const moonMat = this.moon.material as THREE.ShaderMaterial;
       moonMat.uniforms.uE.value = a.e;
       moonMat.uniforms.uS.value = a.waxing ? 1 : -1;
-      this.moon.lookAt(this.camera.position);
+      const eclNow = computeLunarEclipseState(this.simT, a);
+      moonMat.uniforms.uEclipseActive.value = eclNow.active ? 1 : 0;
+      moonMat.uniforms.uEclipseInt.value = eclNow.intensity;
+      moonMat.uniforms.uUmbraOff.value.set(eclNow.umbraOffsetX, eclNow.umbraOffsetY);
+
+      const moonGlowMat = this.moonGlow.material as THREE.SpriteMaterial;
+      if (eclNow.active && eclNow.intensity > 0.3) {
+        const bMix = THREE.MathUtils.clamp((eclNow.intensity - 0.3) / 0.7, 0, 1);
+        moonGlowMat.color.setRGB(
+          THREE.MathUtils.lerp(1.0, 0.94, bMix),
+          THREE.MathUtils.lerp(0.89, 0.36, bMix),
+          THREE.MathUtils.lerp(0.51, 0.08, bMix)
+        );
+      } else {
+        moonGlowMat.color.setRGB(1.0, 0.89, 0.51);
+      }
+
+      // Orient the 3D Moon toward camera rotated dynamically by the NPC observer's parallactic angle
+      this.celestialPivot.updateMatrixWorld();
+      const gObsM = this.obsGeo();
+      const sObsM = ((90 - gObsM.lat) / 180) * DISK_RAD;
+      const obsZenithWorld = morphNormal(sObsM, gObsM.lon, this.gK, this._v3b)
+        .multiplyScalar(this.getSideSign())
+        .transformDirection(this.disk.matrixWorld)
+        .normalize();
+      const moonWorldPos = this.moon.getWorldPosition(this._v3);
+      const toCam = this._v3c.copy(this.camera.position).sub(moonWorldPos);
+      if (toCam.lengthSq() < 1e-6) toCam.set(0, 0, 1);
+      else toCam.normalize();
+
+      const parRad = computeLunarParallacticAngleDeg(gObsM.lat, gObsM.lon, a.mLat, a.mLon) * RAD_DEG;
+      const screenRight = this._v3d.crossVectors(obsZenithWorld, toCam);
+      if (screenRight.lengthSq() < 1e-5) {
+        screenRight.crossVectors(this.camera.up, toCam);
+      }
+      if (screenRight.lengthSq() < 1e-5) screenRight.set(1, 0, 0);
+      else screenRight.normalize();
+      const zenOrtho = this._v3e.crossVectors(toCam, screenRight).normalize();
+
+      const moonUp = this._v3f
+        .copy(zenOrtho)
+        .multiplyScalar(Math.cos(parRad))
+        .addScaledVector(screenRight, Math.sin(parRad))
+        .normalize();
+      const moonRight = this._v3g.crossVectors(moonUp, toCam).normalize();
+      const moonUpOrtho = zenOrtho.crossVectors(toCam, moonRight).normalize();
+      this._m4.makeBasis(moonRight, moonUpOrtho, toCam);
+      this._q1.setFromRotationMatrix(this._m4);
+      this._q2.setFromRotationMatrix(this.celestialPivot.matrixWorld).invert();
+      this.moon.quaternion.copy(this._q2).multiply(this._q1);
 
       if (this.ride && !this.eyeView) {
         this.disk.updateMatrixWorld();
@@ -9254,11 +9544,17 @@ export class EarthEngine {
     const sunFarGlowMat = this.sunFarGlow.material as THREE.SpriteMaterial;
     const starsMat = this.stars.material as THREE.PointsMaterial;
 
+    const eclGlobe = computeLunarEclipseState(this.simT, a);
     moonMat.uniforms.uG.value = this.gm > 0.6 ? 1 : 0;
+    const mGlowMat = this.moonGlow.material as THREE.SpriteMaterial;
+    const baseGlowOp = eclGlobe.active && eclGlobe.intensity > 0.35
+      ? 0.34 + 0.22 * eclGlobe.intensity
+      : 0.14 + 0.34 * a.k;
     if (this.gm <= 1e-4) {
       this.farG.visible = false;
       this.moon.scale.setScalar(1);
       this.moonGlow.visible = true;
+      mGlowMat.opacity = baseGlowOp;
       sunMat.opacity = 1;
       sunGlowMat.opacity = 1;
       return;
@@ -9282,7 +9578,8 @@ export class EarthEngine {
     morphPos(((90 - a.mLat) / 180) * DISK_RAD, a.mLon, HMOON, this.gK, this.gY, this.moon.position);
     this.moon.position.lerp(dm.clone().multiplyScalar(MOON_DIST), fm);
     this.moon.scale.setScalar(1 + (MOON_RADIUS / 11 - 1) * fm);
-    this.moonGlow.visible = this.gm < 0.5;
+    this.moonGlow.visible = true;
+    mGlowMat.opacity = THREE.MathUtils.lerp(baseGlowOp, baseGlowOp * 0.72, fm);
     moonMat.uniforms.uL.value.copy(ds);
 
     this.farG.visible = true;
@@ -9326,6 +9623,8 @@ export class EarthEngine {
     const auroraRange = getAuroraLatRange(this.auroraSystem.getIntensity());
     const vitD = computeVitaminDInfo(S.alt);
     const tropicState = computeAnalemmaTropicState(this.simT, a.sLat);
+    const eclState = computeLunarEclipseState(this.simT, a);
+    const moonParDeg = computeLunarParallacticAngleDeg(g.lat, g.lon, a.mLat, a.mLon);
 
     this.callbacks.onSnapshot({
       loaded: this.loaded,
@@ -9379,6 +9678,10 @@ export class EarthEngine {
       lunarAgeDays: a.lunarAgeDays,
       lunarElongDeg: a.elongDeg,
       sunMoonSepDeg: a.e / RAD_DEG,
+      lunarEclipseKind: eclState.kind,
+      lunarEclipseIntensity: eclState.intensity,
+      lunarEclipseLabel: eclState.label,
+      moonParallacticDeg: Math.round(moonParDeg * 10) / 10,
       obsLat: g.lat,
       obsLon: g.lon,
       obsGroundAlt: this.localGroundState.active && this.localStage.getPack()

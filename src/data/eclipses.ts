@@ -174,6 +174,20 @@ export const ECLIPSES: EclipseEntry[] = [
     summary: 'Longest 100% total lunar eclipse of the 21st century (micro-apogee Moon).',
   },
   {
+    id: 'lunar-2019-01-21',
+    kind: 'lunar',
+    era: 'historical',
+    title: '2019 Super Blood Wolf Moon Eclipse (Vienna)',
+    dateLabel: '2019-01-21 · 05:12 UTC',
+    utcIso: '2019-01-21T05:12:16Z',
+    lat: 48.21,
+    lon: 16.37,
+    region: 'Vienna, Europe · Atlantic & Americas',
+    duration: '1h 02m totality (04:41–05:43 UTC)',
+    summary:
+      'Supermoon perigee Blood Moon photographed over Vienna before dawn; deep copper umbra crossed Tycho & Plato.',
+  },
+  {
     id: 'lunar-2022-11-08',
     kind: 'lunar',
     era: 'historical',

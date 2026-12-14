@@ -85,6 +85,7 @@ import {
   WasdTarget,
 } from '../types/earth';
 import { LighthouseIcon } from './LighthouseIcon';
+import { LunarEyepiecePanel } from './LunarEyepiecePanel';
 import { Steuerungskugel } from './Steuerungskugel';
 import { CelestialMotionKind } from './SunTravelBar';
 
@@ -188,6 +189,15 @@ interface IosBottomDockProps {
   onSetAnalemmaEarthSpinDeg: (deg: number) => void;
   onSetAnalemmaEarthSpinAuto: (enabled: boolean) => void;
   onViewConstellationHemisphere: (hemi: 'north' | 'south') => void;
+  onJumpLunarPhase: (targetElongDeg: number, offsetDays?: number, lookAtSky?: boolean) => void;
+  onFocusMoonSky: (opts?: {
+    utcIso?: string;
+    lat?: number;
+    lon?: number;
+    placeLabel?: string;
+    fovDeg?: number;
+    lookAtSky?: boolean;
+  }) => void;
   onNudgeWasd: (code: 'KeyW' | 'KeyA' | 'KeyS' | 'KeyD', fast?: boolean) => void;
   onVirtualKey: (code: string, down: boolean) => void;
   onSetZoomDistance: (dist: number) => void;
@@ -387,6 +397,8 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
   onSetAnalemmaEarthSpinDeg,
   onSetAnalemmaEarthSpinAuto,
   onViewConstellationHemisphere,
+  onJumpLunarPhase,
+  onFocusMoonSky,
   onNudgeWasd,
   onVirtualKey,
   onSetZoomDistance,
@@ -2898,6 +2910,16 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                     <span className="hidden sm:inline text-[9.5px] text-amber-200/85">(Crux · α Cen)</span>
                   </button>
                 </div>
+
+                {/* Live Moon Phase, Tycho/Plato Craters, NPC Parallactic Rotation & 2019 Vienna Blood Moon */}
+                <div className="pt-2">
+                  <LunarEyepiecePanel
+                    snap={snap}
+                    compact
+                    onJumpLunarPhase={onJumpLunarPhase}
+                    onFocusMoonSky={onFocusMoonSky}
+                  />
+                </div>
               </>
             )}
 
@@ -3928,8 +3950,9 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                     {(
                       [
                         ['emergency-16-world-tour', '16 Emergency Landings Plane (Below Road)', 'emergency-flights'],
-                        ['emergency-sfo-moscow-dubai', 'SFO → Moscow → Dubai Plane', 'emergency-flights'],
-                        ['emergency-qantas-southern', 'Qantas JNB→Perth→SYD→CHC→SCL', 'emergency-flights'],
+                        ['emergency-sfo-moscow-dubai', 'EK226: SFO → Moscow → Dubai', 'emergency-flights'],
+                        ['emergency-qf64-perth', 'QF64: JNB → Perth → SYD', 'emergency-flights'],
+                        ['emergency-qantas-southern', 'QF28: SCL → Christchurch → SYD', 'emergency-flights'],
                         ['pyramid-global-tour', 'Pyramids World Race (Japan→Giza→Americas)', 'pyramid-circuit'],
                         ['pyramid-underwater-express', 'Underwater Pyramids 95s', 'pyramid-circuit'],
                         ['10-wonders-grand', '10 Wonders 3m Bus (10m Seabed)', 'history-wonders'],

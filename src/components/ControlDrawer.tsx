@@ -95,6 +95,7 @@ import {
   WasdTarget,
 } from '../types/earth';
 import { BottomNavTab } from './IosBottomDock';
+import { LunarEyepiecePanel } from './LunarEyepiecePanel';
 import { NasaLidarScanCard } from './NasaLidarScanCard';
 import { PWAInstallButton } from './PWAInstallButton';
 import { Steuerungskugel } from './Steuerungskugel';
@@ -206,6 +207,14 @@ interface ControlDrawerProps {
   onApplyPreset: (presetId: string) => void;
   onSelectEclipse: (eclipse: EclipseEntry) => void;
   onJumpLunarPhase: (targetElongDeg: number, offsetDays?: number, lookAtSky?: boolean) => void;
+  onFocusMoonSky: (opts?: {
+    utcIso?: string;
+    lat?: number;
+    lon?: number;
+    placeLabel?: string;
+    fovDeg?: number;
+    lookAtSky?: boolean;
+  }) => void;
   onSetMode: (mode: TerrainMode) => void;
   onSetMagnetismEnabled: (enabled: boolean) => void;
   onSetMagneticPreset: (preset: MagneticPresetId) => void;
@@ -359,6 +368,7 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
   onApplyPreset,
   onSelectEclipse,
   onJumpLunarPhase,
+  onFocusMoonSky,
   onSetMode,
   onSetMagnetismEnabled,
   onSetMagneticPreset,
@@ -3362,6 +3372,13 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
         </div>
       ) : activeTab === 'lunar' ? (
         <div className="overflow-y-auto drawer-scroll px-3.5 py-3 space-y-3.5 text-xs">
+          {/* Interactive Golden Sunlit Moon Eyepiece, Tycho/Plato Craters, Blood Moon & NPC Parallactic Rotation */}
+          <LunarEyepiecePanel
+            snap={snap}
+            onJumpLunarPhase={onJumpLunarPhase}
+            onFocusMoonSky={onFocusMoonSky}
+          />
+
           {/* Live Lunar Cycle Card */}
           <div className="p-2.5 rounded-lg bg-slate-900/90 border border-slate-600/40 space-y-2">
             <div className="flex items-center justify-between gap-2">
@@ -3525,6 +3542,24 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
             <div className="text-[10px] text-slate-400">
               Solar totality near 0° separation · Lunar totality near 180°. Select any event below to jump to exact UTC peak totality.
             </div>
+            <button
+              type="button"
+              onClick={(e) => {
+                onFocusMoonSky({
+                  utcIso: '2019-01-21T04:43:00Z',
+                  lat: 48.21,
+                  lon: 16.37,
+                  placeLabel: 'Vienna',
+                  fovDeg: 30,
+                  lookAtSky: true,
+                });
+                blurOnDone(e);
+              }}
+              className="mt-1.5 w-full py-1.5 px-2.5 rounded-lg bg-orange-600/25 hover:bg-orange-500/35 border border-orange-400/75 text-orange-100 font-semibold text-[11px] cursor-pointer text-left flex items-center justify-between"
+            >
+              <span>2019-01-21 Super Blood Wolf Moon · Vienna (Sky View)</span>
+              <span className="font-mono-tabular text-[10px] text-orange-300">04:43 UTC</span>
+            </button>
           </div>
 
           {/* Kind Filter */}

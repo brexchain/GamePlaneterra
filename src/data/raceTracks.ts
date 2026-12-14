@@ -8,6 +8,7 @@ import {
   utcYearStartMs,
 } from '../engine/astronomy';
 import { ECLIPSES } from './eclipses';
+import { slerpLonLat } from './emergencyDiversions';
 import { SUBSEA_CABLES } from './subseaCables';
 import { WORLD_RECORD_YACHTS, computeYachtTotalKm } from './yachts';
 import {
@@ -2894,29 +2895,36 @@ const EMERGENCY_CORRIDOR_DEFS: Record<
 > = {
   'emergency-16-world-tour': {
     trackName: '16 Emergency Landings · World Diversions',
-    subRouteLabel: 'SFO → Moscow → Dubai → JNB → Perth → SYD → CHC → SCL → LAX → Anchorage → Bali',
-    dayRefLabel: 'Flying Below Overhead Sky-Road · Earth Visible Underneath',
-    targetSec: 150,
-    stopKeys: ['sfo', 'svo', 'dxb', 'jnb', 'per', 'syd', 'chc', 'scl', 'lax', 'anc', 'tpe', 'dps'],
+    subRouteLabel: 'SFO → SVO → DXB → JNB → PER → SYD → DPS → TPE → ANC → LAX → SCL → CHC → SYD',
+    dayRefLabel: 'True Direction Diversions · Flying Below Sky-Road',
+    targetSec: 165,
+    stopKeys: ['sfo', 'svo', 'dxb', 'jnb', 'per', 'syd', 'dps', 'tpe', 'anc', 'lax', 'scl', 'chc', 'syd'],
   },
   'emergency-sfo-moscow-dubai': {
-    trackName: 'SFO → Moscow → Dubai (Polar Straight Line)',
-    subRouteLabel: 'San Francisco → Arctic Chord → Moscow Emergency Stop → Dubai → Cairo',
-    dayRefLabel: 'Flat-Disk Straight Line Overhead · Plane Flying Below Road',
+    trackName: 'SFO → Moscow → Dubai (EK226 Polar Track)',
+    subRouteLabel: 'San Francisco → High Arctic → Moscow Emergency Stop → Dubai → Cairo',
+    dayRefLabel: 'Polar Great-Circle Corridor · Plane Flying Below Road',
     targetSec: 60,
     stopKeys: ['sfo', 'svo', 'dxb', 'cai'],
   },
   'emergency-qantas-southern': {
-    trackName: 'Qantas Diversions · Perth & Christchurch',
-    subRouteLabel: 'Johannesburg → Perth (QF64) → Sydney → Christchurch (QF28) → Santiago',
-    dayRefLabel: 'QF64 & QF28 Real Headlines · Flying Below Flight Path',
-    targetSec: 75,
-    stopKeys: ['jnb', 'per', 'syd', 'chc', 'scl'],
+    trackName: 'Qantas QF28 · Santiago → Christchurch → Sydney',
+    subRouteLabel: 'Santiago (SCL) → South Pacific → Christchurch (CHC) → Sydney (SYD)',
+    dayRefLabel: 'QF28 Actual Flown Direction · South Pacific Corridor',
+    targetSec: 55,
+    stopKeys: ['scl', 'chc', 'syd'],
+  },
+  'emergency-qf64-perth': {
+    trackName: 'Qantas QF64 · Johannesburg → Perth → Sydney',
+    subRouteLabel: 'Johannesburg (JNB) → Indian Ocean → Perth (PER) → Sydney (SYD)',
+    dayRefLabel: 'QF64 Actual Flown Direction · Flying Below Road',
+    targetSec: 55,
+    stopKeys: ['jnb', 'per', 'syd'],
   },
   'emergency-pacific-anchorage': {
-    trackName: 'Pacific Diversion · Bali → Anchorage → LAX',
+    trackName: 'China Airlines CI-008 · Bali → Taipei → Anchorage → LAX',
     subRouteLabel: 'Bali → Taipei → Anchorage Alaska Emergency Stop → San Francisco → Los Angeles',
-    dayRefLabel: '"16 Emergency Landings" Flagship Route · Below-Road View',
+    dayRefLabel: 'CI-008 Actual Flown Direction · Aleutian Polar Arc',
     targetSec: 65,
     stopKeys: ['dps', 'tpe', 'anc', 'sfo', 'lax'],
   },
@@ -2930,18 +2938,19 @@ function buildEmergencyFlightsSpec(subRouteId: string): RaceTrackSpec {
   const stops = def.stopKeys.map((k) => EMERGENCY_STOPS_CATALOG[k]);
 
   const waypoints: Array<[number, number]> = [];
+  const stopWpIndices: number[] = [];
   for (let i = 0; i < stops.length - 1; i++) {
+    stopWpIndices.push(waypoints.length);
     const a = stops[i];
     const b = stops[i + 1];
     const segKm = haversineKm(a.lat, a.lon, b.lat, b.lon);
-    const steps = Math.max(10, Math.round(segKm / 140));
+    const steps = Math.max(12, Math.round(segKm / 140));
     for (let s = 0; s < steps; s++) {
-      waypoints.push(
-        interpolatePlanarDiskLonLat(a.lon, a.lat, b.lon, b.lat, s / steps)
-      );
+      waypoints.push(slerpLonLat(a.lon, a.lat, b.lon, b.lat, s / steps));
     }
   }
   const lastStop = stops[stops.length - 1];
+  stopWpIndices.push(waypoints.length);
   waypoints.push([lastStop.lon, lastStop.lat]);
 
   const cumKm: number[] = [0];
@@ -2961,16 +2970,8 @@ function buildEmergencyFlightsSpec(subRouteId: string): RaceTrackSpec {
   const totalKm = Math.max(1000, Math.round(totalKmFloat));
 
   const checkpoints: RaceCheckpointDef[] = stops.map((st, idx) => {
-    let bestIdx = 0;
-    let bestDist = Infinity;
-    for (let j = 0; j < waypoints.length; j++) {
-      const d = haversineKm(st.lat, st.lon, waypoints[j][1], waypoints[j][0]);
-      if (d < bestDist) {
-        bestDist = d;
-        bestIdx = j;
-      }
-    }
-    const rawProg = cumKm[bestIdx] / Math.max(1, totalKmFloat);
+    const wpIdx = stopWpIndices[idx] ?? 0;
+    const rawProg = cumKm[wpIdx] / Math.max(1, totalKmFloat);
     return {
       id: `emg-${idx + 1}`,
       name: st.name,
@@ -3007,7 +3008,7 @@ function buildEmergencyFlightsSpec(subRouteId: string): RaceTrackSpec {
     flyBelowRoad: true,
     roadOffsetUnits: 26.0,
     belowRoadDropUnits: 9.5,
-    usePlanarDiskInterp: true,
+    usePlanarDiskInterp: false,
   };
 }
 
@@ -3106,37 +3107,44 @@ export const RACE_TRACK_METAS: RaceTrackMeta[] = [
     title: 'Impossible Emergency Flight Stops (16 Landings)',
     shortLabel: 'Emergency Stops',
     subtitle:
-      'Fly a widebody airliner BELOW the overhead flight-path road so Earth lies clear underneath—tracing San Francisco→Moscow→Dubai, JNB→Perth→Sydney, Santiago→Christchurch→Sydney & Bali→Anchorage→LA!',
-    surfaceNote: 'Jet plane below sky-road · Unobstructed Earth underneath · 4 routes',
+      'Fly a widebody airliner BELOW the sky-road in each flight’s TRUE flown direction: EK226 SFO→Moscow→Dubai, QF64 JNB→Perth→SYD, CI-008 Taipei→Anchorage→LAX & QF28 SCL→Christchurch→SYD!',
+    surfaceNote: 'Jet plane below sky-road · True flight directions · 5 routes',
     defaultSubRouteId: 'emergency-16-world-tour',
     subRoutes: [
       {
         id: 'emergency-16-world-tour',
-        label: '16 Emergency Landings World Tour (150s)',
-        subtitle: 'SFO → Moscow → Dubai → JNB → Perth → SYD → CHC → SCL → LAX → Anchorage → Bali',
-        lengthKm: 58400,
-        recordLabel: '150s · All Famous Diversions',
+        label: '16 Emergency Landings World Tour (165s)',
+        subtitle: 'SFO→SVO→DXB → JNB→PER→SYD → DPS→TPE→ANC→LAX → SCL→CHC→SYD (True Direction)',
+        lengthKm: 64200,
+        recordLabel: '165s · All Real Diversions',
       },
       {
         id: 'emergency-sfo-moscow-dubai',
-        label: 'SFO → Moscow → Dubai (Flat-Disk Polar Line, 60s)',
-        subtitle: 'Emirates EK226 straight Arctic chord: San Francisco → Moscow → Dubai → Cairo',
+        label: 'EK226: SFO → Moscow → Dubai (60s)',
+        subtitle: 'Arctic polar chord: San Francisco → Moscow → Dubai → Cairo',
         lengthKm: 13800,
-        recordLabel: '60s · Polar Chord Line',
+        recordLabel: '60s · Polar Corridor',
+      },
+      {
+        id: 'emergency-qf64-perth',
+        label: 'Qantas QF64: JNB → Perth → Sydney (55s)',
+        subtitle: '2018 Indian Ocean diversion into Perth along Australia’s west coast',
+        lengthKm: 11605,
+        recordLabel: '55s · QF64 Perth Stop',
       },
       {
         id: 'emergency-qantas-southern',
-        label: 'Qantas Headlines: JNB → Perth → SYD → Christchurch → SCL (75s)',
-        subtitle: 'Both Qantas emergency diversions: Perth (QF64) & Christchurch (QF28)',
-        lengthKm: 22400,
-        recordLabel: '75s · Southern Diversions',
+        label: 'Qantas QF28: Santiago → Christchurch → Sydney (55s)',
+        subtitle: '2019 South Pacific diversion into New Zealand (+5 km globe arc)',
+        lengthKm: 11359,
+        recordLabel: '55s · QF28 South Pacific',
       },
       {
         id: 'emergency-pacific-anchorage',
-        label: 'Pacific Classic: Bali → Taipei → Anchorage → LA (65s)',
-        subtitle: 'China Airlines CI-008 emergency birth stop in Alaska along flat-disk chord',
+        label: 'China Airlines CI-008: Bali → Taipei → Anchorage → LAX (65s)',
+        subtitle: '2015 emergency birth stop in Alaska along northern Pacific arc',
         lengthKm: 17600,
-        recordLabel: '65s · Trans-Pacific Stop',
+        recordLabel: '65s · CI-008 Alaska Stop',
       },
     ],
   },

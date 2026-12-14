@@ -78,6 +78,10 @@ const INITIAL_SNAPSHOT: EngineSnapshot = {
   lunarAgeDays: 0,
   lunarElongDeg: 0,
   sunMoonSepDeg: 90,
+  lunarEclipseKind: 'none',
+  lunarEclipseIntensity: 0,
+  lunarEclipseLabel: 'New moon',
+  moonParallacticDeg: 0,
   obsLat: 14.95,
   obsLon: -24.35,
   obsGroundAlt: 2829,
@@ -898,6 +902,7 @@ export default function App() {
         onJumpLunarPhase={(elongDeg, offsetDays, lookAtSky) =>
           engineRef.current?.jumpToLunarPhase(elongDeg, offsetDays, lookAtSky)
         }
+        onFocusMoonSky={(opts) => engineRef.current?.focusMoonFromObserver(opts)}
         onSetMode={handleToggleMode}
         onSetMagnetismEnabled={(en) => engineRef.current?.setMagnetismEnabled(en)}
         onSetMagneticPreset={(p) => engineRef.current?.setMagneticPreset(p)}
@@ -1099,6 +1104,10 @@ export default function App() {
         onSetAnalemmaEarthSpinDeg={(deg) => engineRef.current?.setAnalemmaEarthSpinDeg(deg)}
         onSetAnalemmaEarthSpinAuto={(en) => engineRef.current?.setAnalemmaEarthSpinAuto(en)}
         onViewConstellationHemisphere={(h) => engineRef.current?.viewConstellationHemisphere(h)}
+        onJumpLunarPhase={(elongDeg, offsetDays, lookAtSky) =>
+          engineRef.current?.jumpToLunarPhase(elongDeg, offsetDays, lookAtSky)
+        }
+        onFocusMoonSky={(opts) => engineRef.current?.focusMoonFromObserver(opts)}
         onNudgeWasd={(code, fast) => engineRef.current?.nudgeWasd(code, fast)}
         onVirtualKey={(code, down) => engineRef.current?.setVirtualKey(code, down)}
         onSetZoomDistance={(d) => engineRef.current?.setCameraZoomDistance(d)}

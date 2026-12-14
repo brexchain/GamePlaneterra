@@ -441,6 +441,12 @@ export const PRESETS: PresetDefinition[] = [
     subtitle: 'Mar 3 2026 · 100% Blood Moon Pacific',
     group: 'eclipse',
   },
+  {
+    id: 'eclipse-2019-vienna-blood-moon',
+    label: '2019 Super Blood Wolf Moon (Vienna)',
+    subtitle: 'Jan 21 2019 · 04:43 UTC · Copper totality & lunar craters',
+    group: 'eclipse',
+  },
   // Antarctica Topography & Globe Views
   {
     id: 'antarcticaGlobe',
