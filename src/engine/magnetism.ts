@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CernMagneticMode, MagneticFlowMode, MagneticPresetId } from '../types/earth';
+import { KOBAYASHI_N1_RING_R, KOBAYASHI_OUTER_RING_R } from '../data/kobayashiLands';
 import { DISK_RAD } from './astronomy';
 
 const A1 = DISK_RAD;
@@ -470,6 +471,20 @@ function fieldVecTwoRing(r: number, y: number): [number, number] {
   const p = loopB(A1, 480, r, y);
   const q = loopB(A2, 160, r, y);
   return [p[0] + KQ * q[0], p[1] + KQ * q[1]];
+}
+
+const K_KOBAYASHI_OUTER =
+  -(loopB(A1, 320, KOBAYASHI_N1_RING_R, 0)[1] + KQ * loopB(A2, 120, KOBAYASHI_N1_RING_R, 0)[1]) /
+  loopB(KOBAYASHI_OUTER_RING_R, 360, KOBAYASHI_N1_RING_R, 0)[1];
+
+function fieldVecKobayashiOuterRing(r: number, y: number): [number, number] {
+  const pCore = loopB(A2, 120, r, y);
+  const pAnt = loopB(A1, 320, r, y);
+  const pOuter = loopB(KOBAYASHI_OUTER_RING_R, 360, r, y);
+  return [
+    pAnt[0] + KQ * pCore[0] + K_KOBAYASHI_OUTER * pOuter[0],
+    pAnt[1] + KQ * pCore[1] + K_KOBAYASHI_OUTER * pOuter[1],
+  ];
 }
 
 function fieldVecEquatorRing(r: number, y: number): [number, number] {
@@ -1428,6 +1443,7 @@ export function createMagneticSystem(): MagneticSystem {
     planeOfInertia: new THREE.Group(),
     birkelandHelix: new THREE.Group(),
     doubleTorusCell: new THREE.Group(),
+    kobayashiOuterRing: new THREE.Group(),
   };
   Object.values(ringSubGroups).forEach((g) => ringGroup.add(g));
 
@@ -1507,6 +1523,13 @@ export function createMagneticSystem(): MagneticSystem {
   addTorusTo(ringSubGroups.doubleTorusCell, FERRO_INNER_R, 2.6, 0xf87171, 0.92);
   addTorusTo(ringSubGroups.doubleTorusCell, FERRO_MID_R, 3.0, 0x38bdf8, 0.9);
   addTorusTo(ringSubGroups.doubleTorusCell, FERRO_RIM_R, 3.8, 0xf87171, 0.92);
+
+  // Preset 7: Kobayashi Outer 32-Lands Ring (Antarctic ring fields reaching outward to r = 2320)
+  addTorusTo(ringSubGroups.kobayashiOuterRing, A2, 2.4, 0x38bdf8, 0.96);
+  addTorusTo(ringSubGroups.kobayashiOuterRing, REQ, 1.0, 0xe2e8f0, 0.52);
+  addTorusTo(ringSubGroups.kobayashiOuterRing, A1 + 4, 4.4, 0x2dd4bf, 0.94);
+  addTorusTo(ringSubGroups.kobayashiOuterRing, KOBAYASHI_N1_RING_R, 1.5, 0xa78bfa, 0.65);
+  addTorusTo(ringSubGroups.kobayashiOuterRing, KOBAYASHI_OUTER_RING_R + 4, 6.0, 0xfacc15, 0.94);
 
   const getBundleForPreset = (preset: MagneticPresetId): MagneticBundle => {
     const existing = cachedBundles[preset];
@@ -1637,6 +1660,41 @@ export function createMagneticSystem(): MagneticSystem {
       );
     } else if (preset === 'birkelandHelix') {
       built = buildBirkelandHelixBundle();
+    } else if (preset === 'kobayashiOuterRing') {
+      const seeds: Array<[number, number]> = [
+        [10, 0],
+        [28, 0],
+        [110, 0],
+        [240, 0],
+        [430, 0],
+        [620, 0],
+        [840, 0],
+        [940, 0],
+        // Outward-reaching Antarctic ring lines arching across the 32 lands (r = 1000..2320)
+        ...geoSeries(65, 1180, 9).map((d): [number, number] => [A1 + d, 0]),
+        // Outer Kobayashi containment ring external return arches (r > 2320)
+        [KOBAYASHI_OUTER_RING_R - 140, 0],
+        [KOBAYASHI_OUTER_RING_R + 95, 0],
+        [KOBAYASHI_OUTER_RING_R + 240, 0],
+        [KOBAYASHI_OUTER_RING_R + 440, 0],
+      ];
+      built = buildAxisymmetricMagneticBundle(
+        fieldVecKobayashiOuterRing,
+        seeds,
+        (r, y) =>
+          Math.min(
+            Math.hypot(r - A2, y),
+            Math.hypot(r - A1, y),
+            Math.hypot(r - KOBAYASHI_OUTER_RING_R, y)
+          ),
+        28,
+        3400,
+        [2.4, 22],
+        7.8,
+        220,
+        0.24,
+        28
+      );
     } else {
       built = buildFourPoleDielectricBundle();
     }

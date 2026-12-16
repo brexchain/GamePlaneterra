@@ -29,14 +29,18 @@ import {
   Moon,
   Mountain,
   Move,
+  Navigation,
   Orbit,
   Pause,
+  Pencil,
   Plane,
   Play,
+  Plus,
   RefreshCw,
   Rewind,
   Ruler,
   ScrollText,
+  Snowflake,
   Sparkles,
   Square,
   Sun,
@@ -59,7 +63,9 @@ import { HISTORICAL_MAPS } from '../engine/historicalMaps';
 import { useDraggablePanel } from '../hooks/useDraggablePanel';
 import {
   CernMagneticMode,
+  CityPairEndpoint,
   ContextMenuState,
+  EclipseCauseMode,
   EngineSnapshot,
   EyeAltitudePreset,
   FlipAxis,
@@ -73,7 +79,7 @@ import {
   TerrainMode,
   WasdTarget,
 } from '../types/earth';
-import { BottomNavTab } from './IosBottomDock';
+import { BottomNavTab, SkySubTab } from './IosBottomDock';
 import { LighthouseIcon } from './LighthouseIcon';
 import { CelestialMotionKind } from './SunTravelBar';
 
@@ -135,6 +141,28 @@ interface ContextMenuProps {
     clearDistractions?: boolean;
   }) => void;
   onViewConstellationHemisphere: (hemi: 'north' | 'south') => void;
+  onOpenTfeUnion?: () => void;
+  onOpenSkySubTab: (subTab: SkySubTab) => void;
+  onJumpTfeCheckpoint: (utcHour: 0 | 6 | 12 | 18, solsticeDec21?: boolean) => void;
+  onJumpLunarPhase: (elongDeg: number, offsetDays?: number, lookAtSky?: boolean) => void;
+  onFocusMoonSky: (opts?: {
+    utcIso?: string;
+    lat?: number;
+    lon?: number;
+    placeLabel?: string;
+    fovDeg?: number;
+    lookAtSky?: boolean;
+    target?: 'moon' | 'sun';
+  }) => void;
+  onSetEclipseCauseMode: (mode: EclipseCauseMode) => void;
+  onTogglePolarBeam: () => void;
+  onSetCityPairStart: (stop: CityPairEndpoint) => void;
+  onAddCityPairStop: (stop: CityPairEndpoint) => void;
+  onSetCityPairDrawMode: (active: boolean) => void;
+  onStartCityPairFlight: () => void;
+  onClearCityPair: () => void;
+  onFocusAntarcticaOverview: () => void;
+  onFocusKobayashiOverview?: () => void;
   onToggleFlip: () => void;
   onToggleGlobe: () => void;
   onToggleMainBar: () => void;
@@ -230,6 +258,7 @@ const MAG_PRESETS: Array<{ id: MagneticPresetId; label: string }> = [
   { id: 'planeOfInertia', label: 'Big Apple' },
   { id: 'birkelandHelix', label: 'Birkeland' },
   { id: 'doubleTorusCell', label: 'Ferrocell' },
+  { id: 'kobayashiOuterRing', label: 'Kobayashi Outer' },
 ];
 
 const SURFACE_LAYERS: Array<[keyof LayerToggles, string]> = [
@@ -249,6 +278,8 @@ const LABELS_AND_OPTICS_LAYERS: Array<[keyof LayerToggles, string]> = [
   ['constellations', 'Constellations (N & S)'],
   ['coffeeCup', 'Coffee Cup'],
   ['secondSunCusp', '2nd Sun Cusp'],
+  ['kobayashiOuter', 'Kobayashi 32 Lands'],
+  ['antarcticaPins', 'Antarctica Stations (34)'],
   ['cityLabels', 'City Names (Walk & Map)'],
   ['lidarLabels', 'LiDAR Sites'],
   ['peakLabels', 'Peak Names'],
@@ -272,7 +303,7 @@ const FLYOUT_TITLES: Record<FlyoutKey, string> = {
   viewpoint: 'Views, Globe & Flat Sea',
   craft: 'Flights, Yachts, Wx, Cables & ISS',
   race: 'World Geography Race (~60s)',
-  sun: 'Sun & Sky · Analemma & Stars',
+  sun: 'Sun, Moon, Eclipses & TFE',
   magnetism: 'Magnetism, Aurora & CERN',
   surface: 'Wireframe, Surface & Antique Maps',
   panels: 'Workspace, Trays & Screen',
@@ -331,6 +362,20 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   onNow,
   onAnalemmaPreset,
   onViewConstellationHemisphere,
+  onOpenTfeUnion,
+  onOpenSkySubTab,
+  onJumpTfeCheckpoint,
+  onJumpLunarPhase,
+  onFocusMoonSky,
+  onSetEclipseCauseMode,
+  onTogglePolarBeam,
+  onSetCityPairStart,
+  onAddCityPairStop,
+  onSetCityPairDrawMode,
+  onStartCityPairFlight,
+  onClearCityPair,
+  onFocusAntarcticaOverview,
+  onFocusKobayashiOverview,
   onToggleFlip,
   onToggleGlobe,
   onToggleMainBar,
@@ -446,6 +491,14 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
     setCopiedCoords(true);
     window.setTimeout(() => setCopiedCoords(false), 1400);
   };
+
+  const buildClickedStop = (): CityPairEndpoint => ({
+    id: `custom:${Date.now()}:${snap.cityPair.stops.length + 1}`,
+    name: `${menu.lat.toFixed(1)}°, ${menu.lon.toFixed(1)}°`,
+    lat: menu.lat,
+    lon: menu.lon,
+    meta: 'Map Pin',
+  });
 
   const renderCheckboxGrid = (list: Array<[keyof LayerToggles, string]>, cols: 1 | 2 = 1) => (
     <div className={`grid ${cols === 2 ? 'grid-cols-2' : 'grid-cols-1'} gap-1`}>
@@ -1416,7 +1469,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
             </button>
           </div>
 
-          <div className="pt-1.5 border-t border-slate-700/50 space-y-1">
+          <div className="pt-1.5 border-t border-slate-700/50 space-y-1.5">
             <div className="grid grid-cols-2 gap-1">
               <button
                 type="button"
@@ -1433,6 +1486,162 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                 ★ South Night Sky
               </button>
             </div>
+
+            {/* TFE Union Glacier 24h Sun & 2nd Sun Dome Checkpoints */}
+            <div className="rounded bg-slate-900/75 border border-cyan-500/35 p-1.5 space-y-1">
+              <div className="flex items-center justify-between gap-1">
+                {onOpenTfeUnion ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onOpenTfeUnion();
+                      onClose();
+                    }}
+                    className={`flex-1 px-2 py-1 rounded text-[10px] font-semibold border cursor-pointer text-left transition-colors ${
+                      snap.tfeUnionMode
+                        ? 'bg-cyan-500 text-slate-950 border-cyan-300'
+                        : 'bg-cyan-950/75 border-cyan-400/55 text-cyan-100 hover:bg-cyan-900'
+                    }`}
+                  >
+                    ☀ Union Glacier Dec 14 TFE
+                  </button>
+                ) : (
+                  <span className="text-[10px] font-semibold text-cyan-200">TFE 24h Sun</span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onSetLayer('secondSunCusp', !snap.layers.secondSunCusp)}
+                  className={`px-1.5 py-1 rounded text-[9.5px] font-semibold border cursor-pointer ${
+                    snap.layers.secondSunCusp
+                      ? 'bg-amber-500 text-slate-950 border-amber-300'
+                      : 'bg-slate-800 text-slate-300 border-slate-700'
+                  }`}
+                >
+                  2nd Sun Rays
+                </button>
+              </div>
+              <div className="grid grid-cols-5 gap-1">
+                {(
+                  [
+                    [6, false, '06h S'],
+                    [12, false, '12h E'],
+                    [18, false, '18h N'],
+                    [0, false, '00h W'],
+                    [12, true, 'Dec 21'],
+                  ] as const
+                ).map(([h, sol, lbl]) => (
+                  <button
+                    key={lbl}
+                    type="button"
+                    onClick={() => onJumpTfeCheckpoint(h, sol)}
+                    className="py-0.5 rounded text-[9px] font-mono-tabular bg-slate-800/85 hover:border-cyan-400 border border-slate-700 text-cyan-100 cursor-pointer"
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Lunar Phases & Eclipses Quick Controls */}
+            <div className="rounded bg-slate-900/75 border border-indigo-400/35 p-1.5 space-y-1">
+              <div className="flex items-center justify-between gap-1 text-[9.5px]">
+                <span className="font-semibold text-indigo-200 truncate">
+                  ☾ {snap.moonPhaseName} · {Math.round(snap.moonIllumPct)}%
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenSkySubTab('lunar');
+                    onClose();
+                  }}
+                  className="text-sky-300 hover:underline font-medium shrink-0 cursor-pointer"
+                >
+                  Eyepiece →
+                </button>
+              </div>
+              <div className="grid grid-cols-4 gap-1">
+                {(
+                  [
+                    [0, 'New'],
+                    [90, '1st Qtr'],
+                    [180, 'Full'],
+                    [270, 'Last Qtr'],
+                  ] as const
+                ).map(([deg, lbl]) => (
+                  <button
+                    key={lbl}
+                    type="button"
+                    onClick={() => onJumpLunarPhase(deg, 0, false)}
+                    className="py-0.5 rounded text-[9.5px] bg-slate-800/85 hover:border-indigo-400 border border-slate-700 text-indigo-100 cursor-pointer"
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+              <div className="grid grid-cols-2 gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onFocusMoonSky({
+                      utcIso: '2019-01-21T05:12:00Z',
+                      lat: 48.2082,
+                      lon: 16.3738,
+                      placeLabel: 'Vienna · 2019 Blood Moon',
+                      fovDeg: 18,
+                      lookAtSky: true,
+                      target: 'moon',
+                    });
+                    onClose();
+                  }}
+                  className="py-1 px-1.5 rounded text-[9.5px] font-semibold bg-rose-500/15 border border-rose-400/45 text-rose-200 hover:bg-rose-500/25 cursor-pointer truncate"
+                >
+                  2019 Blood Moon
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onFocusMoonSky({
+                      utcIso: '2026-08-12T17:47:00Z',
+                      lat: 64.9631,
+                      lon: -23.7,
+                      placeLabel: 'Iceland · 2026 Solar Eclipse',
+                      fovDeg: 22,
+                      lookAtSky: true,
+                      target: 'sun',
+                    });
+                    onClose();
+                  }}
+                  className="py-1 px-1.5 rounded text-[9.5px] font-semibold bg-amber-500/15 border border-amber-400/45 text-amber-200 hover:bg-amber-500/25 cursor-pointer truncate"
+                >
+                  2026 Solar Eclipse
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onSetEclipseCauseMode(
+                      snap.eclipseCauseMode === 'globeUmbra' ? 'polarVortex' : 'globeUmbra'
+                    )
+                  }
+                  className="py-0.5 px-1.5 rounded text-[9.5px] bg-slate-800 border border-slate-700 hover:border-indigo-400 text-slate-200 cursor-pointer truncate"
+                >
+                  Cause: {snap.eclipseCauseMode === 'polarVortex' ? 'Polar Vortex' : 'Globe Umbra'}
+                </button>
+                <button
+                  type="button"
+                  onClick={onTogglePolarBeam}
+                  className={`py-0.5 px-1.5 rounded text-[9.5px] border cursor-pointer truncate ${
+                    snap.layers.polarEclipseBeam
+                      ? 'bg-amber-500/25 border-amber-400 text-amber-100 font-semibold'
+                      : 'bg-slate-800 border-slate-700 text-slate-300'
+                  }`}
+                >
+                  Sun–Pole–Moon Beam
+                </button>
+              </div>
+            </div>
+
             <div className="grid grid-cols-2 gap-1">
               <button
                 type="button"
@@ -1638,6 +1847,19 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                 Antique Maps ({HISTORICAL_MAPS.length})
               </span>
               <div className="flex items-center gap-1">
+                {onFocusKobayashiOverview && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onFocusKobayashiOverview();
+                      onOpenSkySubTab('tfe');
+                      onClose();
+                    }}
+                    className="px-1.5 py-0.5 rounded text-[9.5px] border bg-teal-500/20 border-teal-400/50 text-teal-100 hover:border-teal-300 cursor-pointer"
+                  >
+                    Kobayashi 1907
+                  </button>
+                )}
                 {onOpenDiversionHistory && (
                   <button
                     type="button"
@@ -1822,18 +2044,26 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                 : 'bg-slate-900/75 text-slate-300 border-slate-700/60'
             }`}
           >
-            Sun &amp; Sky Tray
+            Sun, Moon &amp; TFE
           </button>
           <button
             type="button"
-            onClick={() => onSelectBottomTab(activeBottomTab === 'analemma' ? null : 'analemma')}
-            className={`py-1.5 px-2 rounded text-[10.5px] border cursor-pointer ${
-              activeBottomTab === 'analemma'
-                ? 'bg-amber-500 text-slate-950 border-amber-300 font-semibold'
-                : 'bg-slate-900/75 text-amber-200 border-slate-700/60'
+            onClick={() => {
+              if (activeBottomTab === 'antarctica') {
+                onSelectBottomTab(null);
+              } else {
+                onFocusAntarcticaOverview();
+                onSelectBottomTab('antarctica');
+              }
+            }}
+            className={`inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded text-[10.5px] border cursor-pointer ${
+              activeBottomTab === 'antarctica'
+                ? 'bg-cyan-500 text-slate-950 border-cyan-300 font-semibold'
+                : 'bg-slate-900/75 text-cyan-200 border-slate-700/60'
             }`}
           >
-            Analemma Tray
+            <Snowflake className="w-3 h-3" />
+            Antarctica (34)
           </button>
           <button
             type="button"
@@ -2003,11 +2233,104 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
           <div className="p-2">{renderFlyoutBody(activeFlyout)}</div>
         ) : (
           <div className="p-2 space-y-2">
-            {/* Section 1: Location & Measure */}
-            {(menu.hitValid || snap.ruler.points.length > 0) && (
+            {/* Live Overview Strip + TFE / Lunar / Antarctica Shortcuts */}
+            <div className="rounded-lg bg-slate-950/75 border border-slate-700/55 p-1.5 space-y-1.5">
+              <div className="flex items-center justify-between gap-2 px-0.5 text-[10px] font-mono-tabular text-slate-300">
+                <span className="truncate">
+                  {new Date(snap.simTimeMs).toISOString().slice(0, 16).replace('T', ' ')} UTC
+                </span>
+                <span className="text-sky-300 shrink-0">{activeModeLabel}</span>
+              </div>
+              <div className="flex items-center justify-between gap-1.5 px-0.5 text-[10px] font-mono-tabular text-slate-400">
+                <span>
+                  ☉ {snap.obsSunAlt.toFixed(0)}° · ☾ {Math.round(snap.moonIllumPct)}% {snap.moonPhaseName}
+                </span>
+                <span className={snap.cityPair.stops.length >= 2 ? 'text-emerald-300' : 'text-slate-500'}>
+                  {snap.cityPair.stops.length > 0 ? `${snap.cityPair.stops.length} stops` : 'No route'}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenTfeUnion?.();
+                    onClose();
+                  }}
+                  className={`inline-flex items-center justify-center gap-1 py-1 px-1 rounded text-[9.5px] font-semibold border cursor-pointer truncate ${
+                    snap.tfeUnionMode
+                      ? 'bg-cyan-500 text-slate-950 border-cyan-300'
+                      : 'bg-cyan-950/60 border-cyan-400/45 text-cyan-100 hover:bg-cyan-900/70'
+                  }`}
+                >
+                  <Sun className="w-2.5 h-2.5 shrink-0" />
+                  TFE 24h
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenSkySubTab('lunar');
+                    onClose();
+                  }}
+                  className="inline-flex items-center justify-center gap-1 py-1 px-1 rounded text-[9.5px] font-semibold bg-indigo-950/60 border border-indigo-400/45 text-indigo-100 hover:bg-indigo-900/70 cursor-pointer truncate"
+                >
+                  <Moon className="w-2.5 h-2.5 shrink-0" />
+                  Lunar · Ecl
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onFocusAntarcticaOverview();
+                    onSelectBottomTab('antarctica');
+                    onClose();
+                  }}
+                  className={`inline-flex items-center justify-center gap-1 py-1 px-1 rounded text-[9.5px] font-semibold border cursor-pointer truncate ${
+                    snap.layers.antarcticaPins || activeBottomTab === 'antarctica'
+                      ? 'bg-sky-500 text-slate-950 border-sky-300'
+                      : 'bg-slate-800/80 border-slate-600/60 text-sky-100 hover:border-sky-400'
+                  }`}
+                >
+                  <Snowflake className="w-2.5 h-2.5 shrink-0" />
+                  Antarctica
+                </button>
+              </div>
+              {onFocusKobayashiOverview && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onFocusKobayashiOverview();
+                    onOpenSkySubTab('tfe');
+                    onClose();
+                  }}
+                  className={`w-full inline-flex items-center justify-between gap-1.5 py-1 px-2 rounded text-[9.5px] font-semibold border cursor-pointer ${
+                    snap.layers.kobayashiOuter
+                      ? 'bg-teal-500/20 border-teal-400/60 text-teal-100 hover:bg-teal-500/30'
+                      : 'bg-slate-800/80 border-slate-600/60 text-teal-200 hover:border-teal-400'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-1 truncate">
+                    <Compass className="w-3 h-3 text-teal-300 shrink-0" />
+                    Kobayashi Map (Jan 1907) · Explore 32 Lands
+                  </span>
+                  <span className="font-mono-tabular text-[9px] text-teal-300 shrink-0">
+                    {snap.selectedKobayashiLandId ? `#${snap.selectedKobayashiLandId}` : '32'}
+                  </span>
+                </button>
+              )}
+            </div>
+
+            {/* Section 1: Location, Custom Route Flight & Measure */}
+            {(menu.hitValid ||
+              snap.ruler.points.length > 0 ||
+              snap.cityPair.stops.length > 0 ||
+              snap.cityPair.drawOnMapMode) && (
               <div className="rounded-lg bg-slate-900/70 border border-slate-700/60 p-1.5 space-y-1">
-                <div className="px-1 text-[9px] uppercase tracking-wider font-semibold text-amber-300/90">
-                  Location &amp; Measure
+                <div className="flex items-center justify-between px-1 text-[9px] uppercase tracking-wider font-semibold text-amber-300/90">
+                  <span>Location, Route &amp; Measure</span>
+                  {snap.cityPair.stops.length > 0 && (
+                    <span className="font-mono-tabular text-sky-300 normal-case">
+                      {snap.cityPair.stops.length} stop{snap.cityPair.stops.length === 1 ? '' : 's'}
+                    </span>
+                  )}
                 </div>
                 {menu.hitValid && (
                   <>
@@ -2022,53 +2345,132 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                       <MapPin className="w-3 h-3 shrink-0" />
                       Set Lighthouse / NPC Here
                     </button>
-                    <div className="grid grid-cols-3 gap-1">
+
+                    <div className="grid grid-cols-2 gap-1">
                       <button
                         type="button"
                         onClick={() => {
-                          onMeasureFromLighthouse(menu.lat, menu.lon, menu.alt);
+                          onSetCityPairStart(buildClickedStop());
                           onClose();
                         }}
-                        className="flex items-center justify-center gap-1 px-1.5 py-1 rounded bg-teal-500/15 hover:bg-teal-500/25 border border-teal-400/30 text-teal-200 text-[10px] cursor-pointer truncate"
+                        className="flex items-center justify-center gap-1 px-1.5 py-1 rounded bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/40 text-sky-100 text-[10px] font-semibold cursor-pointer truncate"
                       >
-                        <Ruler className="w-3 h-3 shrink-0" />
-                        From NPC
+                        <Navigation className="w-3 h-3 shrink-0" />
+                        Path Start (Here)
                       </button>
                       <button
                         type="button"
                         onClick={() => {
-                          if (snap.ruler.points.length > 0) {
-                            onAddWaypoint(menu.lat, menu.lon, menu.alt);
-                          } else {
-                            onStartRuler(menu.lat, menu.lon, menu.alt);
-                          }
+                          onAddCityPairStop(buildClickedStop());
                           onClose();
                         }}
-                        className="flex items-center justify-center gap-1 px-1.5 py-1 rounded bg-teal-500/15 hover:bg-teal-500/25 border border-teal-400/30 text-teal-200 text-[10px] cursor-pointer truncate"
+                        className="flex items-center justify-center gap-1 px-1.5 py-1 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-emerald-100 text-[10px] font-semibold cursor-pointer truncate"
                       >
-                        <Ruler className="w-3 h-3 shrink-0" />
-                        {snap.ruler.points.length > 0 ? '+ Waypt' : 'Ruler'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleCopyCoords}
-                        className="flex items-center justify-center gap-1 px-1.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600/60 text-slate-200 text-[10px] cursor-pointer truncate"
-                      >
-                        {copiedCoords ? (
-                          <>
-                            <Check className="w-3 h-3 text-emerald-300 shrink-0" />
-                            Copied
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3 h-3 shrink-0" />
-                            Coords
-                          </>
-                        )}
+                        <Plus className="w-3 h-3 shrink-0" />
+                        Add Destination
                       </button>
                     </div>
                   </>
                 )}
+
+                <div className="grid grid-cols-3 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSetCityPairDrawMode(!snap.cityPair.drawOnMapMode);
+                      onClose();
+                    }}
+                    className={`flex items-center justify-center gap-1 px-1.5 py-1 rounded text-[10px] font-semibold border cursor-pointer truncate ${
+                      snap.cityPair.drawOnMapMode
+                        ? 'bg-amber-500 text-slate-950 border-amber-300'
+                        : 'bg-slate-800/80 hover:border-amber-400/60 border-slate-700 text-amber-200'
+                    }`}
+                  >
+                    <Pencil className="w-3 h-3 shrink-0" />
+                    {snap.cityPair.drawOnMapMode ? 'Drawing…' : 'Draw Path'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={snap.cityPair.stops.length < 2}
+                    onClick={() => {
+                      onStartCityPairFlight();
+                      onClose();
+                    }}
+                    className={`flex items-center justify-center gap-1 px-1.5 py-1 rounded text-[10px] font-semibold border truncate ${
+                      snap.cityPair.stops.length >= 2
+                        ? 'bg-sky-500 hover:bg-sky-400 border-sky-300 text-slate-950 cursor-pointer'
+                        : 'bg-slate-900/50 border-slate-800 text-slate-500 cursor-not-allowed'
+                    }`}
+                  >
+                    <Plane className="w-3 h-3 shrink-0" />
+                    Fly Route
+                  </button>
+                  <button
+                    type="button"
+                    disabled={snap.cityPair.stops.length === 0 && !snap.cityPair.drawOnMapMode}
+                    onClick={() => {
+                      onClearCityPair();
+                      onClose();
+                    }}
+                    className={`flex items-center justify-center gap-1 px-1.5 py-1 rounded text-[10px] border truncate ${
+                      snap.cityPair.stops.length > 0 || snap.cityPair.drawOnMapMode
+                        ? 'bg-rose-950/60 hover:bg-rose-900/70 border-rose-500/45 text-rose-200 cursor-pointer'
+                        : 'bg-slate-900/50 border-slate-800 text-slate-600 cursor-not-allowed'
+                    }`}
+                  >
+                    <Trash2 className="w-3 h-3 shrink-0" />
+                    Clear Path
+                  </button>
+                </div>
+
+                {menu.hitValid && (
+                  <div className="grid grid-cols-3 gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onMeasureFromLighthouse(menu.lat, menu.lon, menu.alt);
+                        onClose();
+                      }}
+                      className="flex items-center justify-center gap-1 px-1.5 py-1 rounded bg-teal-500/15 hover:bg-teal-500/25 border border-teal-400/30 text-teal-200 text-[10px] cursor-pointer truncate"
+                    >
+                      <Ruler className="w-3 h-3 shrink-0" />
+                      From NPC
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (snap.ruler.points.length > 0) {
+                          onAddWaypoint(menu.lat, menu.lon, menu.alt);
+                        } else {
+                          onStartRuler(menu.lat, menu.lon, menu.alt);
+                        }
+                        onClose();
+                      }}
+                      className="flex items-center justify-center gap-1 px-1.5 py-1 rounded bg-teal-500/15 hover:bg-teal-500/25 border border-teal-400/30 text-teal-200 text-[10px] cursor-pointer truncate"
+                    >
+                      <Ruler className="w-3 h-3 shrink-0" />
+                      {snap.ruler.points.length > 0 ? '+ Waypt' : 'Ruler'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCopyCoords}
+                      className="flex items-center justify-center gap-1 px-1.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600/60 text-slate-200 text-[10px] cursor-pointer truncate"
+                    >
+                      {copiedCoords ? (
+                        <>
+                          <Check className="w-3 h-3 text-emerald-300 shrink-0" />
+                          Copied
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3 shrink-0" />
+                          Coords
+                        </>
+                      )}
+                    </button>
+                  </div>
+                )}
+
                 {snap.ruler.points.length > 0 && (
                   <div className="grid grid-cols-2 gap-1 pt-0.5">
                     <button

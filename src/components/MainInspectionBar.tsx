@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeftRight,
   ArrowUp,
   CalendarClock,
   ChevronDown,
@@ -19,13 +20,18 @@ import {
   Footprints,
   Gauge,
   Globe2,
+  GripHorizontal,
   LocateFixed,
+  MapPin,
   Maximize2,
+  Minimize2,
   Minus,
   Moon,
   Mountain,
   Orbit,
   Plane,
+  Play,
+  Plus,
   RefreshCw,
   Search,
   Sun,
@@ -34,7 +40,7 @@ import {
   X,
 } from 'lucide-react';
 import { LIDAR_ARCHAEOLOGY_SITES } from '../data/lidarSites';
-import { CITIES_BY_CONTINENT, PEAKS, TRENCHES } from '../data/places';
+import { CITIES_BY_CONTINENT, PEAKS, TRENCHES, buildAllPlaces } from '../data/places';
 import {
   EARTH_RADIUS_KM,
   NPC_MOON_AGL_M,
@@ -44,7 +50,9 @@ import {
   formatSimUtc,
   sliderValueToAgl,
 } from '../engine/astronomy';
+import { useDraggablePanel } from '../hooks/useDraggablePanel';
 import {
+  CityPairEndpoint,
   EngineSnapshot,
   EyeAltitudePreset,
   ObsWeatherInfo,
@@ -58,9 +66,16 @@ import { RulerHud } from './RulerHud';
 interface MainInspectionBarProps {
   snap: EngineSnapshot;
   visible: boolean;
+  isFullscreen?: boolean;
+  onToggleFullscreen?: () => void;
   onShow: () => void;
   onHide: () => void;
   onSelectPlace: (placeId: string) => void;
+  onSelectCityPair?: (from: CityPairEndpoint, to: CityPairEndpoint) => void;
+  onSetCityPairStops?: (stops: CityPairEndpoint[]) => void;
+  onSetCityPairDrawMode?: (active: boolean) => void;
+  onStartCityPairFlight?: () => void;
+  onClearCityPair?: () => void;
   onToggleEyeView: () => void;
   onToggleEyeAltitudePreset: (preset: EyeAltitudePreset) => void;
   onToggleMode: (mode: TerrainMode) => void;
@@ -236,9 +251,16 @@ function renderWeatherIcon(wx: ObsWeatherInfo, sunAlt: number, sizeClass = 'w-4 
 export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
   snap,
   visible,
+  isFullscreen = false,
+  onToggleFullscreen,
   onShow,
   onHide,
   onSelectPlace,
+  onSelectCityPair,
+  onSetCityPairStops,
+  onSetCityPairDrawMode,
+  onStartCityPairFlight,
+  onClearCityPair,
   onToggleEyeView,
   onToggleEyeAltitudePreset,
   onToggleMode,
@@ -258,12 +280,60 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
   onFocusNpcOrbit,
 }) => {
   const [jumpOpen, setJumpOpen] = useState(false);
+  const [pairOpen, setPairOpen] = useState(false);
+  const [draftStops, setDraftStops] = useState<Array<CityPairEndpoint | null>>(() =>
+    snap.cityPair.stops.length >= 2
+      ? snap.cityPair.stops
+      : [snap.cityPair.stops[0] ?? null, null]
+  );
+  const [stopQueries, setStopQueries] = useState<string[]>(() =>
+    snap.cityPair.stops.length >= 2
+      ? snap.cityPair.stops.map((s) => s.name)
+      : [snap.cityPair.stops[0]?.name ?? '', '']
+  );
+  const [activeStopIdx, setActiveStopIdx] = useState(0);
   const [telemetryExpanded, setTelemetryExpanded] = useState(false);
   const [stripMinimized, setStripMinimized] = useState(false);
   const [barMinimized, setBarMinimized] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const searchInputRef = useRef<HTMLInputElement>(null);
   const jumpContainerRef = useRef<HTMLDivElement>(null);
+  const {
+    setPanelRef: setPairPanelRef,
+    dragStyle: pairDragStyle,
+    isDragging: pairDragging,
+    hasMoved: pairHasMoved,
+    resetPosition: resetPairPosition,
+    dragHandleProps: pairDragHandleProps,
+  } = useDraggablePanel({ disabled: !pairOpen });
+
+  const allEndpoints = useMemo<CityPairEndpoint[]>(() => {
+    const places = buildAllPlaces();
+    return places
+      .filter((p) => p.type !== 'tr')
+      .map((p) => ({
+        id: p.id,
+        name: p.name,
+        lat: p.lat,
+        lon: p.lon,
+        meta: p.category,
+      }));
+  }, []);
+
+  const filteredPairEndpoints = useMemo(() => {
+    const raw = stopQueries[activeStopIdx] ?? '';
+    const activeName = draftStops[activeStopIdx]?.name ?? '';
+    const effective = raw === activeName ? '' : raw;
+    const q = effective.trim().toLowerCase();
+    if (!q) return allEndpoints.slice(0, 40);
+    return allEndpoints
+      .filter(
+        (ep) =>
+          ep.name.toLowerCase().includes(q) ||
+          (ep.meta ?? '').toLowerCase().includes(q)
+      )
+      .slice(0, 48);
+  }, [allEndpoints, activeStopIdx, stopQueries, draftStops]);
 
   const allPlaces = useMemo<SearchPlaceItem[]>(() => {
     const list: SearchPlaceItem[] = [];
@@ -323,14 +393,16 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
+        setPairOpen(false);
         setJumpOpen((prev) => !prev);
-      } else if (e.key === 'Escape' && jumpOpen) {
-        setJumpOpen(false);
+      } else if (e.key === 'Escape') {
+        if (jumpOpen) setJumpOpen(false);
+        if (pairOpen) setPairOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [jumpOpen]);
+  }, [jumpOpen, pairOpen]);
 
   useEffect(() => {
     if (jumpOpen) {
@@ -341,15 +413,31 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
   }, [jumpOpen]);
 
   useEffect(() => {
-    if (!jumpOpen) return;
+    if (!jumpOpen && !pairOpen) return;
     const handleOutside = (e: PointerEvent) => {
       if (jumpContainerRef.current && !jumpContainerRef.current.contains(e.target as Node)) {
         setJumpOpen(false);
+        setPairOpen(false);
       }
     };
     window.addEventListener('pointerdown', handleOutside);
     return () => window.removeEventListener('pointerdown', handleOutside);
-  }, [jumpOpen]);
+  }, [jumpOpen, pairOpen]);
+
+  useEffect(() => {
+    const stops = snap.cityPair.stops;
+    if (stops.length === 0) {
+      return;
+    }
+    if (stops.length === 1) {
+      setDraftStops([stops[0], null]);
+      setStopQueries([stops[0].name, '']);
+      setActiveStopIdx(1);
+    } else {
+      setDraftStops(stops);
+      setStopQueries(stops.map((s) => s.name));
+    }
+  }, [snap.cityPair.stops]);
 
   const utcFmt = formatSimUtc(snap.simTimeMs);
   const groundRounded = Math.round(snap.obsGroundAlt);
@@ -368,45 +456,180 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
     (e.currentTarget as HTMLElement).blur();
   };
 
+  const applyDraftStops = (nextDraft: Array<CityPairEndpoint | null>) => {
+    const concrete = nextDraft.filter((s): s is CityPairEndpoint => s !== null);
+    if (concrete.length >= 2) {
+      if (onSetCityPairStops) {
+        onSetCityPairStops(concrete);
+      } else {
+        onSelectCityPair?.(concrete[0], concrete[concrete.length - 1]);
+      }
+    }
+  };
+
+  const pickEndpoint = (ep: CityPairEndpoint) => {
+    const nextDraft = [...draftStops];
+    const nextQueries = [...stopQueries];
+    while (nextDraft.length <= activeStopIdx) nextDraft.push(null);
+    while (nextQueries.length <= activeStopIdx) nextQueries.push('');
+    nextDraft[activeStopIdx] = ep;
+    nextQueries[activeStopIdx] = ep.name;
+    setDraftStops(nextDraft);
+    setStopQueries(nextQueries);
+
+    const nextEmpty = nextDraft.findIndex((s, i) => i > activeStopIdx && s === null);
+    if (nextEmpty !== -1) {
+      setActiveStopIdx(nextEmpty);
+    } else if (activeStopIdx + 1 < nextDraft.length) {
+      setActiveStopIdx(activeStopIdx + 1);
+    }
+    applyDraftStops(nextDraft);
+  };
+
+  const handleAddDestinationSlot = () => {
+    const nextDraft = [...draftStops, null];
+    const nextQueries = [...stopQueries, ''];
+    setDraftStops(nextDraft);
+    setStopQueries(nextQueries);
+    setActiveStopIdx(nextDraft.length - 1);
+  };
+
+  const handleRemoveStopSlot = (idx: number) => {
+    if (draftStops.length <= 2) {
+      const nextDraft = [...draftStops];
+      const nextQueries = [...stopQueries];
+      nextDraft[idx] = null;
+      nextQueries[idx] = '';
+      setDraftStops(nextDraft);
+      setStopQueries(nextQueries);
+      setActiveStopIdx(idx);
+      const concrete = nextDraft.filter((s): s is CityPairEndpoint => s !== null);
+      if (concrete.length < 2) {
+        onClearCityPair?.();
+      }
+      return;
+    }
+    const nextDraft = draftStops.filter((_, i) => i !== idx);
+    const nextQueries = stopQueries.filter((_, i) => i !== idx);
+    setDraftStops(nextDraft);
+    setStopQueries(nextQueries);
+    setActiveStopIdx((prev) => Math.max(0, Math.min(prev, nextDraft.length - 1)));
+    const concrete = nextDraft.filter((s): s is CityPairEndpoint => s !== null);
+    if (concrete.length >= 2) {
+      onSetCityPairStops?.(concrete);
+    } else {
+      onClearCityPair?.();
+    }
+  };
+
+  const quickLosAngelesTokyo = () => {
+    const la =
+      allEndpoints.find((e) => e.name === 'Los Angeles') ?? {
+        id: 'city:North America:Los Angeles',
+        name: 'Los Angeles',
+        lat: 34.05,
+        lon: -118.24,
+        meta: 'North America',
+      };
+    const tyo =
+      allEndpoints.find((e) => e.name === 'Tokyo') ?? {
+        id: 'city:Asia:Tokyo',
+        name: 'Tokyo',
+        lat: 35.69,
+        lon: 139.69,
+        meta: 'Asia',
+      };
+    setDraftStops([la, tyo]);
+    setStopQueries([la.name, tyo.name]);
+    setActiveStopIdx(1);
+    if (onSetCityPairStops) {
+      onSetCityPairStops([la, tyo]);
+    } else {
+      onSelectCityPair?.(la, tyo);
+    }
+    setPairOpen(false);
+  };
+
+  const renderFullscreenBtn = (standalone = false) =>
+    onToggleFullscreen ? (
+      <button
+        type="button"
+        title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+        aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+        onClick={(e) => {
+          onToggleFullscreen();
+          blurOnDone(e);
+        }}
+        onPointerDown={(e) => e.stopPropagation()}
+        className={
+          standalone
+            ? `fixed top-2 left-2 z-40 inline-flex items-center gap-1.5 min-h-[36px] px-2.5 py-1 rounded-xl border shadow-xl text-xs font-semibold cursor-pointer pointer-events-auto transition-colors ${
+                isFullscreen
+                  ? 'bg-amber-500 text-slate-950 border-amber-300'
+                  : 'bg-[#0a101d]/94 border-slate-400/28 text-slate-100 hover:border-sky-400/60 hover:text-sky-200'
+              }`
+            : `inline-flex items-center gap-1 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                isFullscreen
+                  ? 'text-amber-300 hover:text-amber-200'
+                  : 'text-slate-200 hover:text-sky-300'
+              }`
+        }
+      >
+        {isFullscreen ? (
+          <Minimize2 className="w-3.5 h-3.5 shrink-0" />
+        ) : (
+          <Maximize2 className="w-3.5 h-3.5 shrink-0" />
+        )}
+        <span className={standalone ? 'inline' : 'hidden xl:inline'}>
+          {isFullscreen ? 'Exit FS' : 'Fullscreen'}
+        </span>
+      </button>
+    ) : null;
+
   if (!visible) {
     return (
-      <div className="fixed top-2 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5 pointer-events-none">
-        <button
-          type="button"
-          title="Restore Top Info, Views & Inspect Bar"
-          onClick={(e) => {
-            setBarMinimized(false);
-            onShow();
-            blurOnDone(e);
-          }}
-          onPointerDown={(e) => e.stopPropagation()}
-          className="inline-flex items-center gap-2 min-h-[36px] px-3 py-1 bg-[#0a101d]/94 border border-slate-400/25 rounded-xl text-[11px] text-slate-200 hover:border-sky-400/60 shadow-lg pointer-events-auto cursor-pointer whitespace-nowrap max-w-[calc(100vw-16px)]"
-        >
-          <LighthouseIcon className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-          <span className="text-amber-200 font-semibold truncate max-w-[110px]">
-            {snap.obsLocationLabel}
-          </span>
-          <span className="text-slate-400">·</span>
-          <span className="text-sky-200 font-medium">Show Bar</span>
-          <ChevronDown className="w-3.5 h-3.5 text-sky-300 shrink-0" />
-        </button>
-        <RulerHud
-          ruler={snap.ruler}
-          onUndo={onUndoRuler}
-          onFinishPlacing={onFinishRulerPlacing}
-          onClear={onClearRuler}
-        />
-      </div>
+      <>
+        {renderFullscreenBtn(true)}
+        <div className="fixed top-2 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5 pointer-events-none">
+          <button
+            type="button"
+            title="Restore Top Info, Views & Inspect Bar"
+            onClick={(e) => {
+              setBarMinimized(false);
+              onShow();
+              blurOnDone(e);
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+            className="inline-flex items-center gap-2 min-h-[36px] px-3 py-1 bg-[#0a101d]/94 border border-slate-400/25 rounded-xl text-[11px] text-slate-200 hover:border-sky-400/60 shadow-lg pointer-events-auto cursor-pointer whitespace-nowrap max-w-[calc(100vw-16px)]"
+          >
+            <LighthouseIcon className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+            <span className="text-amber-200 font-semibold truncate max-w-[110px]">
+              {snap.obsLocationLabel}
+            </span>
+            <span className="text-slate-400">·</span>
+            <span className="text-sky-200 font-medium">Show Bar</span>
+            <ChevronDown className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+          </button>
+          <RulerHud
+            ruler={snap.ruler}
+            onUndo={onUndoRuler}
+            onFinishPlacing={onFinishRulerPlacing}
+            onClear={onClearRuler}
+          />
+        </div>
+      </>
     );
   }
 
   if (barMinimized) {
     return (
-      <div className="fixed top-2 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5 pointer-events-none">
-        <div
-          onPointerDown={(e) => e.stopPropagation()}
-          className="inline-flex items-center gap-1.5 min-h-[38px] pl-3 pr-1.5 py-1 bg-[#0a101d]/94 border border-slate-400/28 rounded-xl text-[11px] text-slate-200 shadow-lg pointer-events-auto whitespace-nowrap max-w-[calc(100vw-16px)]"
-        >
+      <>
+        {renderFullscreenBtn(true)}
+        <div className="fixed top-2 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5 pointer-events-none">
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            className="inline-flex items-center gap-1.5 min-h-[38px] pl-3 pr-1.5 py-1 bg-[#0a101d]/94 border border-slate-400/28 rounded-xl text-[11px] text-slate-200 shadow-lg pointer-events-auto whitespace-nowrap max-w-[calc(100vw-16px)]"
+          >
           <LighthouseIcon className="w-3.5 h-3.5 text-amber-300 shrink-0" />
           <span className="text-amber-200 font-semibold truncate max-w-[110px]">
             {snap.obsLocationLabel}
@@ -455,6 +678,7 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
           onClear={onClearRuler}
         />
       </div>
+      </>
     );
   }
 
@@ -469,6 +693,13 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
           onPointerDown={(e) => e.stopPropagation()}
         >
           <div className="inline-flex items-center gap-1.5 px-2.5 py-1 min-h-[38px] bg-[#0a101d]/94 border border-slate-400/22 rounded-xl shadow-xl max-w-[calc(100vw-16px)]">
+            {onToggleFullscreen && (
+              <>
+                {renderFullscreenBtn(false)}
+                <span aria-hidden="true" className="w-px h-3.5 bg-slate-700/80 shrink-0" />
+              </>
+            )}
+
             <button
               type="button"
               title={snap.globeMode ? 'Switch to Flat Earth plane view' : 'Switch to 3D Globus view'}
@@ -494,17 +725,93 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
             <button
               type="button"
               onClick={(e) => {
+                setPairOpen(false);
                 setJumpOpen((p) => !p);
                 blurOnDone(e);
               }}
               className="inline-flex items-center gap-1.5 text-[11px] text-slate-300 hover:text-white cursor-pointer min-w-0"
             >
               <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-              <span className="truncate max-w-[78px] sm:max-w-[130px]">Jump…</span>
+              <span className="truncate max-w-[64px] sm:max-w-[110px]">Jump…</span>
               <kbd className="hidden lg:inline-block px-1 py-0.5 text-[9.5px] font-mono-tabular text-sky-300 bg-slate-800/90 border border-slate-700/70 rounded shrink-0">
                 ⌘K
               </kbd>
             </button>
+
+            {(onSelectCityPair || onSetCityPairStops) && (
+              <>
+                <span aria-hidden="true" className="w-px h-3.5 bg-slate-700/80 shrink-0" />
+                <button
+                  type="button"
+                  title="Draw a custom multi-stop route, add destinations, and fly along the path"
+                  onClick={(e) => {
+                    setJumpOpen(false);
+                    setPairOpen((p) => !p);
+                    blurOnDone(e);
+                  }}
+                  className={`inline-flex items-center gap-1 text-[11px] font-semibold cursor-pointer min-w-0 whitespace-nowrap ${
+                    snap.cityPair.stops.length >= 2
+                      ? 'text-cyan-200 hover:text-cyan-100'
+                      : 'text-slate-300 hover:text-cyan-200'
+                  }`}
+                >
+                  <ArrowLeftRight className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                  <span className="truncate max-w-[120px] sm:max-w-[185px]">
+                    {snap.cityPair.stops.length >= 2
+                      ? `${snap.cityPair.stops[0].name} → ${
+                          snap.cityPair.stops[snap.cityPair.stops.length - 1].name
+                        }${snap.cityPair.stops.length > 2 ? ` (${snap.cityPair.stops.length})` : ''}`
+                      : 'From → To'}
+                  </span>
+                </button>
+                {snap.cityPair.drawOnMapMode && onSetCityPairDrawMode && (
+                  <button
+                    type="button"
+                    title="Tap anywhere on Earth to add destinations — click Done when finished"
+                    onClick={(e) => {
+                      onSetCityPairDrawMode(false);
+                      blurOnDone(e);
+                    }}
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-amber-500/90 hover:bg-amber-400 text-slate-950 font-bold text-[10px] cursor-pointer shrink-0 animate-pulse"
+                  >
+                    <MapPin className="w-3 h-3" />
+                    <span>Tap Map ({snap.cityPair.stops.length}) · Done</span>
+                  </button>
+                )}
+                {snap.cityPair.stops.length >= 2 && onStartCityPairFlight && (
+                  <button
+                    type="button"
+                    title="Fly along your drawn path and explore Earth & the sky"
+                    onClick={(e) => {
+                      setPairOpen(false);
+                      onStartCityPairFlight();
+                      blurOnDone(e);
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-gradient-to-r from-cyan-400 to-sky-500 hover:from-cyan-300 hover:to-sky-400 text-slate-950 font-bold text-[10.5px] cursor-pointer shrink-0 shadow"
+                  >
+                    <Play className="w-2.5 h-2.5 fill-current" />
+                    <span>Fly</span>
+                  </button>
+                )}
+                {snap.cityPair.stops.length >= 1 && onClearCityPair && (
+                  <button
+                    type="button"
+                    title="Clear route stops & beacons"
+                    aria-label="Clear city pair route"
+                    onClick={(e) => {
+                      onClearCityPair();
+                      setDraftStops([null, null]);
+                      setStopQueries(['', '']);
+                      setActiveStopIdx(0);
+                      blurOnDone(e);
+                    }}
+                    className="p-0.5 rounded-full text-slate-400 hover:text-rose-300 hover:bg-slate-800/80 cursor-pointer shrink-0"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </>
+            )}
 
             {onUseMyGps && (
               <button
@@ -595,6 +902,241 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
               </div>
             </div>
           )}
+
+          {/* Multi-Stop Path Drawer, Add Destination & Sky Flight Launcher */}
+          {pairOpen && (onSelectCityPair || onSetCityPairStops) && (() => {
+            const concreteStops = draftStops.filter((s): s is CityPairEndpoint => s !== null);
+            const activeRole =
+              activeStopIdx === 0
+                ? 'Origin (From)'
+                : activeStopIdx === draftStops.length - 1
+                  ? 'Final Destination (To)'
+                  : `Stop ${activeStopIdx + 1} (Via)`;
+
+            return (
+              <div
+                ref={setPairPanelRef}
+                style={pairDragStyle}
+                className={`mt-1.5 w-[min(365px,calc(100vw-20px))] bg-[#0a101d]/96 border border-cyan-400/35 rounded-2xl shadow-2xl overflow-hidden text-xs ${
+                  pairDragging ? 'ring-1 ring-cyan-400/60' : ''
+                }`}
+              >
+                <div
+                  {...pairDragHandleProps}
+                  className="flex items-center justify-between px-3 py-2 border-b border-slate-700/60 cursor-grab active:cursor-grabbing select-none"
+                >
+                  <div className="inline-flex items-center gap-1.5 font-bold text-cyan-200 min-w-0">
+                    <GripHorizontal className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    <LighthouseIcon className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                    <span className="truncate">Custom Path · Drag to Move</span>
+                  </div>
+                  <div className="inline-flex items-center gap-1 shrink-0">
+                    {pairHasMoved && (
+                      <button
+                        type="button"
+                        title="Snap panel back to toolbar"
+                        onClick={resetPairPosition}
+                        className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600/60 text-slate-300 text-[10px] cursor-pointer"
+                      >
+                        Reset
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={quickLosAngelesTokyo}
+                      className="px-2 py-0.5 rounded bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/45 text-cyan-200 text-[10px] font-semibold cursor-pointer"
+                    >
+                      LA → Tokyo
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Close Custom Path search"
+                      onClick={() => setPairOpen(false)}
+                      className="p-1 rounded bg-rose-600/90 hover:bg-rose-500 text-white cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="p-2.5 space-y-2 border-b border-slate-700/60">
+                  <div className="flex items-start gap-1.5">
+                    <div className="flex-1 space-y-1.5 max-h-[156px] overflow-y-auto drawer-scroll pr-0.5">
+                      {draftStops.map((stop, idx) => {
+                        const isFirst = idx === 0;
+                        const isLast = idx === draftStops.length - 1;
+                        const badgeText = isFirst ? 'From' : isLast ? 'To' : `Via ${idx + 1}`;
+                        const badgeColor = isFirst
+                          ? 'text-emerald-300'
+                          : isLast
+                            ? 'text-sky-300'
+                            : 'text-amber-300';
+                        const borderClass =
+                          activeStopIdx === idx
+                            ? isFirst
+                              ? 'bg-slate-900 border-emerald-400/75'
+                              : isLast
+                                ? 'bg-slate-900 border-sky-400/75'
+                                : 'bg-slate-900 border-amber-400/75'
+                            : 'bg-slate-900/70 border-slate-700/70';
+
+                        return (
+                          <div
+                            key={idx}
+                            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border ${borderClass}`}
+                          >
+                            <span className={`text-[10px] font-bold uppercase w-10 shrink-0 ${badgeColor}`}>
+                              {badgeText}
+                            </span>
+                            <input
+                              type="text"
+                              value={stopQueries[idx] ?? ''}
+                              onFocus={() => setActiveStopIdx(idx)}
+                              onChange={(e) => {
+                                setActiveStopIdx(idx);
+                                const val = e.target.value;
+                                setStopQueries((prev) => {
+                                  const next = [...prev];
+                                  next[idx] = val;
+                                  return next;
+                                });
+                              }}
+                              placeholder={stop ? stop.name : `Pick ${badgeText} city…`}
+                              className="w-full bg-transparent text-slate-100 placeholder:text-slate-400 text-xs focus:outline-none min-w-0"
+                            />
+                            {(draftStops.length > 2 || stop !== null) && (
+                              <button
+                                type="button"
+                                title="Remove stop"
+                                aria-label={`Remove ${badgeText}`}
+                                onClick={() => handleRemoveStopSlot(idx)}
+                                className="p-0.5 rounded text-slate-400 hover:text-rose-300 cursor-pointer shrink-0"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <button
+                      type="button"
+                      title="Reverse stop order"
+                      onClick={() => {
+                        const revDraft = [...draftStops].reverse();
+                        const revQueries = [...stopQueries].reverse();
+                        setDraftStops(revDraft);
+                        setStopQueries(revQueries);
+                        applyDraftStops(revDraft);
+                      }}
+                      className="p-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-600/60 text-cyan-200 cursor-pointer shrink-0"
+                    >
+                      <ArrowLeftRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  {/* + Add Destination & Draw on Map */}
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={handleAddDestinationSlot}
+                      className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600/70 text-amber-200 font-semibold text-[11px] cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Add Destination</span>
+                    </button>
+                    {onSetCityPairDrawMode && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextDraw = !snap.cityPair.drawOnMapMode;
+                          onSetCityPairDrawMode(nextDraw);
+                          if (nextDraw) setPairOpen(false);
+                        }}
+                        className={`flex-1 inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-xl border font-semibold text-[11px] cursor-pointer transition-colors ${
+                          snap.cityPair.drawOnMapMode
+                            ? 'bg-amber-500 text-slate-950 border-amber-300'
+                            : 'bg-slate-800 hover:bg-slate-700 border-amber-400/50 text-amber-200'
+                        }`}
+                      >
+                        <MapPin className="w-3.5 h-3.5" />
+                        <span>{snap.cityPair.drawOnMapMode ? 'Drawing on Map…' : 'Draw on Map'}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Fly Route + Frame Path + Clear */}
+                  <div className="flex items-center gap-1.5">
+                    {onStartCityPairFlight && (
+                      <button
+                        type="button"
+                        disabled={concreteStops.length < 2}
+                        onClick={() => {
+                          applyDraftStops(draftStops);
+                          onStartCityPairFlight();
+                          setPairOpen(false);
+                        }}
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-xl bg-gradient-to-r from-cyan-400 to-sky-500 hover:from-cyan-300 hover:to-sky-400 disabled:from-slate-800 disabled:to-slate-800 disabled:text-slate-500 text-slate-950 font-extrabold text-[11px] cursor-pointer disabled:cursor-not-allowed shadow transition-colors"
+                      >
+                        <Plane className="w-3.5 h-3.5" />
+                        <span>Fly Route &amp; Explore Sky</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={concreteStops.length < 2}
+                      onClick={() => {
+                        applyDraftStops(draftStops);
+                        setPairOpen(false);
+                      }}
+                      className="py-1.5 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-45 border border-cyan-400/50 text-cyan-200 font-semibold text-[11px] cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      Frame
+                    </button>
+                    {snap.cityPair.stops.length >= 1 && onClearCityPair && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClearCityPair();
+                          setDraftStops([null, null]);
+                          setStopQueries(['', '']);
+                          setActiveStopIdx(0);
+                        }}
+                        className="py-1.5 px-2.5 rounded-xl bg-slate-800 hover:bg-rose-900/70 border border-slate-600/60 text-rose-200 text-[11px] font-semibold cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+
+                  {snap.cityPair.greatCircleKm !== null && snap.cityPair.flatDiskKm !== null && (
+                    <div className="flex items-center justify-between text-[10.5px] font-mono-tabular px-2 py-1 rounded-lg bg-slate-900/90 border border-slate-700/60 text-slate-300">
+                      <span>Globe GC: <strong className="text-sky-300">{snap.cityPair.greatCircleKm.toLocaleString('en-US')} km</strong></span>
+                      <span>Flat Chord: <strong className="text-amber-300">{snap.cityPair.flatDiskKm.toLocaleString('en-US')} km</strong></span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="px-3 py-1 bg-slate-900/80 text-[10px] font-semibold uppercase tracking-wider text-slate-400 border-b border-slate-800">
+                  Select {activeRole} City
+                </div>
+                <div className="max-h-[195px] overflow-y-auto drawer-scroll p-1.5 space-y-0.5">
+                  {filteredPairEndpoints.map((ep) => (
+                    <button
+                      key={ep.id}
+                      type="button"
+                      onClick={() => pickEndpoint(ep)}
+                      className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg hover:bg-slate-800/90 text-left cursor-pointer transition-colors"
+                    >
+                      <span className="font-medium text-slate-100 truncate">{ep.name}</span>
+                      <span className="text-[10px] text-slate-400 shrink-0">{ep.meta}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
         </div>
 
         {/* Top-Right Compact Telemetry Panel: Location · Weather Icon & Temp · Time & Day/Night · NPC Elev & Coords · Minus + Red X */}

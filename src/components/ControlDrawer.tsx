@@ -79,6 +79,12 @@ import {
   sliderValueToAgl,
   warpSpeedFromRatio,
 } from '../engine/astronomy';
+import {
+  MAX_DOME_CONVEXITY,
+  MAX_DOME_HEIGHT,
+  MIN_DOME_CONVEXITY,
+  MIN_DOME_HEIGHT,
+} from '../engine/domeRaytracer';
 import { CARTOGRAPHY_KNOWLEDGE, HISTORICAL_MAPS } from '../engine/historicalMaps';
 import { ISS_TRAIL_COLORS } from '../engine/issOrbit';
 import {
@@ -99,7 +105,7 @@ import {
   TerrainMode,
   WasdTarget,
 } from '../types/earth';
-import { BottomNavTab } from './IosBottomDock';
+import { BottomNavTab, SkySubTab } from './IosBottomDock';
 import { LunarEyepiecePanel } from './LunarEyepiecePanel';
 import { NasaLidarScanCard } from './NasaLidarScanCard';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -123,6 +129,7 @@ interface ControlDrawerProps {
   onToggleBottomNav: () => void;
   onZenMode: () => void;
   onSelectBottomTab: (tab: BottomNavTab | null) => void;
+  onOpenSkySubTab?: (subTab: SkySubTab) => void;
   onTogglePointWeather: () => void;
   onApplySphere: (
     dx: number,
@@ -247,6 +254,7 @@ interface ControlDrawerProps {
   onSetAutoMeshLod: (enabled: boolean) => void;
   onSetWireframeColor: (hex: string) => void;
   onSetLayer: <K extends keyof LayerToggles>(key: K, val: LayerToggles[K]) => void;
+  onSetDomeParams?: (opts: { height?: number; convexity?: number }) => void;
   onToggleFlip: () => void;
   onToggleGlobe: () => void;
   onGlobeBodyView: (which: 'moon' | 'sun') => void;
@@ -321,6 +329,7 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
   onToggleBottomNav,
   onZenMode,
   onSelectBottomTab,
+  onOpenSkySubTab,
   onTogglePointWeather,
   onApplySphere,
   onSetWasdTarget,
@@ -405,6 +414,7 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
   onSetAutoMeshLod,
   onSetWireframeColor,
   onSetLayer,
+  onSetDomeParams,
   onToggleFlip,
   onToggleGlobe,
   onGlobeBodyView,
@@ -1081,6 +1091,8 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                   ['moonTrack', 'Moon Analemma'],
                   ['constellations', 'Constellations (N & S)'],
                   ['secondSunCusp', '2nd Sun Cusp'],
+                  ['kobayashiOuter', 'Kobayashi 32 Lands'],
+                  ['antarcticaPins', 'Antarctica Stations'],
                   ['coffeeCup', 'Cup Caustic'],
                 ] as Array<[keyof LayerToggles, string]>
               ).map(([k, lbl]) => (
@@ -1095,6 +1107,49 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                 </label>
               ))}
             </div>
+
+            {onSetDomeParams && (
+              <div className="pt-2 border-t border-slate-700/40 space-y-2">
+                <div className="flex items-center justify-between text-[10px]">
+                  <span className="font-semibold text-cyan-200 uppercase tracking-wider">
+                    Dome Curvature &amp; Multi-Bounce
+                  </span>
+                  <span className="font-mono text-cyan-300">
+                    r≈{Math.round(snap.domeCausticRadiusKm).toLocaleString('en-US')} km · {snap.domeHotspotBounceCount}× bounce
+                  </span>
+                </div>
+                <label className="block space-y-0.5">
+                  <div className="flex items-center justify-between text-[10px] text-slate-300">
+                    <span>Dome Apex Height (H)</span>
+                    <span className="font-mono text-amber-200">{Math.round(snap.domeHeight)} u</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={MIN_DOME_HEIGHT}
+                    max={MAX_DOME_HEIGHT}
+                    step={20}
+                    value={snap.domeHeight}
+                    onChange={(e) => onSetDomeParams({ height: Number(e.target.value) })}
+                    className="w-full accent-cyan-400 cursor-pointer"
+                  />
+                </label>
+                <label className="block space-y-0.5">
+                  <div className="flex items-center justify-between text-[10px] text-slate-300">
+                    <span>Dome Convexity Exponent (p)</span>
+                    <span className="font-mono text-amber-200">p = {snap.domeConvexity.toFixed(2)}</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={MIN_DOME_CONVEXITY}
+                    max={MAX_DOME_CONVEXITY}
+                    step={0.05}
+                    value={snap.domeConvexity}
+                    onChange={(e) => onSetDomeParams({ convexity: Number(e.target.value) })}
+                    className="w-full accent-amber-400 cursor-pointer"
+                  />
+                </label>
+              </div>
+            )}
 
             <div className="pt-2 border-t border-slate-700/40 space-y-1.5">
               <div className="text-[10px] font-semibold text-indigo-200 uppercase tracking-wider">
@@ -1122,6 +1177,20 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                   ★ Southern Night Sky
                 </button>
               </div>
+              <button
+                type="button"
+                onClick={(e) => {
+                  onApplyPreset('union');
+                  blurOnDone(e);
+                }}
+                className={`w-full py-1.5 px-2 rounded border text-[10.5px] font-semibold cursor-pointer text-left transition-colors ${
+                  snap.tfeUnionMode
+                    ? 'bg-cyan-500 text-slate-950 border-cyan-300'
+                    : 'border-cyan-400/55 bg-cyan-950/55 hover:bg-cyan-900/65 text-cyan-100'
+                }`}
+              >
+                ☀ Union Glacier Dec 14 TFE · 24h Sun vs Flat Disk
+              </button>
             </div>
 
             <div className="pt-2 border-t border-slate-700/40 space-y-1.5">
@@ -1131,7 +1200,7 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                 </span>
                 <button
                   type="button"
-                  onClick={() => onSelectBottomTab('analemma')}
+                  onClick={() => (onOpenSkySubTab ? onOpenSkySubTab('analemma') : onSelectBottomTab('sky'))}
                   className="text-[10px] text-amber-300 hover:underline cursor-pointer"
                 >
                   Open Tab →
@@ -1594,8 +1663,8 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                   ['views', 'Views'],
                   ['inspect', 'Inspect'],
                   ['layers', 'Layers'],
-                  ['sky', 'Sun & Sky'],
-                  ['analemma', 'Analemma'],
+                  ['sky', 'Sun & Moon'],
+                  ['antarctica', 'Antarctica'],
                   ['move', 'Move'],
                 ] as const
               ).map(([tab, lbl]) => (
@@ -1876,6 +1945,8 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                   ['navRig', 'Compass nav rig'],
                   ['coffeeCup', 'Cup caustic'],
                   ['secondSunCusp', '2nd Sun cusp'],
+                  ['kobayashiOuter', 'Kobayashi 32 Lands'],
+                  ['antarcticaPins', 'Antarctica Stations'],
                   ['faceted', 'Faceted mesh'],
                   ['wireframe', 'Wireframe'],
                 ] as Array<[keyof LayerToggles, string]>
@@ -4431,6 +4502,7 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                     ['planeOfInertia', 'Big Apple (Inertia)'],
                     ['birkelandHelix', 'Birkeland Helix'],
                     ['doubleTorusCell', 'Ferrocell 8-Lobe'],
+                    ['kobayashiOuterRing', 'Kobayashi Outer Ring'],
                   ] as const
                 ).map(([id, lbl]) => (
                   <button
@@ -4585,6 +4657,8 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                   ['navRig', 'Compass nav rig'],
                   ['coffeeCup', 'Cup caustic'],
                   ['secondSunCusp', '2nd Sun cusp'],
+                  ['kobayashiOuter', 'Kobayashi 32 Lands'],
+                  ['antarcticaPins', 'Antarctica Stations'],
                   ['polarEclipseBeam', 'Sun–Pole–Moon beam'],
                   ['faceted', 'Faceted mesh'],
                   ['wireframe', 'Wireframe'],

@@ -273,6 +273,11 @@ export const ImpressumModal: React.FC<ImpressumModalProps> = ({ open, onClose })
                     <code className="font-mono-tabular text-slate-200">src/data/eclipses.ts</code>.
                   </li>
                   <li>
+                    <span className="font-semibold text-slate-100">The Kobayashi Map (Jan 1907):</span>{' '}
+                    “Was This World Map Made Ten Centuries Ago?” (<em>The Pacific Commercial Advertiser</em>, Jan 9, 1907 &amp; <em>The Hawaiian Gazette</em>, Jan 11, 1907, Honolulu, attributed to Dr. Kobayashi) — 32 outer-ring islands in{' '}
+                    <code className="font-mono-tabular text-slate-200">src/data/kobayashiLands.ts</code>.
+                  </li>
+                  <li>
                     <span className="font-semibold text-slate-100">Client-Side Simulations:</span>{' '}
                     Sun/Moon orbital equations (<code className="font-mono-tabular">astronomy.ts</code>),
                     Biot–Savart / RK4 magnetic field &amp; CERN LHC coil models (

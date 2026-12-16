@@ -5,14 +5,25 @@ import { ECLIPSES } from '../data/eclipses';
 import {
   computeDiversionComparison,
   EMERGENCY_DIVERSION_CASES,
+  interpolateFlatDiskLonLat,
+  slerpLonLat,
 } from '../data/emergencyDiversions';
 import { COMMERCIAL_FLIGHTS } from '../data/flights';
 import { LIDAR_ARCHAEOLOGY_SITES, LidarArchaeologySite } from '../data/lidarSites';
 import { buildAllPlaces } from '../data/places';
+import { ANTARCTICA_STATIONS, AntarcticaStation } from '../data/antarcticaStations';
+import {
+  KOBAYASHI_INNER_ICE_R,
+  KOBAYASHI_OUTER_LANDS,
+  KOBAYASHI_OUTER_RING_R,
+  KobayashiLandDef,
+} from '../data/kobayashiLands';
 import { SUBSEA_CABLES } from '../data/subseaCables';
 import { WORLD_RECORD_YACHTS } from '../data/yachts';
 import {
   CernMagneticMode,
+  CityPairEndpoint,
+  CityPairFlightCameraMode,
   ContextMenuState,
   EclipseCauseMode,
   EclipseEntry,
@@ -56,9 +67,12 @@ import {
   azAlt,
   computeAnalemmaTropicEvents,
   computeAnalemmaTropicState,
+  computeFlatDiskSightline,
+  computeTfeUnionTelemetry,
   computeVitaminDInfo,
   DEFAULT_WIREFRAME_COLOR,
   DISK_RAD,
+  EARTH_RADIUS_KM,
   findLocalSolarNoonMs,
   findLunarPhaseTime,
   gpos,
@@ -87,16 +101,32 @@ import {
   sphDir,
   SUN_DIST,
   SUN_RADIUS,
+  TFE_EVENT_UTC_MS,
   TILE_Z,
+  UNION_GLACIER_LAT,
+  UNION_GLACIER_LON,
   utcYearStartMs,
 } from './astronomy';
 import { createAuroraSystem, AuroraSystem, getAuroraLatRange } from './aurora';
 import { createBathymetryFlowSystem, BathymetryFlowSystem } from './bathymetryFlow';
 import { createConstellationSystem, ConstellationSystem } from './constellations';
 import { createDisasterSystem, DisasterSystem } from './disasters';
-import { createFlightSystem, FlightSystem } from './flightRoutes';
+import {
+  DEFAULT_DOME_CONVEXITY,
+  DEFAULT_DOME_HEIGHT,
+  MAX_DOME_CONVEXITY,
+  MAX_DOME_HEIGHT,
+  MIN_DOME_CONVEXITY,
+  MIN_DOME_HEIGHT,
+  solveDomeCausticFocus,
+} from './domeRaytracer';
+import { createFlightSystem, createJetMesh, FlightSystem } from './flightRoutes';
 import { buildHistoricalMapTexture } from './historicalMaps';
 import { createIssSystem, IssSystem } from './issOrbit';
+import {
+  createKobayashiOuterWorldsSystem,
+  KobayashiOuterWorldsSystem,
+} from './kobayashiOuterWorlds';
 import { createLeuchtturm, LeuchtturmHandle } from './lighthouse';
 import { createMagneticSystem, MagneticSystem } from './magnetism';
 import {
@@ -507,6 +537,7 @@ export interface EngineCallbacks {
   onContextMenu: (menu: ContextMenuState) => void;
   onToggleMenuShortcut: () => void;
   onCupCanvasUpdate?: (sunAz: number, sunAlt: number) => void;
+  onLaunchCityPairFlight?: () => void;
 }
 
 export class EarthEngine {
@@ -645,9 +676,15 @@ export class EarthEngine {
   private moonAnaG: THREE.Line;
   private moonAnaDots: THREE.Points;
 
-  // Lighthouse NPC 3D Daylight Shadow + 1x Height Vitamin D Threshold Ring
+  // Lighthouse NPC 3D Daylight Shadow + Gnomon Pole + 24h Shadow Curve + 1x Vitamin D Ring
   private npcShadowGroup: THREE.Group;
   private npcShadowMat: THREE.MeshBasicMaterial;
+  private npcPoleGroup: THREE.Group;
+  private npcShadowRod: THREE.Line;
+  private npc24hShadowPivot: THREE.Group;
+  private npc24hShadowLines: THREE.LineSegments;
+  private npc24hShadowKey = '';
+  private _npcM4 = new THREE.Matrix4();
   private npcVitDRingMat: THREE.LineBasicMaterial;
   private npcVitDRing: THREE.Line;
 
@@ -659,6 +696,23 @@ export class EarthEngine {
   private cuspNephroid: THREE.Line;
   private cuspRays: THREE.LineSegments;
   private cuspLabelEl: HTMLDivElement;
+
+  private kobayashiSystem: KobayashiOuterWorldsSystem;
+  private domeHeight = DEFAULT_DOME_HEIGHT;
+  private domeConvexity = DEFAULT_DOME_CONVEXITY;
+  private kobaN1LabelEl: HTMLDivElement;
+  private kobaLandsLabelEl: HTMLDivElement;
+  private kobaHotspotLabelEl: HTMLDivElement;
+  private kobaOuterRingLabelEl: HTMLDivElement;
+  private selectedKobayashiLandId: number | null = null;
+  private kobayashiPinsGroup: THREE.Group;
+  private kobayashiPinEntries: Array<{
+    land: KobayashiLandDef;
+    holder: THREE.Group;
+    ring: THREE.Mesh;
+    pos: THREE.Vector3;
+    el: HTMLDivElement;
+  }> = [];
 
   // Polar Dielectric Vortex Beam & Globe Umbral Shadow Cone
   private eclipseCauseMode: EclipseCauseMode = 'globeUmbra';
@@ -701,6 +755,49 @@ export class EarthEngine {
   private diversionPlannedLine: THREE.Line | null = null;
   private diversionFlatChordLine: THREE.Line | null = null;
   private diversionActualLine: THREE.Line | null = null;
+  private cityPairGroup: THREE.Group;
+  private cityPairStops: CityPairEndpoint[] = [];
+  private cityPairDrawMode = false;
+  private cityPairGcKm: number | null = null;
+  private cityPairFlatKm: number | null = null;
+  private cityPairLegKm: number[] = [];
+  private cityPairCumKm: number[] = [0];
+  private lastCityPairRenderKey = '';
+  private cityPairStopTowers: LeuchtturmHandle[] = [];
+  private cityPairStopRings: THREE.Mesh[] = [];
+  private cityPairStopPositions: THREE.Vector3[] = [];
+  private cityPairStopEls: HTMLDivElement[] = [];
+  private cityPairStopOffsets: Array<{ dx: number; dy: number }> = [];
+  private cityPairBadgeCleanups: Array<() => void> = [];
+  private cityPairGcLine: THREE.Line | null = null;
+  private cityPairFlatLine: THREE.Line | null = null;
+  private cityPairPlane: THREE.Group | null = null;
+  private cityPairDistEl: HTMLDivElement;
+  private cityPairDistTextEl: HTMLSpanElement;
+  private cityPairDistFlyBtnEl: HTMLButtonElement;
+  private cityPairDistOffset = { dx: 0, dy: 0 };
+  private cityPairFlightActive = false;
+  private cityPairFlightPaused = false;
+  private cityPairFlightCamMode: CityPairFlightCameraMode = 'chase';
+  private cityPairFlightSpeedMult = 800;
+  private cityPairFlightProgress = 0;
+  private cityPairFlightAltKm = 18;
+  private cityPairFlightCurLat = 0;
+  private cityPairFlightCurLon = 0;
+  private cityPairFlightHeadingDeg = 0;
+  private cityPairFlightLegIndex = 0;
+  private cityPairFlightLookYaw = 0;
+  private cityPairFlightLookPitch = 0;
+  private cityPairFlightCamZoom = 1.0;
+  private _cpPosPrev = new THREE.Vector3();
+  private _cpPosNext = new THREE.Vector3();
+  private _cpMidPos = new THREE.Vector3();
+  private _cpNorm = new THREE.Vector3();
+  private _cpUp = new THREE.Vector3();
+  private _cpFwd = new THREE.Vector3();
+  private _cpRight = new THREE.Vector3();
+  private _cpFwdPrev = new THREE.Vector3();
+  private _cpTurnDelta = new THREE.Vector3();
   private weatherSystem: WeatherSystem;
   private disasterSystem: DisasterSystem;
   private constellationSystem: ConstellationSystem;
@@ -735,6 +832,36 @@ export class EarthEngine {
   private issYaw = 0;
   private issPitch = -0.82;
 
+  // Dec 14 Union Glacier TFE Anniversary 3D visualizer (camp sundial, sightlines, rim-star guide)
+  private tfeUnionMode = false;
+  private stripDaylightForStars = false;
+  private tfeGroup: THREE.Group;
+  private tfeCampPivot: THREE.Group;
+  private tfeDialRing: THREE.Line;
+  private tfeDialCross: THREE.LineSegments;
+  private tfeObsOrbitRing: THREE.Line;
+  private tfeObservedBeam: THREE.Line;
+  private tfeObsOrb: THREE.Group;
+  private tfeFlatBeam: THREE.Line;
+  private tfeCuspBeam: THREE.Line;
+  private tfeShadowBeam: THREE.Line;
+  private tfeFlatShadowBeam: THREE.Line;
+  private tfeSecondSunShadowBeam: THREE.Line;
+  private tfeObsShadowLoop: THREE.LineLoop;
+  private tfeFlatShadowArc: THREE.LineSegments;
+  private tfeSecondSunShadowArc: THREE.LineSegments;
+  private tfePoleGroup: THREE.Group;
+  private tfeBendArc: THREE.Line;
+  private tfeRimStarRing: THREE.Line;
+  private tfeVisionDomeGroup: THREE.Group;
+  private tfeNorthEl: HTMLDivElement;
+  private tfeSouthEl: HTMLDivElement;
+  private tfeObsLabelEl: HTMLDivElement;
+  private tfeFlatLabelEl: HTMLDivElement;
+  private tfeLastRingLat = 999;
+  private tfeShadowCacheKey = '';
+  private _tfeM4 = new THREE.Matrix4();
+
   // Distance ruler 3D objects
   private rulerGroup: THREE.Group;
   private rulerLine: THREE.Line | null = null;
@@ -744,16 +871,26 @@ export class EarthEngine {
   private lastRulerUnderside = false;
   private lastRulerGK = 0;
 
-  // Labels
+  // Labels & Antarctica Station Pins
   private places: PlaceEntry[] = [];
   private labelItems: LabelItem[] = [];
+  private selectedAntarcticaStationId: string | null = null;
+  private antarcticaPinsGroup: THREE.Group;
+  private antarcticaPinEntries: Array<{
+    station: AntarcticaStation;
+    holder: THREE.Group;
+    sphere: THREE.Mesh;
+    ring: THREE.Mesh;
+    pos: THREE.Vector3;
+    el: HTMLDivElement;
+  }> = [];
 
   // State
   private loaded = false;
   private loadingText = 'Loading global elevation + bathymetry tiles…';
   private errorText: string | null = null;
   private mode: TerrainMode = 'terrain';
-  private magneticPreset: MagneticPresetId = 'twoRing';
+  private magneticPreset: MagneticPresetId = 'kobayashiOuterRing';
   private historyMapId: HistoricalMapId = 'gleason1892';
   private historyMapOpacity = 0.78;
   private flipDeg = 0;
@@ -799,7 +936,7 @@ export class EarthEngine {
   private analemmaEarthSpinAuto = false;
   private lastLockCamAzDeg = 0;
   private wireframeColor = DEFAULT_WIREFRAME_COLOR;
-  private activePresetLabel = 'Mt. Everest · NW Lighthouse';
+  private activePresetLabel = 'Live Sky · Sun at Current Time';
   private activeEclipseId: string | null = null;
 
   private obs = { u: 0.5, v: 0.5, ground: 0, agl: 0, bonus: 0, alt: 0 };
@@ -817,9 +954,9 @@ export class EarthEngine {
     geoLabels: true,
     autoCullZoomLabels: true,
     magLines: false,
-    magDots: true,
-    magRings: true,
-    seaDots: true,
+    magDots: false,
+    magRings: false,
+    seaDots: false,
     seaLines: false,
     flightRoutes: false,
     yachtRoutes: false,
@@ -828,7 +965,7 @@ export class EarthEngine {
     weatherClouds: false,
     disasters: false,
     historyMap: false,
-    aurora: true,
+    aurora: false,
     legend: true,
     seasonalSnow: true,
     sunTrack: true,
@@ -836,7 +973,9 @@ export class EarthEngine {
     constellations: false,
     coffeeCup: false,
     secondSunCusp: false,
+    kobayashiOuter: true,
     polarEclipseBeam: false,
+    antarcticaPins: false,
     altitudeSlice: true,
     faceted: false,
     wireframe: true,
@@ -1593,7 +1732,7 @@ export class EarthEngine {
         'position',
         new THREE.Float32BufferAttribute(new Float32Array(rayCount * 2 * 3), 3)
       ),
-      new THREE.LineBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.34 })
+      new THREE.LineBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.52 })
     );
     this.cuspRays.frustumCulled = false;
     this.cuspGroup.add(this.cuspRays);
@@ -1604,6 +1743,31 @@ export class EarthEngine {
     this.cuspLabelEl.style.color = '#fde68a';
     this.cuspLabelEl.style.display = 'none';
     this.labelLayer.appendChild(this.cuspLabelEl);
+
+    // Kobayashi Outer 32 Lands + Cold Glacial Ice + 2nd-Sun Outer Hotspot + Gold/Teal Rim
+    this.kobayashiSystem = createKobayashiOuterWorldsSystem();
+    this.disk.add(this.kobayashiSystem.group);
+    const mkKobaBadge = (text: string, color: string, border: string) => {
+      const el = document.createElement('div');
+      el.className = 'map-label';
+      el.textContent = text;
+      el.style.color = color;
+      el.style.borderColor = border;
+      el.style.background = 'rgba(4, 10, 24, 0.84)';
+      el.style.fontSize = '10px';
+      el.style.pointerEvents = 'none';
+      el.style.display = 'none';
+      this.labelLayer.appendChild(el);
+      return el;
+    };
+    this.kobaN1LabelEl = mkKobaBadge('N1 Outer-World Ring', '#c4b5fd', 'rgba(167,139,250,0.6)');
+    this.kobaLandsLabelEl = mkKobaBadge('Kobayashi Map (Jan 1907) · 32 Outer Lands', '#e2e8f0', 'rgba(125,211,252,0.72)');
+    this.kobaHotspotLabelEl = mkKobaBadge('✦ 2nd Sun Cold Hotspot', '#67e8f9', 'rgba(56,189,248,0.75)');
+    this.kobaOuterRingLabelEl = mkKobaBadge('Kobayashi 1907 Outer Ring', '#fde047', 'rgba(250,204,21,0.65)');
+    this.kobayashiPinsGroup = new THREE.Group();
+    this.kobayashiPinsGroup.visible = false;
+    this.disk.add(this.kobayashiPinsGroup);
+    this.initKobayashiPins();
 
     // Magnetic system (toroidal flowing polarity dots + rings + CERN LHC engine)
     this.magSystem = createMagneticSystem();
@@ -1649,6 +1813,103 @@ export class EarthEngine {
     this.diversionGroup = new THREE.Group();
     this.diversionGroup.visible = false;
     this.disk.add(this.diversionGroup);
+
+    // Multi-Stop City Path, Twin/Multi NPC Lighthouses & Custom Route Flight Group
+    this.cityPairGroup = new THREE.Group();
+    this.cityPairGroup.visible = false;
+    this.disk.add(this.cityPairGroup);
+
+    const distEl = document.createElement('div');
+    distEl.className = 'map-label';
+    distEl.style.color = '#fde68a';
+    distEl.style.borderColor = 'rgba(251,191,36,0.65)';
+    distEl.style.background = 'rgba(4, 10, 24, 0.94)';
+    distEl.style.fontSize = '10.5px';
+    distEl.style.fontWeight = '700';
+    distEl.style.pointerEvents = 'auto';
+    distEl.style.cursor = 'grab';
+    distEl.style.userSelect = 'none';
+    distEl.style.touchAction = 'none';
+    distEl.style.display = 'none';
+    distEl.style.textAlign = 'center';
+    distEl.style.padding = '5px 8px';
+    distEl.title = 'Drag to reposition text · Click Fly Route to launch sky explorer';
+
+    const distTextSpan = document.createElement('span');
+    distTextSpan.style.display = 'block';
+    const distFlyBtn = document.createElement('button');
+    distFlyBtn.type = 'button';
+    distFlyBtn.textContent = '✈ Fly Route & Explore Sky';
+    distFlyBtn.style.cssText =
+      'display:block;margin:4px auto 0;padding:3px 9px;border-radius:9999px;background:linear-gradient(90deg,#06b6d4,#0284c7);color:#020617;font-size:10px;font-weight:800;border:1px solid rgba(103,232,249,0.85);cursor:pointer;pointer-events:auto;white-space:nowrap;';
+    distFlyBtn.addEventListener('pointerdown', (ev) => {
+      ev.stopPropagation();
+    });
+    distFlyBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      if (this.callbacks.onLaunchCityPairFlight) {
+        this.callbacks.onLaunchCityPairFlight();
+      } else {
+        this.startCityPairFlight('chase');
+      }
+    });
+
+    distEl.appendChild(distTextSpan);
+    distEl.appendChild(distFlyBtn);
+
+    {
+      let dragging = false;
+      let startX = 0;
+      let startY = 0;
+      let origDx = 0;
+      let origDy = 0;
+      const onDistDown = (ev: PointerEvent) => {
+        if ((ev.target as HTMLElement)?.closest('button')) return;
+        if (ev.button !== 0 && ev.pointerType === 'mouse') return;
+        ev.stopPropagation();
+        ev.preventDefault();
+        dragging = true;
+        startX = ev.clientX;
+        startY = ev.clientY;
+        origDx = this.cityPairDistOffset.dx;
+        origDy = this.cityPairDistOffset.dy;
+        distEl.style.cursor = 'grabbing';
+      };
+      const onDistMove = (ev: PointerEvent) => {
+        if (!dragging) return;
+        this.cityPairDistOffset = {
+          dx: origDx + (ev.clientX - startX),
+          dy: origDy + (ev.clientY - startY),
+        };
+      };
+      const onDistUp = () => {
+        if (!dragging) return;
+        dragging = false;
+        distEl.style.cursor = 'grab';
+      };
+      const onDistDblClick = (ev: MouseEvent) => {
+        if ((ev.target as HTMLElement)?.closest('button')) return;
+        ev.stopPropagation();
+        this.cityPairDistOffset = { dx: 0, dy: 0 };
+      };
+      distEl.addEventListener('pointerdown', onDistDown);
+      distEl.addEventListener('dblclick', onDistDblClick);
+      window.addEventListener('pointermove', onDistMove);
+      window.addEventListener('pointerup', onDistUp);
+      window.addEventListener('pointercancel', onDistUp);
+      this.cleanupFns.push(() => {
+        distEl.removeEventListener('pointerdown', onDistDown);
+        distEl.removeEventListener('dblclick', onDistDblClick);
+        window.removeEventListener('pointermove', onDistMove);
+        window.removeEventListener('pointerup', onDistUp);
+        window.removeEventListener('pointercancel', onDistUp);
+      });
+    }
+
+    this.labelLayer.appendChild(distEl);
+    this.cityPairDistEl = distEl;
+    this.cityPairDistTextEl = distTextSpan;
+    this.cityPairDistFlyBtnEl = distFlyBtn;
 
     // Real-time 3D clouds (Cumulus, Cumulonimbus, Stratus, Cirrus), wind advection & rain/snow
     this.weatherSystem = createWeatherSystem(() => this.emitSnapshot());
@@ -1749,6 +2010,46 @@ export class EarthEngine {
     shadowMesh.renderOrder = 5;
     this.npcShadowGroup.add(shadowMesh);
 
+    // NPC Survey Gnomon Pole (height = 17.8 matching 1x Vit-D threshold ring) + crisp shadow tip rod
+    this.npcPoleGroup = new THREE.Group();
+    const npcBaseMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.5, 2.0, 1.2, 16),
+      new THREE.MeshBasicMaterial({ color: 0x1e293b })
+    );
+    npcBaseMesh.position.y = 0.6;
+    const npcShaftMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.42, 0.58, 17.8, 12),
+      new THREE.MeshBasicMaterial({ color: 0xf8fafc })
+    );
+    npcShaftMesh.position.y = 8.9;
+    const npcBandMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.54, 0.54, 4.2, 12),
+      new THREE.MeshBasicMaterial({ color: 0xf59e0b })
+    );
+    npcBandMesh.position.y = 11.4;
+    const npcCapMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(1.15, 14, 10),
+      new THREE.MeshBasicMaterial({ color: 0xfde047 })
+    );
+    npcCapMesh.position.y = 18.0;
+    this.npcPoleGroup.add(npcBaseMesh, npcShaftMesh, npcBandMesh, npcCapMesh);
+
+    this.npcShadowRod = mkLine(2, 0xfbbf24);
+    (this.npcShadowRod.material as THREE.LineBasicMaterial).opacity = 0.95;
+
+    this.npc24hShadowPivot = new THREE.Group();
+    const npc24Geo = new THREE.BufferGeometry();
+    npc24Geo.setAttribute(
+      'position',
+      new THREE.BufferAttribute(new Float32Array(72 * 2 * 3), 3)
+    );
+    this.npc24hShadowLines = new THREE.LineSegments(
+      npc24Geo,
+      new THREE.LineBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.78 })
+    );
+    this.npc24hShadowLines.frustumCulled = false;
+    this.npc24hShadowPivot.add(this.npc24hShadowLines);
+
     const vitDRingPts = new Float32Array(65 * 3);
     for (let i = 0; i <= 64; i++) {
       const th = (i / 64) * Math.PI * 2;
@@ -1765,7 +2066,13 @@ export class EarthEngine {
     });
     this.npcVitDRing = new THREE.Line(vitDRingGeo, this.npcVitDRingMat);
     this.npcVitDRing.frustumCulled = false;
-    this.disk.add(this.npcShadowGroup, this.npcVitDRing);
+    this.disk.add(
+      this.npcShadowGroup,
+      this.npcPoleGroup,
+      this.npcShadowRod,
+      this.npc24hShadowPivot,
+      this.npcVitDRing
+    );
 
     this.npcHintEl = document.createElement('div');
     this.npcHintEl.className = 'map-label npc-hint';
@@ -1773,9 +2080,226 @@ export class EarthEngine {
     this.npcHintEl.style.display = 'none';
     this.labelLayer.appendChild(this.npcHintEl);
 
+    // Dec 14 Union Glacier TFE Anniversary 3D Camp Sundial, Sightlines & Rim-Star Guide
+    this.tfeGroup = new THREE.Group();
+    this.tfeGroup.visible = false;
+    this.tfeCampPivot = new THREE.Group();
+    this.tfeGroup.add(this.tfeCampPivot);
+
+    const dialPts = new Float32Array(65 * 3);
+    for (let i = 0; i <= 64; i++) {
+      const th = (i / 64) * Math.PI * 2;
+      dialPts[i * 3] = Math.cos(th) * 46;
+      dialPts[i * 3 + 1] = 0.25;
+      dialPts[i * 3 + 2] = Math.sin(th) * 46;
+    }
+    const dialGeo = new THREE.BufferGeometry();
+    dialGeo.setAttribute('position', new THREE.BufferAttribute(dialPts, 3));
+    this.tfeDialRing = new THREE.Line(
+      dialGeo,
+      new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.72 })
+    );
+    this.tfeDialRing.frustumCulled = false;
+
+    // Crosshairs: N (-Z, length 54), S (+Z, length 50), E-W (X, length 46), + North pointer arrow
+    const crossPts = new Float32Array([
+      0, 0.28, -54, 0, 0.28, 50,
+      -46, 0.28, 0, 46, 0.28, 0,
+      0, 0.32, -54, -4.5, 0.32, -46,
+      0, 0.32, -54, 4.5, 0.32, -46,
+    ]);
+    const crossGeo = new THREE.BufferGeometry();
+    crossGeo.setAttribute('position', new THREE.BufferAttribute(crossPts, 3));
+    this.tfeDialCross = new THREE.LineSegments(
+      crossGeo,
+      new THREE.LineBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.65 })
+    );
+    this.tfeDialCross.frustumCulled = false;
+
+    this.tfeObsOrbitRing = mkLine(65, 0x22d3ee);
+    (this.tfeObsOrbitRing.material as THREE.LineBasicMaterial).opacity = 0.42;
+    this.tfeObservedBeam = mkLine(2, 0x22d3ee);
+    (this.tfeObservedBeam.material as THREE.LineBasicMaterial).opacity = 0.92;
+    this.tfeShadowBeam = mkLine(2, 0xf43f5e);
+    (this.tfeShadowBeam.material as THREE.LineBasicMaterial).opacity = 0.95;
+    this.tfeFlatShadowBeam = mkLine(2, 0xf97316);
+    (this.tfeFlatShadowBeam.material as THREE.LineBasicMaterial).opacity = 0.92;
+    this.tfeSecondSunShadowBeam = mkLine(2, 0x2dd4bf);
+    (this.tfeSecondSunShadowBeam.material as THREE.LineBasicMaterial).opacity = 0.95;
+
+    const obsLoopGeo = new THREE.BufferGeometry();
+    obsLoopGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(72 * 3), 3));
+    this.tfeObsShadowLoop = new THREE.LineLoop(
+      obsLoopGeo,
+      new THREE.LineBasicMaterial({ color: 0xf43f5e, transparent: true, opacity: 0.78 })
+    );
+    this.tfeObsShadowLoop.frustumCulled = false;
+
+    const mkSegArc = (hex: number, op: number) => {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(72 * 2 * 3), 3));
+      const ls = new THREE.LineSegments(
+        g,
+        new THREE.LineBasicMaterial({ color: hex, transparent: true, opacity: op })
+      );
+      ls.frustumCulled = false;
+      return ls;
+    };
+    this.tfeFlatShadowArc = mkSegArc(0xf97316, 0.72);
+    this.tfeSecondSunShadowArc = mkSegArc(0x2dd4bf, 0.82);
+
+    // Union Glacier 3D Survey Gnomon Pole (H = 18 dial units)
+    this.tfePoleGroup = new THREE.Group();
+    const tfeBase = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.2, 2.8, 1.4, 16),
+      new THREE.MeshBasicMaterial({ color: 0x0f172a })
+    );
+    tfeBase.position.y = 0.7;
+    const tfeMast = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.55, 0.75, 18.0, 14),
+      new THREE.MeshBasicMaterial({ color: 0xf8fafc })
+    );
+    tfeMast.position.y = 9.0;
+    const tfeOrangeBand = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.68, 0.68, 4.5, 14),
+      new THREE.MeshBasicMaterial({ color: 0xf97316 })
+    );
+    tfeOrangeBand.position.y = 12.2;
+    const tfeFinial = new THREE.Mesh(
+      new THREE.SphereGeometry(1.3, 14, 10),
+      new THREE.MeshBasicMaterial({ color: 0xfef08a })
+    );
+    tfeFinial.position.y = 18.3;
+    this.tfePoleGroup.add(tfeBase, tfeMast, tfeOrangeBand, tfeFinial);
+
+    this.tfeBendArc = mkLine(49, 0xf472b6);
+    (this.tfeBendArc.material as THREE.LineBasicMaterial).opacity = 0.88;
+
+    // Composite 3-part reticle for Observed 360° Sun position in sky
+    this.tfeObsOrb = new THREE.Group();
+    const obsCore = new THREE.Mesh(
+      new THREE.SphereGeometry(3.4, 16, 12),
+      new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.92 })
+    );
+    const obsReticleInner = new THREE.Mesh(
+      new THREE.TorusGeometry(6.2, 0.28, 8, 32),
+      new THREE.MeshBasicMaterial({ color: 0x67e8f9, transparent: true, opacity: 0.85 })
+    );
+    const obsReticleOuter = new THREE.Mesh(
+      new THREE.TorusGeometry(9.0, 0.18, 8, 32),
+      new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.72 })
+    );
+    obsReticleOuter.rotation.x = Math.PI / 2;
+    this.tfeObsOrb.add(obsCore, obsReticleInner, obsReticleOuter);
+
+    this.tfeVisionDomeGroup = new THREE.Group();
+    const visionHorizonPts = new Float32Array(65 * 3);
+    const visionDomeRadius = 112;
+    for (let i = 0; i <= 64; i++) {
+      const th = (i / 64) * Math.PI * 2;
+      visionHorizonPts[i * 3] = Math.cos(th) * visionDomeRadius;
+      visionHorizonPts[i * 3 + 1] = 0.5;
+      visionHorizonPts[i * 3 + 2] = Math.sin(th) * visionDomeRadius;
+    }
+    const vhGeo = new THREE.BufferGeometry();
+    vhGeo.setAttribute('position', new THREE.BufferAttribute(visionHorizonPts, 3));
+    const vhLine = new THREE.Line(
+      vhGeo,
+      new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.45 })
+    );
+    vhLine.frustumCulled = false;
+    this.tfeVisionDomeGroup.add(vhLine);
+
+    for (let arch = 0; arch < 2; arch++) {
+      const archPts = new Float32Array(49 * 3);
+      const rotAng = arch * (Math.PI / 2);
+      const ca = Math.cos(rotAng);
+      const sa = Math.sin(rotAng);
+      for (let i = 0; i <= 48; i++) {
+        const ang = (i / 48) * Math.PI;
+        const rLocal = Math.cos(ang) * visionDomeRadius;
+        const yLocal = Math.sin(ang) * 44;
+        archPts[i * 3] = rLocal * ca;
+        archPts[i * 3 + 1] = yLocal;
+        archPts[i * 3 + 2] = rLocal * sa;
+      }
+      const archGeo = new THREE.BufferGeometry();
+      archGeo.setAttribute('position', new THREE.BufferAttribute(archPts, 3));
+      const archLine = new THREE.Line(
+        archGeo,
+        new THREE.LineBasicMaterial({ color: 0x67e8f9, transparent: true, opacity: 0.28 })
+      );
+      archLine.frustumCulled = false;
+      this.tfeVisionDomeGroup.add(archLine);
+    }
+
+    this.tfeCampPivot.add(
+      this.tfeDialRing,
+      this.tfeDialCross,
+      this.tfeObsOrbitRing,
+      this.tfeObservedBeam,
+      this.tfeShadowBeam,
+      this.tfeFlatShadowBeam,
+      this.tfeSecondSunShadowBeam,
+      this.tfeObsShadowLoop,
+      this.tfeFlatShadowArc,
+      this.tfeSecondSunShadowArc,
+      this.tfePoleGroup,
+      this.tfeBendArc,
+      this.tfeObsOrb,
+      this.tfeVisionDomeGroup
+    );
+
+    this.tfeFlatBeam = mkLine(2, 0xf59e0b);
+    (this.tfeFlatBeam.material as THREE.LineBasicMaterial).opacity = 0.88;
+    this.tfeCuspBeam = mkLine(2, 0xfde047);
+    (this.tfeCuspBeam.material as THREE.LineBasicMaterial).opacity = 0.68;
+
+    const rimPts = new Float32Array(129 * 3);
+    for (let i = 0; i <= 128; i++) {
+      const th = (i / 128) * Math.PI * 2;
+      rimPts[i * 3] = Math.cos(th) * (DISK_RAD - 6);
+      rimPts[i * 3 + 1] = 26;
+      rimPts[i * 3 + 2] = Math.sin(th) * (DISK_RAD - 6);
+    }
+    const rimStarGeo = new THREE.BufferGeometry();
+    rimStarGeo.setAttribute('position', new THREE.BufferAttribute(rimPts, 3));
+    this.tfeRimStarRing = new THREE.Line(
+      rimStarGeo,
+      new THREE.LineBasicMaterial({ color: 0xa78bfa, transparent: true, opacity: 0.56 })
+    );
+    this.tfeRimStarRing.frustumCulled = false;
+
+    this.tfeGroup.add(this.tfeFlatBeam, this.tfeCuspBeam, this.tfeRimStarRing);
+    this.disk.add(this.tfeGroup);
+
+    const mkTfeLabel = (text: string, color: string, border: string) => {
+      const el = document.createElement('div');
+      el.className = 'map-label';
+      el.textContent = text;
+      el.style.color = color;
+      el.style.borderColor = border;
+      el.style.background = 'rgba(4, 10, 24, 0.84)';
+      el.style.fontSize = '10px';
+      el.style.pointerEvents = 'none';
+      el.style.display = 'none';
+      this.labelLayer.appendChild(el);
+      return el;
+    };
+    this.tfeNorthEl = mkTfeLabel('N · Pole', '#e2e8f0', 'rgba(148,163,184,0.45)');
+    this.tfeSouthEl = mkTfeLabel('S · 180° Rim', '#fda4af', 'rgba(244,63,94,0.5)');
+    this.tfeObsLabelEl = mkTfeLabel('◎ 360° Observed Sun', '#67e8f9', 'rgba(34,211,238,0.65)');
+    this.tfeFlatLabelEl = mkTfeLabel('⟶ Straight Flat-Disk Ray', '#fcd34d', 'rgba(245,158,11,0.6)');
+
     // Multi-point Distance Ruler group
     this.rulerGroup = new THREE.Group();
     this.disk.add(this.rulerGroup);
+
+    // Antarctica 3D station pins group
+    this.antarcticaPinsGroup = new THREE.Group();
+    this.antarcticaPinsGroup.visible = false;
+    this.disk.add(this.antarcticaPinsGroup);
+    this.initAntarcticaPins();
 
     // Build DOM map labels
     this.places = buildAllPlaces();
@@ -1786,6 +2310,145 @@ export class EarthEngine {
 
     // Start loading elevation tiles
     void this.bootstrap();
+  }
+
+  private initAntarcticaPins() {
+    const stalkGeo = new THREE.CylinderGeometry(0.95, 1.35, 14, 10);
+    stalkGeo.translate(0, 7, 0);
+    const sphereGeo = new THREE.SphereGeometry(3.6, 14, 10);
+    const ringGeo = new THREE.RingGeometry(4.6, 7.0, 24);
+    ringGeo.rotateX(-Math.PI / 2);
+
+    for (const station of ANTARCTICA_STATIONS) {
+      const holder = new THREE.Group();
+      const stalkMat = new THREE.MeshBasicMaterial({
+        color: station.countryHex,
+        transparent: true,
+        opacity: 0.88,
+      });
+      const stalk = new THREE.Mesh(stalkGeo, stalkMat);
+
+      const sphereMat = new THREE.MeshBasicMaterial({
+        color: station.countryHex,
+      });
+      const sphere = new THREE.Mesh(sphereGeo, sphereMat);
+      sphere.position.y = 15.5;
+
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: station.countryHex,
+        transparent: true,
+        opacity: 0.65,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.position.y = 1.1;
+
+      holder.add(stalk, sphere, ring);
+      this.antarcticaPinsGroup.add(holder);
+
+      const el = document.createElement('div');
+      el.className = 'map-label';
+      el.textContent = `${station.flag} ${station.shortName}`;
+      el.style.borderColor = station.countryColor;
+      el.style.color = '#f8fafc';
+      el.style.background = 'rgba(7, 13, 27, 0.88)';
+      el.style.fontSize = '10px';
+      el.style.fontWeight = '600';
+      el.style.padding = '2px 6px';
+      el.style.cursor = 'pointer';
+      el.style.pointerEvents = 'auto';
+      el.style.display = 'none';
+      el.onclick = (ev) => {
+        ev.stopPropagation();
+        this.selectAntarcticaStation(station.id, { frameCamera: true });
+      };
+      this.labelLayer.appendChild(el);
+
+      this.antarcticaPinEntries.push({
+        station,
+        holder,
+        sphere,
+        ring,
+        pos: new THREE.Vector3(),
+        el,
+      });
+    }
+  }
+
+  private initKobayashiPins() {
+    const stalkGeo = new THREE.CylinderGeometry(1.4, 2.0, 22, 10);
+    stalkGeo.translate(0, 11, 0);
+    const beaconGeo = new THREE.OctahedronGeometry(5.8, 0);
+    const ringGeo = new THREE.RingGeometry(8.5, 13.5, 24);
+    ringGeo.rotateX(-Math.PI / 2);
+
+    for (const land of KOBAYASHI_OUTER_LANDS) {
+      const holder = new THREE.Group();
+      const colorHex = new THREE.Color(land.accentHex);
+
+      const stalk = new THREE.Mesh(
+        stalkGeo,
+        new THREE.MeshBasicMaterial({
+          color: colorHex,
+          transparent: true,
+          opacity: 0.85,
+        })
+      );
+      const beacon = new THREE.Mesh(
+        beaconGeo,
+        new THREE.MeshBasicMaterial({ color: colorHex })
+      );
+      beacon.position.y = 25;
+
+      const ring = new THREE.Mesh(
+        ringGeo,
+        new THREE.MeshBasicMaterial({
+          color: colorHex,
+          transparent: true,
+          opacity: 0.72,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      ring.position.y = 1.6;
+
+      holder.add(stalk, beacon, ring);
+      const peak = this.kobayashiSystem.landPeaks.get(land.id);
+      const pos = new THREE.Vector3(
+        peak ? peak.x : land.wx,
+        peak ? Math.max(8, peak.y) : land.peakHeight * 0.65,
+        peak ? peak.z : land.wz
+      );
+      holder.position.copy(pos);
+      this.kobayashiPinsGroup.add(holder);
+
+      const el = document.createElement('div');
+      el.className = 'map-label';
+      el.textContent = `${String(land.id).padStart(2, '0')} · ${land.name}`;
+      el.style.borderColor = land.accentHex;
+      el.style.color = '#f8fafc';
+      el.style.background = 'rgba(5, 11, 24, 0.88)';
+      el.style.fontSize = '9.5px';
+      el.style.fontWeight = '600';
+      el.style.padding = '2px 6px';
+      el.style.cursor = 'pointer';
+      el.style.pointerEvents = 'auto';
+      el.style.display = 'none';
+      el.onclick = (ev) => {
+        ev.stopPropagation();
+        this.selectKobayashiLand(land.id, { frameCamera: true });
+      };
+      this.labelLayer.appendChild(el);
+
+      this.kobayashiPinEntries.push({
+        land,
+        holder,
+        ring,
+        pos,
+        el,
+      });
+    }
   }
 
   private initLabels() {
@@ -1848,7 +2511,9 @@ export class EarthEngine {
       const inBow = this.yachtSystem.getStateSnapshot().bowView;
       const inIss = this.issSystem.getSnapshot(this.simT).cockpitView;
       const inRace = this.raceSystem.isActive() && !this.raceSystem.isPaused();
-      return !(this.eyeView || this.localGroundState.active || inFlight || inBow || inIss || inRace);
+      const inPairFly =
+        this.cityPairFlightActive && this.cityPairFlightCamMode !== 'explore';
+      return !(this.eyeView || this.localGroundState.active || inFlight || inBow || inIss || inRace || inPairFly);
     };
 
     const onPointerDown = (e: PointerEvent) => {
@@ -2007,12 +2672,44 @@ export class EarthEngine {
       const hit = this.raycastTerrain(e.clientX, e.clientY);
       if (!hit) return;
 
-      if (this.rulerActive) {
+      if (this.cityPairDrawMode && !this.cityPairFlightActive) {
+        const nextNum = this.cityPairStops.length + 1;
+        let stopName = `Pt ${nextNum} (${hit.lat.toFixed(1)}°, ${hit.lon.toFixed(1)}°)`;
+        let bestKm = 240;
+        for (const pl of this.places) {
+          if (pl.type !== 'city' && pl.type !== 'pk') continue;
+          const dKm = haversineKm(hit.lat, hit.lon, pl.lat, pl.lon);
+          if (dKm < bestKm) {
+            bestKm = dKm;
+            stopName = pl.name;
+          }
+        }
+        this.addCityPairStop({
+          id: `custom:${Date.now()}:${nextNum}`,
+          name: stopName,
+          lat: hit.lat,
+          lon: hit.lon,
+          meta: 'Map Pin',
+        });
+      } else if (this.rulerActive) {
         this.addRulerWaypoint(hit.lat, hit.lon, hit.alt);
       } else {
         this.obs.u = hit.u;
         this.obs.v = hit.v;
         this.obs.bonus = 0;
+        if (this.gm < 0.05 && this.layers.kobayashiOuter) {
+          const hx = (hit.u - 0.5) * PLANE_W;
+          const hz = (0.5 - hit.v) * PLANE_W;
+          const hr = Math.hypot(hx, hz);
+          if (hr > DISK_RAD) {
+            const hitLand = this.kobayashiSystem.findLandAtXZ(hx, hz);
+            if (hitLand) {
+              this.selectedKobayashiLandId = hitLand.id;
+              this.selectedAntarcticaStationId = null;
+              this.activePresetLabel = `Kobayashi 1907 · ${hitLand.name} (Belt ${hitLand.belt})`;
+            }
+          }
+        }
         this.applyObserver();
         this.scheduleObserverWeather(true);
         this.emitSnapshot();
@@ -2057,7 +2754,16 @@ export class EarthEngine {
         const inBow = this.yachtSystem.getStateSnapshot().bowView;
         const inIss = this.issSystem.getSnapshot(this.simT).cockpitView;
         const inRace = this.raceSystem.isActive() && !this.raceSystem.isPaused();
-        const firstPerson = this.eyeView || this.localGroundState.active || inFlight || inBow || inIss || inRace;
+        const inPairFly =
+          this.cityPairFlightActive && this.cityPairFlightCamMode !== 'explore';
+        const firstPerson =
+          this.eyeView ||
+          this.localGroundState.active ||
+          inFlight ||
+          inBow ||
+          inIss ||
+          inRace ||
+          inPairFly;
 
         // 2-finger Google Maps gestures: Pinch = Zoom, Vertical Drag = Tilt (phi only, never spins), Twist = Rotate
         if (this.activeTouches.size >= 2) {
@@ -2214,6 +2920,21 @@ export class EarthEngine {
           this.lookPitchVel = dPitch * 14;
         } else if (inRace) {
           this.raceSystem.addLookOffset(dx * touchLookGain, dy * touchLookGain);
+        } else if (inPairFly) {
+          const dYaw = -dx * touchLookGain;
+          const dPitch = dy * touchLookGain;
+          this.cityPairFlightLookYaw = THREE.MathUtils.clamp(
+            this.cityPairFlightLookYaw + dYaw,
+            -Math.PI,
+            Math.PI
+          );
+          this.cityPairFlightLookPitch = THREE.MathUtils.clamp(
+            this.cityPairFlightLookPitch + dPitch,
+            -1.2,
+            1.35
+          );
+          this.lookYawVel = dYaw * 14;
+          this.lookPitchVel = dPitch * 14;
         }
         return;
       }
@@ -2245,7 +2966,9 @@ export class EarthEngine {
       if (!dragging) {
         this.lastPointerPos = null;
         const raceRunning = this.raceSystem.isActive() && !this.raceSystem.isPaused();
-        if (!this.eyeView && !this.localGroundState.active && !raceRunning && !this.rulerActive) {
+        if (this.cityPairDrawMode && !this.cityPairFlightActive) {
+          dom.style.cursor = 'crosshair';
+        } else if (!this.eyeView && !this.localGroundState.active && !raceRunning && !this.rulerActive) {
           const hover = this.pickNpcScreenTarget(e.clientX, e.clientY);
           if (hover === 'lift') {
             dom.style.cursor = 'ns-resize';
@@ -2281,6 +3004,17 @@ export class EarthEngine {
         this.issPitch = THREE.MathUtils.clamp(this.issPitch - dy * 0.0035, -1.48, 0.25);
       } else if (this.raceSystem.isActive() && !this.raceSystem.isPaused()) {
         this.raceSystem.addLookOffset(dx * 0.0038, dy * 0.0038);
+      } else if (this.cityPairFlightActive && this.cityPairFlightCamMode !== 'explore') {
+        this.cityPairFlightLookYaw = THREE.MathUtils.clamp(
+          this.cityPairFlightLookYaw - dx * 0.0038,
+          -Math.PI,
+          Math.PI
+        );
+        this.cityPairFlightLookPitch = THREE.MathUtils.clamp(
+          this.cityPairFlightLookPitch - dy * 0.0038,
+          -1.2,
+          1.35
+        );
       }
     };
 
@@ -2328,10 +3062,17 @@ export class EarthEngine {
       } else if (this.raceSystem.isActive() && !this.raceSystem.isPaused()) {
         this.raceSystem.adjustZoom(Math.exp(e.deltaY * 0.0018));
         this.emitSnapshot();
+      } else if (this.cityPairFlightActive && this.cityPairFlightCamMode === 'chase') {
+        this.cityPairFlightCamZoom = THREE.MathUtils.clamp(
+          this.cityPairFlightCamZoom * Math.exp(e.deltaY * 0.0016),
+          0.35,
+          5.5
+        );
       } else if (
         this.flightSystem.getStateSnapshot((lon, lat) => this.hAt(lon, lat)).cockpitView ||
         this.yachtSystem.getStateSnapshot().bowView ||
-        this.issSystem.getSnapshot(this.simT).cockpitView
+        this.issSystem.getSnapshot(this.simT).cockpitView ||
+        (this.cityPairFlightActive && this.cityPairFlightCamMode === 'cockpit')
       ) {
         this.camera.fov = THREE.MathUtils.clamp(this.camera.fov + e.deltaY * 0.04, 32, 84);
         this.camera.updateProjectionMatrix();
@@ -2379,8 +3120,21 @@ export class EarthEngine {
           return;
         }
       }
+      if (this.cityPairFlightActive && e.code === 'Space' && !e.repeat) {
+        this.setCityPairFlightPaused(!this.cityPairFlightPaused);
+        return;
+      }
       if (e.code === 'Escape') {
         if (this.ride) this.stopRide();
+        if (this.cityPairFlightActive) {
+          this.stopCityPairFlight();
+          return;
+        }
+        if (this.cityPairDrawMode) {
+          this.cityPairDrawMode = false;
+          dom.style.cursor = '';
+          this.emitSnapshot();
+        }
         if (this.rulerActive) {
           this.rulerActive = false;
           this.emitSnapshot();
@@ -2544,19 +3298,46 @@ export class EarthEngine {
       this.weatherSystem.setVisible(false);
       this.setMode('terrain');
       this.setExaggeration(101);
-      // Default load position: Sun Analemma over the Atlantic Ocean + tropical Cape Verde Lighthouse shadow
+      // Start on load at live current time (1x) framing the actual current Sun position
+      this.simT = Date.now();
+      this.speed = 1;
+      this.speedMag = 1;
+      this.timeDir = 1;
+      this.speedValue = '1';
+      this.anaMode = false;
+      this.moonAnaMode = false;
       this.layers.sunTrack = true;
       this.layers.sunMoon = true;
+      this.layers.dayNight = true;
+      this.layers.secondSunCusp = false;
+      this.layers.kobayashiOuter = true;
+      this.layers.magLines = false;
+      this.layers.magDots = false;
+      this.layers.magRings = false;
+      this.layers.aurora = false;
+      this.layers.seaDots = false;
+      this.layers.seaLines = false;
+      this.magneticPreset = 'kobayashiOuterRing';
+      this.magSystem.setPreset('kobayashiOuterRing');
+      this.uniforms.uDN.value = 1;
       this.eyeView = false;
       this.analemmaTiltUnlocked = true;
       this.controls.enabled = true;
-      this.moveAnalemmaToLon(-34, 'sun');
-      this.setObserver(-24.35, 14.95, 2829, 'Fogo · Cape Verde');
-      this.activePresetLabel = 'Atlantic Ocean · Sun Analemma';
 
-      // Oblique elevated camera over South/Central Atlantic framing Cancer (+23.4°N) to Capricorn (-23.4°S) Figure-8
-      const camPt = gpos(-46, -32, 610, new THREE.Vector3());
-      const tgtPt = gpos(-34, 1, 88, new THREE.Vector3());
+      const aNow = astro(this.simT);
+      const sunLonNow = aNow.sLon;
+      const obsLatNow = THREE.MathUtils.clamp(aNow.sLat, -23.5, 23.5);
+      this.setObserver(sunLonNow, obsLatNow, null, 'Live Subsolar Point');
+      this.activePresetLabel = 'Kobayashi Map (Jan 1907) · 32 Outer Lands';
+
+      // Elevated overview camera oriented around today's live Sun & framing the entire Kobayashi 1907 32-land outer ice ring
+      const camLonRad = normLon(sunLonNow - 22) * RAD_DEG;
+      const camPt = new THREE.Vector3(
+        -3360 * Math.sin(camLonRad),
+        2440,
+        -3360 * Math.cos(camLonRad)
+      );
+      const tgtPt = new THREE.Vector3(0, 25, 0);
       this.camera.position.copy(camPt);
       this.camera.up.set(0, 1, 0);
       this.controls.target.copy(tgtPt);
@@ -2743,6 +3524,14 @@ export class EarthEngine {
 
   private inDisc(u: number, v: number): boolean {
     return Math.hypot((u - 0.5) * 2, (v - 0.5) * 2) <= 1;
+  }
+
+  private inOuterExtent(u: number, v: number): boolean {
+    const maxR =
+      this.layers.kobayashiOuter && this.gm < 0.05
+        ? (KOBAYASHI_OUTER_RING_R + 18) / DISK_RAD
+        : 1.0;
+    return Math.hypot((u - 0.5) * 2, (v - 0.5) * 2) <= maxR;
   }
 
   private obsGeo(): { lat: number; lon: number } {
@@ -2954,24 +3743,33 @@ export class EarthEngine {
   }
 
   private applyObserver(walkBobUnits = 0) {
-    this.obs.ground = this.effectiveH(this.hUV(this.obs.u, this.obs.v));
-    this.obs.alt = this.obs.ground + this.obs.agl + this.obs.bonus;
     const HS = this.uniforms.uHS.value;
+    const ox = (this.obs.u - 0.5) * PLANE_W;
+    const oz = (0.5 - this.obs.v) * PLANE_W;
+    const rawR = Math.hypot(ox, oz);
+    const isOuterObs = this.gm < 0.02 && this.layers.kobayashiOuter && rawR > DISK_RAD;
+    if (isOuterObs) {
+      this.obs.ground = this.kobayashiSystem.sampleSurfaceHeightAtXZ(ox, oz) / HS;
+    } else {
+      this.obs.ground = this.effectiveH(this.hUV(this.obs.u, this.obs.v));
+    }
+    this.obs.alt = this.obs.ground + this.obs.agl + this.obs.bonus;
     this.uniforms.uObsAlt.value = this.obs.alt;
     this.uniforms.uObsUv.value.set(this.obs.u, this.obs.v);
 
     const g = this.obsGeo();
-    const s = ((90 - g.lat) / 180) * DISK_RAD;
+    const s = isOuterObs ? rawR : ((90 - g.lat) / 180) * DISK_RAD;
+    const lonObs = isOuterObs ? Math.atan2(ox, oz) / RAD_DEG : g.lon;
     const sideSign = this.getSideSign();
     const groundHeight = (this.obs.ground + this.obs.bonus) * HS;
     const baseHeight =
       groundHeight + sideSign * (this.npcSceneOffset(this.obs.agl, HS) + walkBobUnits);
-    morphPos(s, g.lon, baseHeight, this.gK, this.gY, this.leuchtturm.group.position);
-    const n = morphNormal(s, g.lon, this.gK, this._v3b).multiplyScalar(sideSign);
+    morphPos(s, lonObs, baseHeight, this.gK, this.gY, this.leuchtturm.group.position);
+    const n = morphNormal(s, lonObs, this.gK, this._v3b).multiplyScalar(sideSign);
     this.leuchtturm.group.quaternion.setFromUnitVectors(this._up, n);
 
     // Terrain-reflecting ground ring & vertical tether below flying NPC
-    morphPos(s, g.lon, groundHeight + sideSign * 0.14, this.gK, this.gY, this.npcGroundRing.position);
+    morphPos(s, lonObs, groundHeight + sideSign * 0.14, this.gK, this.gY, this.npcGroundRing.position);
     this.npcGroundRing.quaternion.setFromUnitVectors(this._up, n);
     this.npcGroundRing.scale.setScalar(this.eyeView ? 4.8 : 7.8);
     this.npcGroundRing.visible = this.eyeView || this.obs.agl > 25;
@@ -3119,6 +3917,16 @@ export class EarthEngine {
   }
 
   private resolveLocationLabel(lat: number, lon: number, groundAlt: number): string {
+    if (this.gm < 0.05 && this.layers.kobayashiOuter) {
+      const ox = (this.obs.u - 0.5) * PLANE_W;
+      const oz = (0.5 - this.obs.v) * PLANE_W;
+      const rawR = Math.hypot(ox, oz);
+      if (rawR > DISK_RAD + 6) {
+        const hitLand = this.kobayashiSystem.findLandAtXZ(ox, oz);
+        if (hitLand) return `${hitLand.name} · Outer Belt ${hitLand.belt}`;
+        return 'Kobayashi 1907 Outer Ice Sheet';
+      }
+    }
     let bestName: string | null = null;
     let bestKm = 1e9;
     for (const p of this.places) {
@@ -3171,32 +3979,41 @@ export class EarthEngine {
     const d = this.raycaster.ray.direction.clone().transformDirection(this.invMatrix);
 
     const maxHUnits = Math.max(120, Math.abs(this.stats.max) * this.uniforms.uHS.value + 20, Math.abs(this.stats.min) * this.uniforms.uHS.value + 20);
-    const boundR = Math.hypot(DISK_RAD + 10, maxHUnits);
+    const diskBound = this.layers.kobayashiOuter ? KOBAYASHI_OUTER_RING_R + 30 : DISK_RAD + 10;
+    const boundR = Math.hypot(diskBound, maxHUnits);
     const b = o.dot(d);
     const c = o.lengthSq() - boundR * boundR;
     const disc = b * b - c;
     if (disc < 0) return null;
     const sqrtDisc = Math.sqrt(disc);
     const tStart = Math.max(0, -b - sqrtDisc);
-    const tEnd = Math.min(12000, -b + sqrtDisc);
+    const tEnd = Math.min(18000, -b + sqrtDisc);
     if (tEnd <= tStart) return null;
+
+    const sampleLocalHeightScene = (x: number, z: number, u: number, v: number): number => {
+      const r = Math.hypot(x, z);
+      if (r <= DISK_RAD) {
+        return this.effectiveH(this.hUV(u, v)) * this.uniforms.uHS.value;
+      }
+      return this.kobayashiSystem.sampleSurfaceHeightAtXZ(x, z);
+    };
 
     let prevT = tStart;
     let s0 = 0;
-    const step = 1.5;
+    const step = 2.0;
     for (let t = tStart; t <= tEnd; t += step) {
       const x = o.x + d.x * t;
       const y = o.y + d.y * t;
       const z = o.z + d.z * t;
       const u = x / PLANE_W + 0.5;
       const v = 0.5 - z / PLANE_W;
-      if (!this.inDisc(u, v)) {
+      if (!this.inOuterExtent(u, v)) {
         s0 = 0;
         prevT = t;
         continue;
       }
-      const hEff = this.effectiveH(this.hUV(u, v));
-      const sg = Math.sign(y - hEff * this.uniforms.uHS.value);
+      const surfScene = sampleLocalHeightScene(x, z, u, v);
+      const sg = Math.sign(y - surfScene);
       if (s0 !== 0 && sg !== s0) {
         // Binary refine surface crossing for sub-unit accuracy
         let lo = prevT;
@@ -3208,8 +4025,8 @@ export class EarthEngine {
           const mz = o.z + d.z * mid;
           const mu = mx / PLANE_W + 0.5;
           const mv = 0.5 - mz / PLANE_W;
-          if (!this.inDisc(mu, mv)) break;
-          const mh = this.effectiveH(this.hUV(mu, mv)) * this.uniforms.uHS.value;
+          if (!this.inOuterExtent(mu, mv)) break;
+          const mh = sampleLocalHeightScene(mx, mz, mu, mv);
           if (Math.sign(my - mh) === s0) lo = mid;
           else hi = mid;
         }
@@ -3218,14 +4035,21 @@ export class EarthEngine {
         const fz = o.z + d.z * ft;
         const fu = fx / PLANE_W + 0.5;
         const fv = 0.5 - fz / PLANE_W;
-        const fAlt = this.effectiveH(this.hUV(fu, fv));
         const px = (fu - 0.5) * PLANE_W;
         const py = (fv - 0.5) * PLANE_W;
-        const r = Math.min(1, Math.hypot(px, py) / DISK_RAD);
+        const radNorm = Math.hypot(px, py) / DISK_RAD;
+        const fAlt =
+          radNorm <= 1
+            ? this.effectiveH(this.hUV(fu, fv))
+            : this.kobayashiSystem.sampleSurfaceHeightAtXZ(fx, fz) / this.uniforms.uHS.value;
+        const latVal =
+          radNorm <= 1
+            ? 90 - 180 * radNorm
+            : Math.max(-89.95, 90 - 180 * Math.min(1, radNorm));
         return {
           u: fu,
           v: fv,
-          lat: 90 - 180 * r,
+          lat: latVal,
           lon: Math.atan2(px, -py) / RAD_DEG,
           alt: fAlt,
         };
@@ -3530,6 +4354,7 @@ export class EarthEngine {
       if (this.gTarget) this.toggleGlobe(false);
       this.animateFlipTo(180);
       this.layers.trenchLabels = true;
+      this.layers.seaDots = true;
       this.layers.flatOceans = false;
       this.uniforms.uFlatOcean.value = 0;
       this.prevFlatOceansBeforeYacht = null;
@@ -3866,6 +4691,783 @@ export class EarthEngine {
     placePin(this.diversionOriginPin, c.origin.lon, c.origin.lat);
     placePin(this.diversionStopPin, c.diversionStop.lon, c.diversionStop.lat);
     placePin(this.diversionDestPin, c.plannedDest.lon, c.plannedDest.lat);
+  }
+
+  /* ---------- Multi-Stop Custom Route, Lighthouses & Flight Explorer ---------- */
+  private computeCityPairMetrics() {
+    this.cityPairLegKm = [];
+    this.cityPairCumKm = [0];
+    if (this.cityPairStops.length < 2) {
+      this.cityPairGcKm = null;
+      this.cityPairFlatKm = null;
+      return;
+    }
+    let totalGc = 0;
+    let totalFlat = 0;
+    for (let i = 0; i < this.cityPairStops.length - 1; i++) {
+      const a = this.cityPairStops[i];
+      const b = this.cityPairStops[i + 1];
+      const legGc = Math.max(1, haversineKm(a.lat, a.lon, b.lat, b.lon));
+      totalGc += legGc;
+      this.cityPairLegKm.push(legGc);
+      this.cityPairCumKm.push(totalGc);
+      const [ax, ay] = lonLatToPlaneXY(a.lon, a.lat);
+      const [bx, by] = lonLatToPlaneXY(b.lon, b.lat);
+      totalFlat += (Math.hypot(bx - ax, by - ay) * Math.PI * EARTH_RADIUS_KM) / DISK_RAD;
+    }
+    this.cityPairGcKm = Math.round(totalGc);
+    this.cityPairFlatKm = Math.round(totalFlat);
+  }
+
+  private getCityPairFlightSnapshot() {
+    const totalKm = this.cityPairGcKm ?? 0;
+    const flownKm = Math.round(totalKm * this.cityPairFlightProgress);
+    let legLabel = 'No Route';
+    if (this.cityPairStops.length >= 2) {
+      const idx = Math.min(this.cityPairLegKm.length - 1, Math.max(0, this.cityPairFlightLegIndex));
+      const a = this.cityPairStops[idx];
+      const b = this.cityPairStops[idx + 1];
+      if (a && b) {
+        legLabel = `${idx + 1}/${this.cityPairStops.length - 1}: ${a.name} → ${b.name}`;
+      }
+    }
+    return {
+      active: this.cityPairFlightActive,
+      playing: this.cityPairFlightActive && !this.cityPairFlightPaused,
+      paused: this.cityPairFlightPaused,
+      cameraMode: this.cityPairFlightCamMode,
+      speedMult: this.cityPairFlightSpeedMult,
+      progress: this.cityPairFlightProgress,
+      altitudeKm: this.cityPairFlightAltKm,
+      curLat: this.cityPairFlightCurLat,
+      curLon: this.cityPairFlightCurLon,
+      headingDeg: Math.round(this.cityPairFlightHeadingDeg),
+      legIndex: this.cityPairFlightLegIndex,
+      legLabel,
+      totalKm,
+      flownKm,
+    };
+  }
+
+  private sampleCityPairFlightAt(
+    progress: number,
+    outPos: THREE.Vector3,
+    outUp: THREE.Vector3
+  ): { lon: number; lat: number; legIndex: number } | null {
+    if (this.cityPairStops.length < 2) return null;
+    const legs = this.cityPairStops.length - 1;
+    const totalKm = Math.max(1, this.cityPairCumKm[legs] || 1);
+    const targetKm = THREE.MathUtils.clamp(progress, 0, 1) * totalKm;
+
+    let legIdx = legs - 1;
+    for (let i = 0; i < legs; i++) {
+      if (targetKm <= this.cityPairCumKm[i + 1] + 1e-4 || i === legs - 1) {
+        legIdx = i;
+        break;
+      }
+    }
+    const legStartKm = this.cityPairCumKm[legIdx] ?? 0;
+    const legLen = Math.max(1, this.cityPairLegKm[legIdx] ?? totalKm);
+    const localT = THREE.MathUtils.clamp((targetKm - legStartKm) / legLen, 0, 1);
+
+    const a = this.cityPairStops[legIdx];
+    const b = this.cityPairStops[legIdx + 1];
+    const onGlobe = this.gm > 0.5;
+    const [lon, lat] = onGlobe
+      ? slerpLonLat(a.lon, a.lat, b.lon, b.lat, localT)
+      : interpolateFlatDiskLonLat(a.lon, a.lat, b.lon, b.lat, localT);
+
+    const uHS = this.uniforms.uHS.value;
+    const gM = Math.max(0, this.hAt(lon, lat));
+    const baseLift = 3 + Math.sin(localT * Math.PI) * (onGlobe ? 34 : 18);
+    // At default altitudeKm = 18 km the plane glides right on the drawn line; adjusting altitude explores ground-skimming to high dome/stars
+    const altOffset =
+      this.cityPairFlightAltKm <= 18
+        ? ((this.cityPairFlightAltKm - 18) / 16) * (baseLift * 0.72)
+        : ((this.cityPairFlightAltKm - 18) / 382) * 285;
+    const finalAltUnits = Math.max(gM * uHS + 1.8, gM * uHS + baseLift + altOffset);
+    const sDisk = ((90 - lat) / 180) * DISK_RAD;
+    morphPos(sDisk, lon, finalAltUnits, this.gK, this.gY, outPos);
+    morphNormal(sDisk, lon, this.gK, outUp);
+    return { lon, lat, legIndex: legIdx };
+  }
+
+  public setCityPairRoute(from: CityPairEndpoint, to: CityPairEndpoint) {
+    this.setCityPairStops([from, to], { frameCamera: true });
+  }
+
+  public setCityPairStops(
+    stops: CityPairEndpoint[],
+    opts: { frameCamera?: boolean } = {}
+  ) {
+    if (stops.length === 0) {
+      this.clearCityPairRoute();
+      return;
+    }
+    if (this.localGroundState.active) this.exitLocalGroundExplorer(true);
+    this.stopRide();
+    this.goal = null;
+    if (this.flightSystem.getStateSnapshot((lon, lat) => this.hAt(lon, lat)).cockpitView) {
+      this.flightSystem.setCockpitView(false);
+    }
+    if (this.yachtSystem.getStateSnapshot().bowView) {
+      this.yachtSystem.setBowView(false);
+    }
+    if (this.issSystem.getSnapshot(this.simT).cockpitView) {
+      this.issSystem.setCockpitView(false);
+    }
+    if (this.eyeView) {
+      this.toggleEyeView(false, true);
+    }
+    this.animateFlipTo(0);
+
+    if (stops.length < 2 && this.cityPairFlightActive) {
+      this.stopCityPairFlight(false);
+    }
+
+    this.cityPairStops = stops.map((s) => ({ ...s }));
+    this.cityPairStopOffsets = this.cityPairStops.map((_, i) =>
+      this.cityPairStopOffsets[i] ? { ...this.cityPairStopOffsets[i] } : { dx: 0, dy: 0 }
+    );
+    if (stops.length <= 2) {
+      this.cityPairDistOffset = { dx: 0, dy: 0 };
+    }
+    this.computeCityPairMetrics();
+    this.rebuildCityPairOverlay();
+
+    const first = this.cityPairStops[0];
+    if (first && opts.frameCamera !== false) {
+      this.setObserver(first.lon, first.lat, null, first.name);
+    }
+    if (this.cityPairStops.length >= 2) {
+      if (opts.frameCamera !== false) {
+        this.frameCityPairOverview(this.cityPairStops);
+      }
+      const last = this.cityPairStops[this.cityPairStops.length - 1];
+      const stopsStr =
+        this.cityPairStops.length > 2 ? ` (${this.cityPairStops.length} stops)` : '';
+      this.activePresetLabel = `${first.name} → ${last.name}${stopsStr} (${(
+        this.cityPairGcKm ?? 0
+      ).toLocaleString('en-US')} km)`;
+    } else if (first) {
+      this.activePresetLabel = `Path start: ${first.name} — tap map or add destination`;
+    }
+    this.emitSnapshot();
+  }
+
+  public addCityPairStop(stop: CityPairEndpoint, frameCamera = false) {
+    const prev = this.cityPairStops[this.cityPairStops.length - 1];
+    if (
+      prev &&
+      Math.abs(prev.lat - stop.lat) < 0.01 &&
+      Math.abs(prev.lon - stop.lon) < 0.01
+    ) {
+      return;
+    }
+    const nextStops = [...this.cityPairStops, { ...stop }];
+    this.setCityPairStops(nextStops, { frameCamera });
+  }
+
+  public removeCityPairStop(index: number) {
+    if (index < 0 || index >= this.cityPairStops.length) return;
+    const nextStops = this.cityPairStops.filter((_, i) => i !== index);
+    this.cityPairStopOffsets = this.cityPairStopOffsets.filter((_, i) => i !== index);
+    if (nextStops.length === 0) {
+      this.clearCityPairRoute();
+      return;
+    }
+    this.setCityPairStops(nextStops, { frameCamera: false });
+  }
+
+  public setCityPairDrawMode(active: boolean) {
+    this.cityPairDrawMode = active;
+    if (active) {
+      this.rulerActive = false;
+      if (this.cityPairFlightActive) {
+        this.stopCityPairFlight(false);
+      }
+    }
+    this.renderer.domElement.style.cursor = active ? 'crosshair' : '';
+    this.emitSnapshot();
+  }
+
+  public clearCityPairRoute() {
+    this.stopCityPairFlight(false);
+    this.cityPairDrawMode = false;
+    this.renderer.domElement.style.cursor = '';
+    this.cityPairStops = [];
+    this.cityPairLegKm = [];
+    this.cityPairCumKm = [0];
+    this.cityPairGcKm = null;
+    this.cityPairFlatKm = null;
+    this.cityPairStopOffsets = [];
+    this.cityPairDistOffset = { dx: 0, dy: 0 };
+    this.clearCityPairOverlay();
+    this.cityPairGroup.visible = false;
+    this.syncLabelDom(this.cityPairDistEl, false, 0, 0, 'translate(-50%,-50%)', 1, '');
+    this.emitSnapshot();
+  }
+
+  public startCityPairFlight(camMode?: CityPairFlightCameraMode) {
+    if (this.cityPairStops.length < 2) return;
+    if (this.localGroundState.active) this.exitLocalGroundExplorer(true);
+    if (this.raceSystem.isActive()) this.raceSystem.stopRace();
+    this.stopRide();
+    this.goal = null;
+    this.cityPairDrawMode = false;
+    this.renderer.domElement.style.cursor = '';
+    if (this.flightSystem.getStateSnapshot((lon, lat) => this.hAt(lon, lat)).cockpitView) {
+      this.flightSystem.setCockpitView(false);
+    }
+    if (this.yachtSystem.getStateSnapshot().bowView) {
+      this.yachtSystem.setBowView(false);
+    }
+    if (this.issSystem.getSnapshot(this.simT).cockpitView) {
+      this.issSystem.setCockpitView(false);
+    }
+    if (this.eyeView) {
+      this.toggleEyeView(false, true);
+    }
+    this.animateFlipTo(0);
+
+    this.cityPairFlightActive = true;
+    this.cityPairFlightPaused = false;
+    this.cityPairFlightCamMode = camMode ?? 'chase';
+    if (this.cityPairFlightProgress >= 0.995) {
+      this.cityPairFlightProgress = 0;
+    }
+    this.cityPairFlightLookYaw = 0;
+    this.cityPairFlightLookPitch = 0;
+    this.cityPairFlightCamZoom = 1.0;
+
+    if (!this.cityPairPlane) {
+      this.cityPairPlane = createJetMesh('#38bdf8', true);
+      this.cityPairGroup.add(this.cityPairPlane);
+    }
+    this.cityPairPlane.visible = true;
+    this.cityPairGroup.visible = true;
+
+    if (this.cityPairFlightCamMode === 'explore') {
+      this.controls.enabled = true;
+      this.camera.up.set(0, 1, 0);
+      this.frameCityPairOverview(this.cityPairStops);
+    } else {
+      this.controls.enabled = false;
+    }
+    this.emitSnapshot();
+  }
+
+  public stopCityPairFlight(frameAfter = true) {
+    if (!this.cityPairFlightActive) return;
+    this.cityPairFlightActive = false;
+    this.cityPairFlightPaused = false;
+    if (this.cityPairPlane) {
+      this.cityPairPlane.visible = false;
+    }
+    this.controls.enabled = true;
+    this.camera.up.set(0, 1, 0);
+    if (Math.abs(this.camera.fov - 60) > 0.2) {
+      this.camera.fov = 60;
+      this.camera.updateProjectionMatrix();
+    }
+    if (frameAfter && this.cityPairStops.length >= 2) {
+      this.frameCityPairOverview(this.cityPairStops);
+    }
+    this.emitSnapshot();
+  }
+
+  public setCityPairFlightPaused(paused: boolean) {
+    if (!this.cityPairFlightActive) return;
+    this.cityPairFlightPaused = paused;
+    this.emitSnapshot();
+  }
+
+  public setCityPairFlightCameraMode(mode: CityPairFlightCameraMode) {
+    this.cityPairFlightCamMode = mode;
+    this.cityPairFlightLookYaw = 0;
+    this.cityPairFlightLookPitch = 0;
+    this.cityPairFlightCamZoom = 1.0;
+    this.goal = null;
+    if (mode === 'explore') {
+      this.controls.enabled = true;
+      this.camera.up.set(0, 1, 0);
+      if (Math.abs(this.camera.fov - 60) > 0.2) {
+        this.camera.fov = 60;
+        this.camera.updateProjectionMatrix();
+      }
+      if (this.cityPairPlane) {
+        this.disk.updateMatrixWorld();
+        const planeWorld = this._v3.copy(this.cityPairPlane.position).applyMatrix4(this.disk.matrixWorld);
+        const upWorld = this._cpUp.copy(this._cpNorm).transformDirection(this.disk.matrixWorld).normalize();
+        const tgt = planeWorld.clone();
+        const pos = planeWorld
+          .clone()
+          .addScaledVector(upWorld, 115)
+          .add(new THREE.Vector3(0, 65, 160));
+        this.goal = { pos, tgt, n: 0 };
+      }
+    } else if (this.cityPairFlightActive) {
+      this.controls.enabled = false;
+      if (Math.abs(this.camera.fov - 60) > 0.2) {
+        this.camera.fov = 60;
+        this.camera.updateProjectionMatrix();
+      }
+    }
+    this.emitSnapshot();
+  }
+
+  public focusKobayashiOverview() {
+    if (this.localGroundState.active) this.exitLocalGroundExplorer(true);
+    this.stopRide();
+    if (this.mode === 'magneticOnly') this.setMode('terrain');
+    if (this.eyeView) this.toggleEyeView(false, true);
+    if (this.gTarget) this.toggleGlobe(false);
+    this.animateFlipTo(0);
+    this.layers.kobayashiOuter = true;
+    const aNow = astro(this.simT);
+    const camLonRad = normLon(aNow.sLon - 20) * RAD_DEG;
+    this.goal = {
+      pos: new THREE.Vector3(
+        -3360 * Math.sin(camLonRad),
+        2440,
+        -3360 * Math.cos(camLonRad)
+      ),
+      tgt: new THREE.Vector3(0, 25, 0),
+      n: 0,
+    };
+    this.activePresetLabel = 'Kobayashi Map (Jan 1907) · 32 Outer Lands';
+    this.emitSnapshot();
+  }
+
+  public selectKobayashiLand(
+    landId: number,
+    opts?: { eyeView?: boolean; frameCamera?: boolean }
+  ) {
+    const land = KOBAYASHI_OUTER_LANDS.find((l) => l.id === landId);
+    if (!land) return;
+    if (this.localGroundState.active) this.exitLocalGroundExplorer(true);
+    this.stopRide();
+    if (this.mode === 'magneticOnly') this.setMode('terrain');
+    if (this.gTarget) this.toggleGlobe(false);
+    this.animateFlipTo(0);
+
+    this.layers.kobayashiOuter = true;
+    this.selectedKobayashiLandId = land.id;
+    this.selectedAntarcticaStationId = null;
+
+    const peak = this.kobayashiSystem.landPeaks.get(land.id);
+    const px = peak ? peak.x : land.wx;
+    const pz = peak ? peak.z : land.wz;
+
+    this.obs.u = px / PLANE_W + 0.5;
+    this.obs.v = 0.5 - pz / PLANE_W;
+    this.obs.bonus = 0;
+    this.applyObserver();
+    this.scheduleObserverWeather(true, `${land.name} (Belt ${land.belt})`);
+    this.activePresetLabel = `Kobayashi 1907 · #${land.id} ${land.name}`;
+
+    if (opts?.eyeView) {
+      if (!this.eyeView) this.toggleEyeView(true);
+      this.obs.agl = 0;
+      this.eyeZoom = 20;
+      this.applyObserver();
+      const hotspotPos = this.kobayashiSystem.anchors.hotspot;
+      const peakPos = this.leuchtturm.group.position;
+      const toHotspot = hotspotPos.clone().sub(peakPos);
+      if (toHotspot.lengthSq() > 1) {
+        toHotspot.y = Math.max(12, toHotspot.y);
+        toHotspot.normalize();
+        this.yaw = Math.atan2(-toHotspot.x, -toHotspot.z);
+        this.pitch = THREE.MathUtils.clamp(Math.asin(toHotspot.y), -0.45, 0.72);
+      }
+    } else if (opts?.frameCamera !== false) {
+      if (this.eyeView) this.toggleEyeView(false, true);
+      const peakLocal = new THREE.Vector3(px, peak ? Math.max(8, peak.y) : land.peakHeight * 0.65, pz);
+      const rLen = Math.hypot(px, pz) || 1;
+      const inward = new THREE.Vector3(-px / rLen, 0, -pz / rLen);
+      const tang = new THREE.Vector3(-pz / rLen, 0, px / rLen);
+      this.goal = {
+        pos: peakLocal
+          .clone()
+          .addScaledVector(inward, 320)
+          .addScaledVector(tang, 165)
+          .add(new THREE.Vector3(0, 240, 0)),
+        tgt: peakLocal.clone().add(new THREE.Vector3(0, 12, 0)),
+        n: 0,
+      };
+    }
+    this.emitSnapshot();
+  }
+
+  public setCityPairFlightSpeedMult(mult: number) {
+    this.cityPairFlightSpeedMult = THREE.MathUtils.clamp(mult, 50, 8000);
+    this.emitSnapshot();
+  }
+
+  public setCityPairFlightAltitudeKm(altKm: number) {
+    this.cityPairFlightAltKm = THREE.MathUtils.clamp(altKm, 2, 400);
+    this.emitSnapshot();
+  }
+
+  public setCityPairFlightProgress(t: number) {
+    this.cityPairFlightProgress = THREE.MathUtils.clamp(t, 0, 1);
+    this.emitSnapshot();
+  }
+
+  public resetCityPairFlightLook() {
+    this.cityPairFlightLookYaw = 0;
+    this.cityPairFlightLookPitch = 0;
+    this.cityPairFlightCamZoom = 1.0;
+    this.lookYawVel = 0;
+    this.lookPitchVel = 0;
+    if (Math.abs(this.camera.fov - 60) > 0.2) {
+      this.camera.fov = 60;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
+  private clearCityPairOverlay() {
+    for (const cleanup of this.cityPairBadgeCleanups) {
+      cleanup();
+    }
+    this.cityPairBadgeCleanups = [];
+    for (const el of this.cityPairStopEls) {
+      el.remove();
+    }
+    this.cityPairStopEls = [];
+    for (const tower of this.cityPairStopTowers) {
+      tower.dispose();
+    }
+    this.cityPairStopTowers = [];
+    this.cityPairStopRings = [];
+    this.cityPairStopPositions = [];
+    this.cityPairPlane = null;
+
+    while (this.cityPairGroup.children.length > 0) {
+      const ch = this.cityPairGroup.children[0];
+      this.cityPairGroup.remove(ch);
+      ch.traverse((obj) => {
+        if (obj instanceof THREE.Mesh || obj instanceof THREE.Line) {
+          obj.geometry?.dispose();
+          const mat = obj.material;
+          if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+          else mat?.dispose();
+        }
+      });
+    }
+    this.cityPairGcLine = null;
+    this.cityPairFlatLine = null;
+  }
+
+  private rebuildCityPairOverlay() {
+    this.clearCityPairOverlay();
+    this.lastCityPairRenderKey = '';
+    if (this.cityPairStops.length === 0) {
+      this.cityPairGroup.visible = false;
+      return;
+    }
+
+    const mkBaseRing = (hexColor: number) => {
+      const rGeo = new THREE.RingGeometry(4.4, 7.2, 32);
+      rGeo.rotateX(-Math.PI / 2);
+      return new THREE.Mesh(
+        rGeo,
+        new THREE.MeshBasicMaterial({
+          color: hexColor,
+          transparent: true,
+          opacity: 0.9,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+    };
+
+    const total = this.cityPairStops.length;
+    for (let idx = 0; idx < total; idx++) {
+      const isFirst = idx === 0;
+      const isLast = idx === total - 1 && total >= 2;
+      const hexCol = isFirst ? 0x34d399 : isLast ? 0x38bdf8 : 0xfbbf24;
+      const borderCol = isFirst
+        ? 'rgba(52,211,153,0.72)'
+        : isLast
+          ? 'rgba(56,189,248,0.72)'
+          : 'rgba(251,191,36,0.72)';
+      const textCol = isFirst ? '#6ee7b7' : isLast ? '#7dd3fc' : '#fde68a';
+
+      const tower = createLeuchtturm();
+      const ring = mkBaseRing(hexCol);
+      this.cityPairStopTowers.push(tower);
+      this.cityPairStopRings.push(ring);
+      this.cityPairStopPositions.push(new THREE.Vector3());
+      this.cityPairGroup.add(tower.group, ring);
+
+      if (!this.cityPairStopOffsets[idx]) {
+        this.cityPairStopOffsets[idx] = { dx: 0, dy: 0 };
+      }
+
+      const el = document.createElement('div');
+      el.className = 'map-label';
+      el.style.color = textCol;
+      el.style.borderColor = borderCol;
+      el.style.background = 'rgba(4, 10, 24, 0.92)';
+      el.style.fontSize = '10.5px';
+      el.style.fontWeight = '700';
+      el.style.pointerEvents = 'auto';
+      el.style.cursor = 'grab';
+      el.style.userSelect = 'none';
+      el.style.touchAction = 'none';
+      el.style.display = 'none';
+      el.title = 'Drag to reposition text · Double-click to reset';
+
+      let dragging = false;
+      let startX = 0;
+      let startY = 0;
+      let origDx = 0;
+      let origDy = 0;
+      const onDown = (ev: PointerEvent) => {
+        if (ev.button !== 0 && ev.pointerType === 'mouse') return;
+        ev.stopPropagation();
+        ev.preventDefault();
+        dragging = true;
+        startX = ev.clientX;
+        startY = ev.clientY;
+        const off = this.cityPairStopOffsets[idx] ?? { dx: 0, dy: 0 };
+        origDx = off.dx;
+        origDy = off.dy;
+        el.style.cursor = 'grabbing';
+      };
+      const onMove = (ev: PointerEvent) => {
+        if (!dragging) return;
+        this.cityPairStopOffsets[idx] = {
+          dx: origDx + (ev.clientX - startX),
+          dy: origDy + (ev.clientY - startY),
+        };
+      };
+      const onUp = () => {
+        if (!dragging) return;
+        dragging = false;
+        el.style.cursor = 'grab';
+      };
+      const onDblClick = (ev: MouseEvent) => {
+        ev.stopPropagation();
+        this.cityPairStopOffsets[idx] = { dx: 0, dy: 0 };
+      };
+      el.addEventListener('pointerdown', onDown);
+      el.addEventListener('dblclick', onDblClick);
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+      this.cityPairBadgeCleanups.push(() => {
+        el.removeEventListener('pointerdown', onDown);
+        el.removeEventListener('dblclick', onDblClick);
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+      });
+      this.labelLayer.appendChild(el);
+      this.cityPairStopEls.push(el);
+    }
+
+    if (total >= 2) {
+      const N_PER_LEG = 36;
+      const totalPts = (total - 1) * N_PER_LEG + 1;
+
+      const gcGeo = new THREE.BufferGeometry();
+      gcGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(totalPts * 3), 3));
+      this.cityPairGcLine = new THREE.Line(
+        gcGeo,
+        new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.95 })
+      );
+      this.cityPairGcLine.frustumCulled = false;
+
+      const flatGeo = new THREE.BufferGeometry();
+      flatGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(totalPts * 3), 3));
+      this.cityPairFlatLine = new THREE.Line(
+        flatGeo,
+        new THREE.LineDashedMaterial({
+          color: 0xfbbf24,
+          dashSize: 16,
+          gapSize: 9,
+          transparent: true,
+          opacity: 0.92,
+        })
+      );
+      this.cityPairFlatLine.frustumCulled = false;
+
+      this.cityPairGroup.add(this.cityPairGcLine, this.cityPairFlatLine);
+
+      this.cityPairPlane = createJetMesh('#38bdf8', true);
+      this.cityPairPlane.visible = this.cityPairFlightActive;
+      this.cityPairGroup.add(this.cityPairPlane);
+    }
+
+    this.cityPairGroup.visible = true;
+    this.syncCityPairOverlayMorph();
+  }
+
+  private syncCityPairOverlayMorph() {
+    if (this.cityPairStops.length === 0 || !this.cityPairGroup.visible) return;
+    const uHS = this.uniforms.uHS.value;
+    const stopSig = this.cityPairStops
+      .map((s) => `${s.id}:${s.lat.toFixed(2)},${s.lon.toFixed(2)}`)
+      .join('>');
+    const key = `${stopSig}|${this.gK.toFixed(6)}|${this.gY.toFixed(3)}|${uHS.toFixed(5)}`;
+    if (key === this.lastCityPairRenderKey) return;
+    this.lastCityPairRenderKey = key;
+
+    const total = this.cityPairStops.length;
+    const N_PER_LEG = 36;
+
+    if (total >= 2 && this.cityPairGcLine) {
+      const attr = this.cityPairGcLine.geometry.attributes.position as THREE.BufferAttribute;
+      let vIdx = 0;
+      for (let leg = 0; leg < total - 1; leg++) {
+        const a = this.cityPairStops[leg];
+        const b = this.cityPairStops[leg + 1];
+        const startI = leg === 0 ? 0 : 1;
+        for (let i = startI; i <= N_PER_LEG; i++) {
+          const t = i / N_PER_LEG;
+          const [lon, lat] = slerpLonLat(a.lon, a.lat, b.lon, b.lat, t);
+          const gM = Math.max(0, this.hAt(lon, lat));
+          const lift = 3 + Math.sin(t * Math.PI) * 34;
+          const sDisk = ((90 - lat) / 180) * DISK_RAD;
+          morphPos(sDisk, lon, gM * uHS + lift, this.gK, this.gY, this._cpMidPos);
+          attr.setXYZ(vIdx++, this._cpMidPos.x, this._cpMidPos.y, this._cpMidPos.z);
+        }
+      }
+      attr.needsUpdate = true;
+      this.cityPairGcLine.geometry.computeBoundingSphere();
+    }
+
+    if (total >= 2 && this.cityPairFlatLine) {
+      const attr = this.cityPairFlatLine.geometry.attributes.position as THREE.BufferAttribute;
+      let vIdx = 0;
+      for (let leg = 0; leg < total - 1; leg++) {
+        const a = this.cityPairStops[leg];
+        const b = this.cityPairStops[leg + 1];
+        const startI = leg === 0 ? 0 : 1;
+        for (let i = startI; i <= N_PER_LEG; i++) {
+          const t = i / N_PER_LEG;
+          const [lon, lat] = interpolateFlatDiskLonLat(a.lon, a.lat, b.lon, b.lat, t);
+          const gM = Math.max(0, this.hAt(lon, lat));
+          const lift = 3 + Math.sin(t * Math.PI) * 18;
+          const sDisk = ((90 - lat) / 180) * DISK_RAD;
+          morphPos(sDisk, lon, gM * uHS + lift, this.gK, this.gY, this._cpMidPos);
+          attr.setXYZ(vIdx++, this._cpMidPos.x, this._cpMidPos.y, this._cpMidPos.z);
+        }
+      }
+      attr.needsUpdate = true;
+      this.cityPairFlatLine.geometry.computeBoundingSphere();
+      this.cityPairFlatLine.computeLineDistances();
+    }
+
+    for (let idx = 0; idx < total; idx++) {
+      const stop = this.cityPairStops[idx];
+      const tower = this.cityPairStopTowers[idx];
+      const ring = this.cityPairStopRings[idx];
+      const outPos = this.cityPairStopPositions[idx];
+      if (!outPos) continue;
+      const gM = Math.max(0, this.hAt(stop.lon, stop.lat));
+      const sDisk = ((90 - stop.lat) / 180) * DISK_RAD;
+      morphPos(sDisk, stop.lon, gM * uHS + 0.5, this.gK, this.gY, outPos);
+      morphNormal(sDisk, stop.lon, this.gK, this._cpNorm);
+      if (tower) {
+        tower.group.position.copy(outPos);
+        tower.group.quaternion.setFromUnitVectors(this._up, this._cpNorm);
+      }
+      if (ring) {
+        ring.position.copy(outPos).addScaledVector(this._cpNorm, 0.35);
+        ring.quaternion.setFromUnitVectors(this._up, this._cpNorm);
+      }
+    }
+  }
+
+  private frameCityPairOverview(stops: CityPairEndpoint[]) {
+    if (stops.length < 2) return;
+    const from = stops[0];
+    const to = stops[stops.length - 1];
+    const uHS = this.uniforms.uHS.value;
+    const targetGK = this.gTarget ? Math.PI / DISK_RAD : 0;
+    const targetGY = this.gTarget ? DISK_RAD / Math.PI : 0;
+    const placeVec = (lon: number, lat: number) => {
+      const gM = Math.max(0, this.hAt(lon, lat));
+      const sDisk = ((90 - lat) / 180) * DISK_RAD;
+      return morphPos(sDisk, lon, gM * uHS, targetGK, targetGY);
+    };
+    const pts = stops.map((s) => placeVec(s.lon, s.lat));
+    const pA = pts[0];
+    const pB = pts[pts.length - 1];
+    let maxSpan = pA.distanceTo(pB);
+    for (let i = 0; i < pts.length; i++) {
+      for (let j = i + 1; j < pts.length; j++) {
+        maxSpan = Math.max(maxSpan, pts[i].distanceTo(pts[j]));
+      }
+    }
+    const chord = Math.max(120, maxSpan);
+
+    if (this.gTarget) {
+      const uMid = new THREE.Vector3();
+      for (const s of stops) {
+        uMid.add(sphDir(s.lat, s.lon));
+      }
+      if (uMid.lengthSq() < 0.01) {
+        const uA = sphDir(from.lat, from.lon);
+        uMid.crossVectors(uA, new THREE.Vector3(0, 1, 0));
+        if (uMid.lengthSq() < 0.01) uMid.set(1, 0, 0);
+      }
+      uMid.normalize();
+      const globeR = DISK_RAD / Math.PI;
+      const tgt = uMid.clone().multiplyScalar(globeR * 0.72);
+      const camDist = THREE.MathUtils.clamp(380 + chord * 1.18, 420, 2250);
+
+      // Align camera forward XZ with (pB - pA)_xz so the path projects vertically on screen
+      const dAB = pB.clone().sub(pA);
+      const dirXZ = new THREE.Vector3(dAB.x, 0, dAB.z);
+      let pos: THREE.Vector3;
+      if (Math.abs(dAB.y) > chord * 0.45 || dirXZ.lengthSq() <= 1e-4) {
+        const perpAdj = dirXZ.lengthSq() > 1e-4 ? dirXZ.clone().normalize() : new THREE.Vector3(0, 0, 1);
+        const uHoriz = new THREE.Vector3(uMid.x, 0, uMid.z);
+        const radialAlign = uHoriz.lengthSq() > 1e-4 ? uHoriz.normalize().dot(perpAdj) : 1;
+        const sgn = dAB.y < 0 ? 1 : -1;
+        const hMag = Math.max(0.18, Math.abs(radialAlign) * 0.55);
+        pos = tgt
+          .clone()
+          .add(
+            new THREE.Vector3(sgn * perpAdj.x * hMag, uMid.y, sgn * perpAdj.z * hMag)
+              .normalize()
+              .multiplyScalar(camDist)
+          );
+      } else {
+        dirXZ.normalize();
+        const a = -dirXZ.dot(uMid);
+        const b = uMid.y;
+        const hComp = Math.max(0.28, a > 0 ? a : 0.45);
+        const vComp = Math.abs(b) < 0.18 ? 0.35 : b;
+        pos = tgt
+          .clone()
+          .add(
+            new THREE.Vector3(-dirXZ.x * hComp, vComp, -dirXZ.z * hComp)
+              .normalize()
+              .multiplyScalar(camDist)
+          );
+      }
+      this.goal = { pos, tgt, n: 0 };
+    } else {
+      const mid = new THREE.Vector3();
+      for (const p of pts) mid.add(p);
+      mid.multiplyScalar(1 / pts.length);
+      const dirAB = pB.clone().sub(pA);
+      dirAB.y = 0;
+      if (dirAB.lengthSq() < 1e-4) dirAB.set(0, 0, -1);
+      else dirAB.normalize();
+      const viewDist = THREE.MathUtils.clamp(chord * 1.48, 420, 2600);
+      const tgt = mid.clone().addScaledVector(dirAB, viewDist * 0.02);
+      const pos = mid
+        .clone()
+        .addScaledVector(dirAB, -viewDist * 0.72)
+        .add(new THREE.Vector3(0, viewDist * 1.05, 0));
+      this.goal = { pos, tgt, n: 0 };
+    }
   }
 
   /* ---------- Commercial Flights & Cockpit View ---------- */
@@ -4787,7 +6389,7 @@ export class EarthEngine {
     } else {
       const nu = this.obs.u + mvLocal.x * uvStepScale;
       const nv = this.obs.v - mvLocal.z * uvStepScale;
-      if (!this.inDisc(nu, nv)) return;
+      if (!this.inOuterExtent(nu, nv)) return;
       this.obs.u = nu;
       this.obs.v = nv;
     }
@@ -5045,6 +6647,13 @@ export class EarthEngine {
   public setLayer<K extends keyof LayerToggles>(key: K, value: LayerToggles[K]) {
     this.layers[key] = value;
     if (key === 'graticule') this.uniforms.uGrat.value = value ? 1 : 0;
+    if (key === 'antarcticaPins') {
+      if (!value) {
+        for (const entry of this.antarcticaPinEntries) {
+          this.syncLabelDom(entry.el, false, 0, 0, 'translate(-50%,-130%)', 1, '');
+        }
+      }
+    }
     if (key === 'dayNight') this.uniforms.uDN.value = value ? 1 : 0;
     if (key === 'terminatorLine') this.uniforms.uTermLine.value = value ? 1 : 0;
     if (key === 'faceted') this.uniforms.uFacet.value = value ? 1 : 0;
@@ -5522,6 +7131,14 @@ export class EarthEngine {
     const inIss = this.issSystem.getSnapshot(this.simT).cockpitView;
 
     if (next) {
+      if (!this.inDisc(this.obs.u, this.obs.v)) {
+        const dx = this.obs.u - 0.5;
+        const dy = this.obs.v - 0.5;
+        const mag = Math.hypot(dx, dy) || 1;
+        this.obs.u = 0.5 + (dx / mag) * 0.49;
+        this.obs.v = 0.5 + (dy / mag) * 0.49;
+        this.selectedKobayashiLandId = null;
+      }
       this.animateFlipTo(0);
       this.analemmaForegroundLock = false;
       this.analemmaEarthSpinAuto = false;
@@ -6796,7 +8413,7 @@ export class EarthEngine {
       this.emitSnapshot();
       return;
     }
-    const clamped = THREE.MathUtils.clamp(dist, 12, 6000);
+    const clamped = THREE.MathUtils.clamp(dist, 12, 9500);
     const off = this._v3.copy(this.camera.position).sub(this.controls.target);
     if (off.lengthSq() < 1e-4) off.set(0, 1, 1);
     off.setLength(clamped);
@@ -7014,7 +8631,7 @@ export class EarthEngine {
           this._sph.radius = THREE.MathUtils.clamp(
             this._sph.radius * Math.exp(-dz * 1.5 * speedMult * dt),
             12,
-            6000
+            9500
           );
         }
         off.setFromSpherical(this._sph);
@@ -7043,7 +8660,7 @@ export class EarthEngine {
             THREE.MathUtils.clamp(
               off.length() * Math.exp(-dz * 1.6 * speedMult * dt),
               12,
-              6000
+              9500
             )
           );
           this.camera.position.copy(this.controls.target).add(off);
@@ -7090,7 +8707,7 @@ export class EarthEngine {
       this._sph.radius = THREE.MathUtils.clamp(
         this._sph.radius * Math.exp(-dz * 1.65 * speedMult * dt),
         12,
-        6000
+        9500
       );
     }
     off.setFromSpherical(this._sph);
@@ -7137,6 +8754,194 @@ export class EarthEngine {
     this.simT = Date.UTC(new Date(this.simT).getUTCFullYear(), m, d, h);
     this.anaMode = false;
     this.moonAnaMode = false;
+  }
+
+  public setTfeUnionMode(
+    enabled: boolean,
+    opts?: { eyeView?: boolean; utcIso?: string }
+  ) {
+    this.tfeUnionMode = enabled;
+    if (enabled) {
+      if (this.localGroundState.active) this.exitLocalGroundExplorer();
+      this.stopRide();
+      if (this.flightSystem.getStateSnapshot((lon, lat) => this.hAt(lon, lat)).cockpitView) {
+        this.flightSystem.setCockpitView(false);
+      }
+      if (this.issSystem.getSnapshot(this.simT).cockpitView) {
+        this.issSystem.setCockpitView(false);
+      }
+      if (this.mode === 'magneticOnly') this.setMode('terrain');
+      this.animateFlipTo(0);
+      this.layers.sunMoon = true;
+      this.layers.dayNight = true;
+      this.layers.sunTrack = true;
+      this.uniforms.uDN.value = 1;
+      this.anaMode = false;
+      this.moonAnaMode = false;
+      this.simT = opts?.utcIso ? Date.parse(opts.utcIso) : TFE_EVENT_UTC_MS;
+      this.setObserver(UNION_GLACIER_LON, UNION_GLACIER_LAT, null, 'Union Glacier Camp');
+      this.activeEclipseId = null;
+      this.activePresetLabel = 'Union Glacier TFE Dec 14 Anniversary';
+
+      if (opts?.eyeView !== undefined) {
+        if (opts.eyeView && !this.eyeView) this.toggleEyeView(true);
+        else if (!opts.eyeView && this.eyeView) this.toggleEyeView(false);
+      }
+      if (this.eyeView) {
+        this.obs.agl = 0;
+        this.eyeZoom = 20;
+        this.applyObserver();
+        const a0 = astro(this.simT);
+        const sa = azAlt(UNION_GLACIER_LAT, UNION_GLACIER_LON, a0.sLat, a0.sLon);
+        const dv = this.skyDir(sa.az, sa.alt);
+        this.yaw = Math.atan2(-dv.x, -dv.z);
+        this.pitch = THREE.MathUtils.clamp(sa.alt * RAD_DEG, -1.4, 1.4);
+      } else {
+        const m = this.leuchtturm.group.position.clone();
+        const rLen = Math.hypot(m.x, m.z) || 1;
+        const out = new THREE.Vector3(m.x / rLen, 0, m.z / rLen);
+        const east = new THREE.Vector3(m.z / rLen, 0, -m.x / rLen);
+        if (this.gTarget) {
+          const targetDir = sphDir(UNION_GLACIER_LAT, UNION_GLACIER_LON);
+          this.goal = {
+            pos: targetDir.clone().multiplyScalar(560).add(new THREE.Vector3(90, -120, 90)),
+            tgt: targetDir.clone().multiplyScalar(280),
+            n: 0,
+          };
+        } else {
+          this.goal = {
+            pos: m.clone().addScaledVector(out, -230).addScaledVector(east, 155).add(new THREE.Vector3(0, 260, 0)),
+            tgt: m.clone().addScaledVector(out, -95).add(new THREE.Vector3(0, 32, 0)),
+            n: 0,
+          };
+        }
+      }
+    } else {
+      this.stripDaylightForStars = false;
+    }
+    this.emitSnapshot();
+  }
+
+  public setStripDaylightForStars(enabled: boolean) {
+    this.stripDaylightForStars = enabled;
+    if (enabled) {
+      this.layers.constellations = true;
+      this.layers.sunMoon = true;
+    }
+    this.emitSnapshot();
+  }
+
+  public setDomeParams(opts: { height?: number; convexity?: number }) {
+    if (typeof opts.height === 'number' && Number.isFinite(opts.height)) {
+      this.domeHeight = THREE.MathUtils.clamp(opts.height, MIN_DOME_HEIGHT, MAX_DOME_HEIGHT);
+    }
+    if (typeof opts.convexity === 'number' && Number.isFinite(opts.convexity)) {
+      this.domeConvexity = THREE.MathUtils.clamp(
+        opts.convexity,
+        MIN_DOME_CONVEXITY,
+        MAX_DOME_CONVEXITY
+      );
+    }
+    this.tfeShadowCacheKey = '';
+    this.emitSnapshot();
+  }
+
+  public jumpTfeCheckpoint(utcHour: 0 | 6 | 12 | 18, solsticeDec21 = false) {
+    this.tfeUnionMode = true;
+    this.anaMode = false;
+    this.moonAnaMode = false;
+    this.simT = Date.UTC(2024, 11, solsticeDec21 ? 21 : 14, utcHour, 0, 0);
+    this.speed = 0;
+    this.speedValue = '0';
+    this.setObserver(UNION_GLACIER_LON, UNION_GLACIER_LAT, null, 'Union Glacier Camp');
+    this.activePresetLabel = solsticeDec21
+      ? `Union Glacier Dec 21 Solstice (${String(utcHour).padStart(2, '0')}:00 UTC)`
+      : `Union Glacier TFE Dec 14 (${String(utcHour).padStart(2, '0')}:00 UTC)`;
+    if (this.eyeView) {
+      const a0 = astro(this.simT);
+      const sa = azAlt(UNION_GLACIER_LAT, UNION_GLACIER_LON, a0.sLat, a0.sLon);
+      const dv = this.skyDir(sa.az, sa.alt);
+      this.yaw = Math.atan2(-dv.x, -dv.z);
+      this.pitch = THREE.MathUtils.clamp(sa.alt * RAD_DEG, -1.4, 1.4);
+    }
+    this.emitSnapshot();
+  }
+
+  public focusAntarcticaOverview(enablePins = true) {
+    if (this.localGroundState.active) this.exitLocalGroundExplorer(true);
+    this.stopRide();
+    if (this.mode === 'magneticOnly') this.setMode('terrain');
+    if (this.eyeView) this.toggleEyeView(false, true);
+    this.animateFlipTo(0);
+    if (enablePins) {
+      this.layers.antarcticaPins = true;
+    }
+    if (this.gTarget > 0.5) {
+      this.goal = {
+        pos: new THREE.Vector3(0, -680, 440),
+        tgt: new THREE.Vector3(0, -255, 0),
+        n: 0,
+      };
+    } else {
+      this.goal = {
+        pos: new THREE.Vector3(0, 1480, 2120),
+        tgt: new THREE.Vector3(0, 10, 0),
+        n: 0,
+      };
+    }
+    this.activePresetLabel = 'Antarctica Stations Overview (34 Bases)';
+    this.emitSnapshot();
+  }
+
+  public selectAntarcticaStation(
+    stationId: string,
+    opts?: { eyeView?: boolean; frameCamera?: boolean }
+  ) {
+    const station = ANTARCTICA_STATIONS.find((s) => s.id === stationId);
+    if (!station) return;
+    if (this.localGroundState.active) this.exitLocalGroundExplorer(true);
+    this.stopRide();
+    if (this.mode === 'magneticOnly') this.setMode('terrain');
+    this.animateFlipTo(0);
+
+    this.selectedAntarcticaStationId = station.id;
+    this.layers.antarcticaPins = true;
+    this.setObserver(station.lon, station.lat, null, station.shortName);
+    this.activePresetLabel = `${station.flag} ${station.shortName} · ${station.country}`;
+
+    if (opts?.eyeView) {
+      if (!this.eyeView) this.toggleEyeView(true);
+      this.obs.agl = 0;
+      this.eyeZoom = 20;
+      this.applyObserver();
+      const a0 = astro(this.simT);
+      const sa = azAlt(station.lat, station.lon, a0.sLat, a0.sLon);
+      const dv = this.skyDir(sa.az, Math.max(4, sa.alt));
+      this.yaw = Math.atan2(-dv.x, -dv.z);
+      this.pitch = THREE.MathUtils.clamp(sa.alt * RAD_DEG, -1.35, 1.35);
+    } else if (opts?.frameCamera !== false) {
+      if (this.eyeView) this.toggleEyeView(false, true);
+      const m = this.leuchtturm.group.position.clone();
+      if (this.gTarget > 0.5) {
+        const dir = sphDir(station.lat, station.lon);
+        const east = new THREE.Vector3(-dir.z, 0, dir.x).normalize();
+        this.goal = {
+          pos: dir.clone().multiplyScalar(510).addScaledVector(east, 110).add(new THREE.Vector3(0, -140, 0)),
+          tgt: dir.clone().multiplyScalar(295),
+          n: 0,
+        };
+      } else {
+        const rLen = Math.hypot(m.x, m.z) || 1;
+        const radial = new THREE.Vector3(m.x / rLen, 0, m.z / rLen);
+        const east = new THREE.Vector3(m.z / rLen, 0, -m.x / rLen);
+        this.goal = {
+          pos: m.clone().addScaledVector(radial, -210).addScaledVector(east, 140).add(new THREE.Vector3(0, 230, 0)),
+          tgt: m.clone().add(new THREE.Vector3(0, 14, 0)),
+          n: 0,
+        };
+      }
+    }
+    this.emitSnapshot();
   }
 
   public startRide(mode: Exclude<RideSpeedMode, null>) {
@@ -7411,6 +9216,10 @@ export class EarthEngine {
       this.exitLocalGroundExplorer();
     }
     this.stopRide();
+    if (name !== 'union' && name !== 'unioneye') {
+      this.tfeUnionMode = false;
+      this.stripDaylightForStars = false;
+    }
     const isGlobeAntarcticaPreset =
       name === 'antarcticaGlobe' ||
       name === 'transantarcticGlobe' ||
@@ -7676,20 +9485,32 @@ export class EarthEngine {
         this.setMode('terrain');
         this.animateFlipTo(0);
         this.setExaggeration(110);
-        this.setSimDate(11, 21, 0);
+        this.layers.sunMoon = true;
+        this.layers.dayNight = true;
+        this.layers.sunTrack = true;
+        this.uniforms.uDN.value = 1;
+        this.simT = TFE_EVENT_UTC_MS;
+        this.anaMode = false;
+        this.moonAnaMode = false;
         this.setSpeed('3600');
-        this.setObserver(-83.27, -79.77, null);
+        this.tfeUnionMode = true;
+        this.setObserver(UNION_GLACIER_LON, UNION_GLACIER_LAT, null, 'Union Glacier Camp');
         if (name === 'union') {
           const m = this.leuchtturm.group.position.clone();
-          const u = new V(m.x, 0, m.z).normalize();
+          const rLen = Math.hypot(m.x, m.z) || 1;
+          const u = new V(m.x / rLen, 0, m.z / rLen);
+          const east = new V(m.z / rLen, 0, -m.x / rLen);
           this.goal = {
-            pos: m.clone().addScaledVector(u, -290).add(new V(0, 320, 0)),
-            tgt: m.clone().add(new V(0, 20, 0)),
+            pos: m.clone().addScaledVector(u, -230).addScaledVector(east, 155).add(new V(0, 260, 0)),
+            tgt: m.clone().addScaledVector(u, -95).add(new V(0, 32, 0)),
             n: 0,
           };
-          this.activePresetLabel = 'Union Glacier 24h Sun';
+          this.activePresetLabel = 'Union Glacier TFE Dec 14 Anniversary';
         } else {
           this.toggleEyeView(true);
+          this.obs.agl = 0;
+          this.eyeZoom = 20;
+          this.applyObserver();
           const g = this.obsGeo();
           const a0 = astro(this.simT);
           const sa = azAlt(g.lat, g.lon, a0.sLat, a0.sLon);
@@ -7711,6 +9532,24 @@ export class EarthEngine {
         this.setObserver(16.37, 48.21, null);
         view45();
         this.activePresetLabel = 'Coffee-Cup & 2nd Sun Cusp';
+        break;
+      case 'kobayashiOuter':
+        this.activeEclipseId = null;
+        this.setCernActive(false);
+        this.setMode('terrain');
+        this.animateFlipTo(0);
+        this.setExaggeration(140);
+        this.layers.kobayashiOuter = true;
+        this.layers.secondSunCusp = true;
+        this.layers.sunMoon = true;
+        this.layers.dayNight = true;
+        this.uniforms.uDN.value = 1;
+        this.layers.magDots = true;
+        this.layers.magLines = true;
+        this.layers.magRings = true;
+        this.setMagneticPreset('kobayashiOuterRing');
+        this.goal = { pos: new V(0, 2050, 3250), tgt: new V(0, 0, 0), n: 0 };
+        this.activePresetLabel = 'Kobayashi Outer 32 Lands · Ice & Cold 2nd Sun';
         break;
       case 'newMoonWindow': {
         this.activeEclipseId = null;
@@ -8218,6 +10057,12 @@ export class EarthEngine {
         this.npcHintEl.style.display = 'none';
         this.cernLabelEl.style.display = 'none';
         this.cuspLabelEl.style.display = 'none';
+        this.kobaN1LabelEl.style.display = 'none';
+        this.kobaLandsLabelEl.style.display = 'none';
+        this.kobaHotspotLabelEl.style.display = 'none';
+        this.kobaOuterRingLabelEl.style.display = 'none';
+        for (const kEntry of this.kobayashiPinEntries) kEntry.el.style.display = 'none';
+        for (const antEntry of this.antarcticaPinEntries) antEntry.el.style.display = 'none';
         for (const it of this.labelItems) it.el.style.display = 'none';
         for (const el of this.wxLabelEls.values()) el.style.display = 'none';
         for (const el of this.airportLabelEls.values()) el.style.display = 'none';
@@ -8572,6 +10417,156 @@ export class EarthEngine {
         this.syncDiversionOverlayMorph();
       }
 
+      // Keep Multi-Stop Custom Route, Lighthouses & Custom Jet Explorer synced with Globe/Flat morph
+      const showCityPair =
+        this.cityPairStops.length >= 1 &&
+        !isMagOnly &&
+        !underside &&
+        !this.localGroundState.active &&
+        !raceActive;
+      this.cityPairGroup.visible = showCityPair;
+      if (showCityPair) {
+        this.syncCityPairOverlayMorph();
+        for (let idx = 0; idx < this.cityPairStopTowers.length; idx++) {
+          const tower = this.cityPairStopTowers[idx];
+          const ring = this.cityPairStopRings[idx];
+          const dStop = this.camera.position.distanceTo(tower.group.position);
+          tower.update(timeSec, Math.max(180, dStop));
+          if (ring) {
+            ring.scale.setScalar(THREE.MathUtils.clamp(dStop / 950, 0.35, 2.4));
+          }
+        }
+
+        // Advance and orient custom route jet along the drawn path
+        if (this.cityPairFlightActive && this.cityPairStops.length >= 2 && this.cityPairPlane) {
+          if (!this.cityPairFlightPaused) {
+            const totalKm = Math.max(1, this.cityPairGcKm ?? 1);
+            const jetKmh = 910 * this.cityPairFlightSpeedMult;
+            const dProg = (jetKmh * (dt / 3600)) / totalKm;
+            this.cityPairFlightProgress = (this.cityPairFlightProgress + dProg) % 1;
+          }
+          const curSample = this.sampleCityPairFlightAt(
+            this.cityPairFlightProgress,
+            this._cpMidPos,
+            this._cpNorm
+          );
+          if (curSample) {
+            this.cityPairFlightCurLat = curSample.lat;
+            this.cityPairFlightCurLon = curSample.lon;
+            this.cityPairFlightLegIndex = curSample.legIndex;
+
+            const tNext = Math.min(1, this.cityPairFlightProgress + 0.004);
+            const tPrev = Math.max(0, this.cityPairFlightProgress - 0.004);
+            this.sampleCityPairFlightAt(tPrev, this._cpPosPrev, this._cpUp);
+            this.sampleCityPairFlightAt(tNext, this._cpPosNext, this._cpUp);
+            this._cpFwd.copy(this._cpPosNext).sub(this._cpPosPrev);
+            // Project forward tangent onto plane perpendicular to surface normal
+            this._cpFwd.addScaledVector(this._cpNorm, -this._cpFwd.dot(this._cpNorm));
+            if (this._cpFwd.lengthSq() < 1e-6) this._cpFwd.set(0, 0, 1);
+            else this._cpFwd.normalize();
+
+            // Approximate compass heading from lat/lon delta
+            const epsT = Math.min(1, this.cityPairFlightProgress + 0.003);
+            const nextGeo = this.sampleCityPairFlightAt(epsT, this._cpPosNext, this._cpUp);
+            if (nextGeo) {
+              const dLon = (nextGeo.lon - curSample.lon) * RAD_DEG;
+              const lat1 = curSample.lat * RAD_DEG;
+              const lat2 = nextGeo.lat * RAD_DEG;
+              const yH = Math.sin(dLon) * Math.cos(lat2);
+              const xH =
+                Math.cos(lat1) * Math.sin(lat2) -
+                Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon);
+              this.cityPairFlightHeadingDeg =
+                ((Math.atan2(yH, xH) * 180) / Math.PI + 360) % 360;
+            }
+
+            // Re-sample current pos cleanly into _cpMidPos since _cpPosNext overwrote? Wait: sampleCityPairFlightAt wrote to _cpPosNext, not _cpMidPos!
+            this._cpRight.crossVectors(this._cpNorm, this._cpFwd).normalize();
+            this._cpFwd.crossVectors(this._cpRight, this._cpNorm).normalize();
+            this._m4.makeBasis(this._cpRight, this._cpNorm, this._cpFwd);
+            this.cityPairPlane.position.copy(this._cpMidPos);
+            this.cityPairPlane.quaternion.setFromRotationMatrix(this._m4);
+            const planeDist = this.camera.position.distanceTo(this.cityPairPlane.position);
+            const pScale =
+              this.cityPairFlightCamMode === 'cockpit'
+                ? 0.01
+                : THREE.MathUtils.clamp(planeDist * 0.012, 0.85, 3.2);
+            this.cityPairPlane.scale.setScalar(pScale);
+            this.cityPairPlane.visible = this.cityPairFlightCamMode !== 'cockpit';
+          }
+        } else if (this.cityPairPlane) {
+          this.cityPairPlane.visible = false;
+        }
+
+        // Project stop badges & midpoint Fly CTA badge
+        const showStopBadges =
+          !this.cityPairFlightActive || this.cityPairFlightCamMode === 'explore';
+        this.disk.updateMatrixWorld();
+        const totalStops = this.cityPairStops.length;
+        for (let idx = 0; idx < totalStops; idx++) {
+          const el = this.cityPairStopEls[idx];
+          const localPos = this.cityPairStopPositions[idx];
+          if (!el || !localPos) continue;
+          if (!showStopBadges) {
+            this.syncLabelDom(el, false, 0, 0, 'translate(-50%,-50%)', 0.9, '');
+            continue;
+          }
+          this._v3.copy(localPos).applyMatrix4(this.disk.matrixWorld);
+          this._v3.project(this.camera);
+          const vis =
+            this._v3.z < 1 && Math.abs(this._v3.x) < 1.05 && Math.abs(this._v3.y) < 1.05;
+          const stop = this.cityPairStops[idx];
+          const role =
+            idx === 0 ? 'From' : idx === totalStops - 1 && totalStops >= 2 ? 'To' : 'Via';
+          el.textContent = `🏮 ${idx + 1} · ${role}: ${stop.name}`;
+          const off = this.cityPairStopOffsets[idx] ?? { dx: 0, dy: 0 };
+          this.syncLabelDom(
+            el,
+            vis,
+            (this._v3.x * 0.5 + 0.5) * window.innerWidth + off.dx,
+            (-this._v3.y * 0.5 + 0.5) * window.innerHeight + off.dy,
+            'translate(-50%,-135%)',
+            0.94,
+            '22'
+          );
+        }
+
+        if (
+          !this.cityPairFlightActive &&
+          totalStops >= 2 &&
+          this.cityPairGcLine
+        ) {
+          const gcAttr = this.cityPairGcLine.geometry.attributes.position as THREE.BufferAttribute;
+          const midIdx = Math.floor(gcAttr.count * 0.5);
+          this._cpMidPos.set(gcAttr.getX(midIdx), gcAttr.getY(midIdx), gcAttr.getZ(midIdx));
+          this._v3.copy(this._cpMidPos).applyMatrix4(this.disk.matrixWorld);
+          this._v3.project(this.camera);
+          const vis =
+            this._v3.z < 1 && Math.abs(this._v3.x) < 1.05 && Math.abs(this._v3.y) < 1.05;
+          const gcStr = (this.cityPairGcKm ?? 0).toLocaleString('en-US');
+          const flStr = (this.cityPairFlatKm ?? 0).toLocaleString('en-US');
+          const stopsTag = totalStops > 2 ? ` (${totalStops} stops)` : '';
+          this.cityPairDistTextEl.textContent = `✈ ${gcStr} km GC · ${flStr} km Flat${stopsTag}`;
+          this.cityPairDistFlyBtnEl.style.display = 'block';
+          this.syncLabelDom(
+            this.cityPairDistEl,
+            vis,
+            (this._v3.x * 0.5 + 0.5) * window.innerWidth + this.cityPairDistOffset.dx,
+            (-this._v3.y * 0.5 + 0.5) * window.innerHeight + this.cityPairDistOffset.dy,
+            'translate(-50%,-135%)',
+            0.96,
+            '23'
+          );
+        } else {
+          this.syncLabelDom(this.cityPairDistEl, false, 0, 0, 'translate(-50%,-50%)', 0.9, '');
+        }
+      } else {
+        for (const el of this.cityPairStopEls) {
+          this.syncLabelDom(el, false, 0, 0, 'translate(-50%,-50%)', 0.9, '');
+        }
+        this.syncLabelDom(this.cityPairDistEl, false, 0, 0, 'translate(-50%,-50%)', 0.9, '');
+      }
+
       // Step real-time 3D Weather Clouds, wind advection & rain/snow shafts
       const showWx = this.layers.weatherClouds && !isMagOnly && !underside;
       this.weatherSystem.setVisible(showWx);
@@ -8751,6 +10746,57 @@ export class EarthEngine {
             this.camera.updateProjectionMatrix();
           }
         }
+      } else if (
+        this.cityPairFlightActive &&
+        this.cityPairFlightCamMode !== 'explore' &&
+        this.cityPairPlane &&
+        this.cityPairStops.length >= 2
+      ) {
+        this.controls.enabled = false;
+        this.disk.updateMatrixWorld();
+        const posWorld = this._v3.copy(this.cityPairPlane.position).applyMatrix4(this.disk.matrixWorld);
+        const upWorld = this._v3c.copy(this._cpNorm).transformDirection(this.disk.matrixWorld).normalize();
+        const fwdWorld = this._v3b.copy(this._cpFwd).transformDirection(this.disk.matrixWorld).normalize();
+        const rightWorld = this._v3d.crossVectors(fwdWorld, upWorld).normalize();
+
+        const cosP = Math.cos(this.cityPairFlightLookPitch);
+        const sinP = Math.sin(this.cityPairFlightLookPitch);
+        const lookDir = this._v3e
+          .set(0, 0, 0)
+          .addScaledVector(fwdWorld, Math.cos(this.cityPairFlightLookYaw) * cosP)
+          .addScaledVector(rightWorld, Math.sin(this.cityPairFlightLookYaw) * cosP)
+          .addScaledVector(upWorld, sinP)
+          .normalize();
+
+        if (this.cityPairFlightCamMode === 'cockpit') {
+          const camPos = this._v3f
+            .copy(posWorld)
+            .addScaledVector(upWorld, 2.2)
+            .addScaledVector(fwdWorld, 3.6);
+          this.camera.position.copy(camPos);
+          this.camera.up.copy(upWorld);
+          this.camera.lookAt(this._v3g.copy(camPos).addScaledVector(lookDir, 240));
+        } else {
+          // 3rd-person Chase Camera: drag to orbit Earth & sky 360° around the aircraft
+          const chaseDist = 52 * this.cityPairFlightCamZoom;
+          const chaseLift = (17 + sinP * 26) * this.cityPairFlightCamZoom;
+          const behindDir = this._v3e
+            .set(0, 0, 0)
+            .addScaledVector(fwdWorld, Math.cos(this.cityPairFlightLookYaw))
+            .addScaledVector(rightWorld, Math.sin(this.cityPairFlightLookYaw))
+            .normalize();
+          const camPos = this._v3f
+            .copy(posWorld)
+            .addScaledVector(behindDir, -chaseDist)
+            .addScaledVector(upWorld, chaseLift);
+          const lookTarget = this._v3g
+            .copy(posWorld)
+            .addScaledVector(behindDir, 38)
+            .addScaledVector(upWorld, Math.max(-18, sinP * 95));
+          this.camera.position.copy(camPos);
+          this.camera.up.copy(upWorld);
+          this.camera.lookAt(lookTarget);
+        }
       } else if (!this.eyeView) {
         this.camera.up.set(0, 1, 0);
         const onGlobe = this.gm > 0.5;
@@ -8792,6 +10838,17 @@ export class EarthEngine {
         } else if (issSnapNow.cockpitView) {
           this.issYaw += this.lookYawVel * dt;
           this.issPitch = THREE.MathUtils.clamp(this.issPitch + this.lookPitchVel * dt, -1.48, 0.25);
+        } else if (this.cityPairFlightActive && this.cityPairFlightCamMode !== 'explore') {
+          this.cityPairFlightLookYaw = THREE.MathUtils.clamp(
+            this.cityPairFlightLookYaw + this.lookYawVel * dt,
+            -Math.PI,
+            Math.PI
+          );
+          this.cityPairFlightLookPitch = THREE.MathUtils.clamp(
+            this.cityPairFlightLookPitch + this.lookPitchVel * dt,
+            -1.2,
+            1.35
+          );
         }
         const damp = Math.exp(-8.5 * dt);
         this.lookYawVel *= damp;
@@ -8931,7 +10988,7 @@ export class EarthEngine {
             } else {
               const nu = this.obs.u + (mvLocal.x * stepLen) / PLANE_W;
               const nv = this.obs.v - (mvLocal.z * stepLen) / PLANE_W;
-              if (this.inDisc(nu, nv)) {
+              if (this.inOuterExtent(nu, nv)) {
                 this.obs.u = nu;
                 this.obs.v = nv;
               }
@@ -9055,9 +11112,25 @@ export class EarthEngine {
         this.npcHintEl.style.display = 'none';
       }
 
-      if (!this.eyeView && !flightSnapNow.cockpitView && !yachtSnapNow.bowView && !issSnapNow.cockpitView) {
-        this.leuchtturm.group.visible = true;
-        this.npcAltHandle.visible = true;
+      if (
+        !this.eyeView &&
+        !flightSnapNow.cockpitView &&
+        !yachtSnapNow.bowView &&
+        !issSnapNow.cockpitView &&
+        !(this.cityPairFlightActive && this.cityPairFlightCamMode === 'cockpit')
+      ) {
+        let overlappingPairOrigin = false;
+        if (showCityPair && this.cityPairStops.length > 0) {
+          const og = this.obsGeo();
+          for (const st of this.cityPairStops) {
+            if (haversineKm(og.lat, og.lon, st.lat, st.lon) < 25) {
+              overlappingPairOrigin = true;
+              break;
+            }
+          }
+        }
+        this.leuchtturm.group.visible = !overlappingPairOrigin;
+        this.npcAltHandle.visible = !overlappingPairOrigin;
         const camDist = this.camera.position.distanceTo(this.leuchtturm.group.position);
         this.leuchtturm.update(timeSec, camDist);
 
@@ -9343,7 +11416,7 @@ export class EarthEngine {
         }
       }
 
-      // Real-time 3D Lighthouse NPC Daylight Sun Shadow + 1x Height Vitamin D Threshold Ring
+      // Real-time 3D Lighthouse NPC Survey Gnomon Pole + Daylight Sun Shadow + 24h Shadow Curve + 1x Vit-D Ring
       const showShadowRig =
         this.leuchtturm.group.visible &&
         !isMagOnly &&
@@ -9357,6 +11430,23 @@ export class EarthEngine {
         const lScale = this.leuchtturm.group.scale.x;
         const shadowAnchor =
           this.obs.agl > 25 ? this.npcGroundRing.position : this.leuchtturm.group.position;
+
+        const sObs = ((90 - gObsS.lat) / 180) * DISK_RAD;
+        const surfN = morphNormal(sObs, gObsS.lon, this.gK, this._v3b).normalize();
+        const lonRad = gObsS.lon * RAD_DEG;
+        const th = this.gK * sObs;
+        const nLoc = this._v3c
+          .set(-Math.cos(th) * Math.sin(lonRad), Math.sin(th), -Math.cos(th) * Math.cos(lonRad));
+        nLoc.addScaledVector(surfN, -nLoc.dot(surfN));
+        if (nLoc.lengthSq() < 1e-6) nLoc.set(0, 0, -1);
+        else nLoc.normalize();
+        const eLoc = this._v3d.set(Math.cos(lonRad), 0, -Math.sin(lonRad));
+        eLoc.addScaledVector(surfN, -eLoc.dot(surfN));
+        eLoc.addScaledVector(nLoc, -eLoc.dot(nLoc));
+        if (eLoc.lengthSq() < 1e-6) eLoc.crossVectors(nLoc, surfN);
+        eLoc.normalize();
+        const sLoc = this._v3g.copy(nLoc).negate();
+
         this.npcVitDRing.visible = true;
         this.npcVitDRing.position.copy(shadowAnchor);
         this.npcVitDRing.quaternion.copy(this.leuchtturm.group.quaternion);
@@ -9366,23 +11456,55 @@ export class EarthEngine {
         );
         this.npcVitDRingMat.opacity = sAzAlt.alt <= 0.1 ? 0.35 : 0.78;
 
+        this.npcPoleGroup.visible = true;
+        this.npcPoleGroup.position.copy(shadowAnchor);
+        this.npcPoleGroup.quaternion.copy(this.leuchtturm.group.quaternion);
+        this.npcPoleGroup.scale.setScalar(lScale);
+
+        this._npcM4.makeBasis(eLoc, surfN, sLoc);
+        this.npc24hShadowPivot.visible = true;
+        this.npc24hShadowPivot.position.copy(shadowAnchor);
+        this.npc24hShadowPivot.quaternion.setFromRotationMatrix(this._npcM4);
+        this.npc24hShadowPivot.scale.setScalar(lScale);
+
+        const key24 = `${gObsS.lat.toFixed(1)}_${gObsS.lon.toFixed(1)}_${a.sLat.toFixed(1)}`;
+        if (key24 !== this.npc24hShadowKey) {
+          this.npc24hShadowKey = key24;
+          const attr24 = this.npc24hShadowLines.geometry.attributes.position as THREE.BufferAttribute;
+          let segPtr = 0;
+          let prevOk = false;
+          let prevX = 0;
+          let prevZ = 0;
+          for (let i = 0; i <= 72; i++) {
+            const sampleA = astro(this.simT + (i / 72 - 0.5) * 864e5);
+            const sa24 = azAlt(gObsS.lat, gObsS.lon, sampleA.sLat, sampleA.sLon);
+            const ok = sa24.alt > 1.2;
+            if (ok) {
+              const len24 = THREE.MathUtils.clamp(
+                17.8 / Math.max(0.08, Math.tan(sa24.alt * RAD_DEG)),
+                0.8,
+                130
+              );
+              const az24 = sa24.az * RAD_DEG;
+              const curX = -len24 * Math.sin(az24);
+              const curZ = len24 * Math.cos(az24);
+              if (prevOk && segPtr < 72) {
+                attr24.setXYZ(segPtr * 2, prevX, 0.14, prevZ);
+                attr24.setXYZ(segPtr * 2 + 1, curX, 0.14, curZ);
+                segPtr++;
+              }
+              prevX = curX;
+              prevZ = curZ;
+            }
+            prevOk = ok;
+          }
+          this.npc24hShadowLines.geometry.setDrawRange(0, segPtr * 2);
+          attr24.needsUpdate = true;
+        }
+
         if (sAzAlt.alt > 0.2) {
           this.npcShadowGroup.visible = true;
-          const sObs = ((90 - gObsS.lat) / 180) * DISK_RAD;
-          const surfN = morphNormal(sObs, gObsS.lon, this.gK, this._v3b).normalize();
-          const lonRad = gObsS.lon * RAD_DEG;
-          const th = this.gK * sObs;
-          const nLoc = this._v3c
-            .set(-Math.cos(th) * Math.sin(lonRad), Math.sin(th), -Math.cos(th) * Math.cos(lonRad));
-          nLoc.addScaledVector(surfN, -nLoc.dot(surfN));
-          if (nLoc.lengthSq() < 1e-6) nLoc.set(0, 0, -1);
-          else nLoc.normalize();
-          const eLoc = this._v3d.set(Math.cos(lonRad), 0, -Math.sin(lonRad));
-          eLoc.addScaledVector(surfN, -eLoc.dot(surfN));
-          eLoc.addScaledVector(nLoc, -eLoc.dot(nLoc));
-          if (eLoc.lengthSq() < 1e-6) eLoc.crossVectors(nLoc, surfN);
-          eLoc.normalize();
-
+          this.npcShadowRod.visible = true;
           const azRad = sAzAlt.az * RAD_DEG;
           const shadowDir = this._v3e
             .copy(nLoc)
@@ -9397,12 +11519,279 @@ export class EarthEngine {
           this.npcShadowGroup.scale.set(lScale, lScale, lScale * lenScale);
           this.npcShadowMat.color.setHex(vitInfo.vitDActive ? 0x062c22 : 0x1e1b2e);
           this.npcShadowMat.opacity = vitInfo.vitDActive ? 0.72 : 0.56;
+
+          const rodAttr = this.npcShadowRod.geometry.attributes.position as THREE.BufferAttribute;
+          const rodLen = 17.8 * lScale * lenScale;
+          rodAttr.setXYZ(
+            0,
+            shadowAnchor.x + surfN.x * 0.16 * lScale,
+            shadowAnchor.y + surfN.y * 0.16 * lScale,
+            shadowAnchor.z + surfN.z * 0.16 * lScale
+          );
+          rodAttr.setXYZ(
+            1,
+            shadowAnchor.x + shadowDir.x * rodLen + surfN.x * 0.16 * lScale,
+            shadowAnchor.y + shadowDir.y * rodLen + surfN.y * 0.16 * lScale,
+            shadowAnchor.z + shadowDir.z * rodLen + surfN.z * 0.16 * lScale
+          );
+          rodAttr.needsUpdate = true;
         } else {
           this.npcShadowGroup.visible = false;
+          this.npcShadowRod.visible = false;
         }
       } else {
         this.npcShadowGroup.visible = false;
+        this.npcPoleGroup.visible = false;
+        this.npcShadowRod.visible = false;
+        this.npc24hShadowPivot.visible = false;
         this.npcVitDRing.visible = false;
+      }
+
+      // Update Dec 14 Union Glacier TFE Anniversary 3D Camp Sundial, Pole, 24h Ellipse & Dual Shadows
+      const showTfe = this.tfeUnionMode && !isMagOnly && !underside && !raceActive;
+      this.tfeGroup.visible = showTfe;
+      if (showTfe) {
+        const sUnion = ((90 - UNION_GLACIER_LAT) / 180) * DISK_RAD;
+        const hUnion =
+          Math.max(0, this.effectiveH(this.hAt(UNION_GLACIER_LON, UNION_GLACIER_LAT))) *
+          this.uniforms.uHS.value;
+        const campAnchor = morphPos(sUnion, UNION_GLACIER_LON, hUnion + 1.5, this.gK, this.gY, this._v3);
+        const surfN = morphNormal(sUnion, UNION_GLACIER_LON, this.gK, this._v3b).normalize();
+        const lonR = UNION_GLACIER_LON * RAD_DEG;
+        const thU = this.gK * sUnion;
+        const nLoc = this._v3c.set(-Math.cos(thU) * Math.sin(lonR), Math.sin(thU), -Math.cos(thU) * Math.cos(lonR));
+        nLoc.addScaledVector(surfN, -nLoc.dot(surfN));
+        if (nLoc.lengthSq() < 1e-6) nLoc.set(0, 0, -1);
+        else nLoc.normalize();
+        const eLoc = this._v3d.set(Math.cos(lonR), 0, -Math.sin(lonR));
+        eLoc.addScaledVector(surfN, -eLoc.dot(surfN));
+        eLoc.addScaledVector(nLoc, -eLoc.dot(nLoc));
+        if (eLoc.lengthSq() < 1e-6) eLoc.crossVectors(nLoc, surfN);
+        eLoc.normalize();
+        const sLoc = this._v3e.copy(nLoc).negate();
+
+        this._tfeM4.makeBasis(eLoc, surfN, sLoc);
+        this.tfeCampPivot.position.copy(campAnchor);
+        this.tfeCampPivot.quaternion.setFromRotationMatrix(this._tfeM4);
+
+        const telem = computeTfeUnionTelemetry(
+          this.simT,
+          a,
+          this.domeHeight,
+          this.domeConvexity
+        );
+        const obsAzRad = telem.obsSunAz * RAD_DEG;
+        const obsAltRad = Math.max(0, telem.obsSunAlt) * RAD_DEG;
+        const rayLen = this.eyeView ? 185 : 148;
+        const tipX = rayLen * Math.cos(obsAltRad) * Math.sin(obsAzRad);
+        const tipY = rayLen * Math.sin(obsAltRad);
+        const tipZ = -rayLen * Math.cos(obsAltRad) * Math.cos(obsAzRad);
+
+        const obsAttr = this.tfeObservedBeam.geometry.attributes.position as THREE.BufferAttribute;
+        obsAttr.setXYZ(0, 0, 0.4, 0);
+        obsAttr.setXYZ(1, tipX, tipY, tipZ);
+        obsAttr.needsUpdate = true;
+
+        this.tfeObsOrb.position.set(tipX, tipY, tipZ);
+        this.tfeObsOrb.visible = this.gm < 0.12 || !this.eyeView;
+        this.tfeObsOrb.children[1].rotation.y = timeSec * 1.1;
+
+        if (Math.abs(a.sLat - this.tfeLastRingLat) > 0.08) {
+          this.tfeLastRingLat = a.sLat;
+          const ringAttr = this.tfeObsOrbitRing.geometry.attributes.position as THREE.BufferAttribute;
+          const baseMs = this.simT;
+          for (let i = 0; i <= 64; i++) {
+            const sampleA = astro(baseMs + (i / 64) * 864e5);
+            const sa = azAlt(UNION_GLACIER_LAT, UNION_GLACIER_LON, sampleA.sLat, sampleA.sLon);
+            const rAz = sa.az * RAD_DEG;
+            const rAlt = Math.max(-5, sa.alt) * RAD_DEG;
+            ringAttr.setXYZ(
+              i,
+              rayLen * Math.cos(rAlt) * Math.sin(rAz),
+              rayLen * Math.sin(rAlt),
+              -rayLen * Math.cos(rAlt) * Math.cos(rAz)
+            );
+          }
+          ringAttr.needsUpdate = true;
+        }
+
+        const TFE_POLE_H = 18;
+        const calcDialShadowLen = (altDeg: number) =>
+          THREE.MathUtils.clamp(
+            TFE_POLE_H / Math.max(0.18, Math.tan(Math.max(4, altDeg) * RAD_DEG)),
+            7,
+            45
+          );
+
+        const shLen = calcDialShadowLen(telem.obsSunAlt);
+        const shAttr = this.tfeShadowBeam.geometry.attributes.position as THREE.BufferAttribute;
+        shAttr.setXYZ(0, 0, 0.44, 0);
+        shAttr.setXYZ(1, -shLen * Math.sin(obsAzRad), 0.44, shLen * Math.cos(obsAzRad));
+        shAttr.needsUpdate = true;
+
+        const flatAzRad = telem.flatSunAz * RAD_DEG;
+        const flatShLen = calcDialShadowLen(telem.flatSunAlt);
+        const flatShAttr = this.tfeFlatShadowBeam.geometry.attributes.position as THREE.BufferAttribute;
+        flatShAttr.setXYZ(0, 0, 0.46, 0);
+        flatShAttr.setXYZ(1, -flatShLen * Math.sin(flatAzRad), 0.46, flatShLen * Math.cos(flatAzRad));
+        flatShAttr.needsUpdate = true;
+
+        const secAzRad = telem.outerHotspotAz * RAD_DEG;
+        const secShLen = calcDialShadowLen(telem.outerHotspotAlt);
+        const secShAttr = this.tfeSecondSunShadowBeam.geometry.attributes.position as THREE.BufferAttribute;
+        secShAttr.setXYZ(0, 0, 0.48, 0);
+        secShAttr.setXYZ(1, -secShLen * Math.sin(secAzRad), 0.48, secShLen * Math.cos(secAzRad));
+        secShAttr.needsUpdate = true;
+
+        const shKey = `${a.sLat.toFixed(2)}_${Math.round(this.domeHeight)}_${this.domeConvexity.toFixed(2)}`;
+        if (shKey !== this.tfeShadowCacheKey) {
+          this.tfeShadowCacheKey = shKey;
+          const obsLoopAttr = this.tfeObsShadowLoop.geometry.attributes.position as THREE.BufferAttribute;
+          const flatArcAttr = this.tfeFlatShadowArc.geometry.attributes.position as THREE.BufferAttribute;
+          const secArcAttr = this.tfeSecondSunShadowArc.geometry.attributes.position as THREE.BufferAttribute;
+
+          let prevFlatX = 0;
+          let prevFlatZ = 0;
+          let prevSecX = 0;
+          let prevSecZ = 0;
+          let flatSegs = 0;
+          let secSegs = 0;
+
+          for (let i = 0; i <= 72; i++) {
+            const sA = astro(this.simT + (i / 72) * 864e5);
+            const sObs24 = azAlt(UNION_GLACIER_LAT, UNION_GLACIER_LON, sA.sLat, sA.sLon);
+            const oLen = calcDialShadowLen(sObs24.alt);
+            const oAz = sObs24.az * RAD_DEG;
+            if (i < 72) {
+              obsLoopAttr.setXYZ(i, -oLen * Math.sin(oAz), 0.42, oLen * Math.cos(oAz));
+            }
+
+            const sunP = gpos(sA.sLon, sA.sLat, HSUN, this._v3f);
+            const fSight = computeFlatDiskSightline(
+              UNION_GLACIER_LAT,
+              UNION_GLACIER_LON,
+              sunP.x,
+              sunP.y,
+              sunP.z
+            );
+            const fLen = calcDialShadowLen(fSight.elevDeg);
+            const fAz = fSight.azDeg * RAD_DEG;
+            const fx = -fLen * Math.sin(fAz);
+            const fz = fLen * Math.cos(fAz);
+            if (i > 0 && flatSegs < 72) {
+              flatArcAttr.setXYZ(flatSegs * 2, prevFlatX, 0.45, prevFlatZ);
+              flatArcAttr.setXYZ(flatSegs * 2 + 1, fx, 0.45, fz);
+              flatSegs++;
+            }
+            prevFlatX = fx;
+            prevFlatZ = fz;
+
+            const dFocus = solveDomeCausticFocus(
+              sunP.x,
+              sunP.y,
+              sunP.z,
+              this.domeHeight,
+              this.domeConvexity
+            );
+            const hSight = computeFlatDiskSightline(
+              UNION_GLACIER_LAT,
+              UNION_GLACIER_LON,
+              dFocus.hotX,
+              Math.min(260, Math.max(26, dFocus.hotY)),
+              dFocus.hotZ
+            );
+            const hLen = calcDialShadowLen(hSight.elevDeg);
+            const hAz = hSight.azDeg * RAD_DEG;
+            const hx = -hLen * Math.sin(hAz);
+            const hz = hLen * Math.cos(hAz);
+            if (i > 0 && secSegs < 72) {
+              secArcAttr.setXYZ(secSegs * 2, prevSecX, 0.47, prevSecZ);
+              secArcAttr.setXYZ(secSegs * 2 + 1, hx, 0.47, hz);
+              secSegs++;
+            }
+            prevSecX = hx;
+            prevSecZ = hz;
+          }
+
+          obsLoopAttr.needsUpdate = true;
+          this.tfeFlatShadowArc.geometry.setDrawRange(0, flatSegs * 2);
+          flatArcAttr.needsUpdate = true;
+          this.tfeSecondSunShadowArc.geometry.setDrawRange(0, secSegs * 2);
+          secArcAttr.needsUpdate = true;
+        }
+
+        const isFlatView = this.gm < 0.08;
+        this.tfeFlatBeam.visible = isFlatView;
+        this.tfeCuspBeam.visible = isFlatView;
+        this.tfeBendArc.visible = isFlatView && !this.eyeView;
+        this.tfeRimStarRing.visible = isFlatView && this.stripDaylightForStars && !this.eyeView;
+        this.tfeDialRing.visible = !this.eyeView;
+        this.tfeDialCross.visible = !this.eyeView;
+        this.tfeShadowBeam.visible = !this.eyeView;
+        this.tfeFlatShadowBeam.visible = isFlatView && !this.eyeView;
+        this.tfeSecondSunShadowBeam.visible = isFlatView && !this.eyeView;
+        this.tfeObsShadowLoop.visible = !this.eyeView;
+        this.tfeFlatShadowArc.visible = isFlatView && !this.eyeView;
+        this.tfeSecondSunShadowArc.visible = isFlatView && !this.eyeView;
+        this.tfePoleGroup.visible = !this.eyeView;
+
+        if (isFlatView) {
+          const flatAttr = this.tfeFlatBeam.geometry.attributes.position as THREE.BufferAttribute;
+          flatAttr.setXYZ(0, campAnchor.x, campAnchor.y, campAnchor.z);
+          flatAttr.setXYZ(1, this._sunPos.x, this._sunPos.y, this._sunPos.z);
+          flatAttr.needsUpdate = true;
+
+          const cuspAttr = this.tfeCuspBeam.geometry.attributes.position as THREE.BufferAttribute;
+          cuspAttr.setXYZ(0, campAnchor.x, campAnchor.y, campAnchor.z);
+          cuspAttr.setXYZ(1, telem.cuspLocalX, telem.cuspLocalY, telem.cuspLocalZ);
+          cuspAttr.needsUpdate = true;
+
+          const arcAttr = this.tfeBendArc.geometry.attributes.position as THREE.BufferAttribute;
+          const startAz = telem.flatSunAz * RAD_DEG;
+          const deltaRad = telem.bendDeltaAzDeg * RAD_DEG;
+          for (let i = 0; i <= 48; i++) {
+            const azNow = startAz + (i / 48) * deltaRad;
+            arcAttr.setXYZ(i, Math.sin(azNow) * 56, 1.4, -Math.cos(azNow) * 56);
+          }
+          arcAttr.needsUpdate = true;
+        }
+
+        // Update 3D TFE DOM badges cleanly
+        this.disk.updateMatrixWorld();
+        const projBadge = (localPos: THREE.Vector3, pivotSpace: boolean, el: HTMLDivElement, showCond: boolean) => {
+          if (!showCond) {
+            this.syncLabelDom(el, false, 0, 0, 'translate(-50%,-50%)', 0.9, '');
+            return;
+          }
+          this._v3f.copy(localPos).applyMatrix4(pivotSpace ? this.tfeCampPivot.matrixWorld : this.disk.matrixWorld);
+          this._v3f.project(this.camera);
+          const vis = this._v3f.z < 1 && Math.abs(this._v3f.x) < 1.02 && Math.abs(this._v3f.y) < 1.02;
+          this.syncLabelDom(
+            el,
+            vis,
+            (this._v3f.x * 0.5 + 0.5) * window.innerWidth,
+            (-this._v3f.y * 0.5 + 0.5) * window.innerHeight,
+            'translate(-50%,-120%)',
+            0.9,
+            '18'
+          );
+        };
+        this.tfeObsLabelEl.textContent = `◎ 360° Filmed Sun (${Math.round(telem.obsSunAz)}° · +${telem.obsSunAlt.toFixed(1)}°)`;
+        this.tfeFlatLabelEl.textContent = `⟶ Flat Ray (${Math.round(telem.flatSunAz)}° · Δ${Math.round(Math.abs(telem.bendDeltaAzDeg))}°)`;
+        projBadge(this._v3g.set(0, 1.2, -56), true, this.tfeNorthEl, !this.eyeView);
+        projBadge(this._v3g.set(0, 1.2, 52), true, this.tfeSouthEl, !this.eyeView);
+        projBadge(this.tfeObsOrb.position, true, this.tfeObsLabelEl, !this.eyeView || isFlatView);
+        projBadge(
+          this._v3g.lerpVectors(campAnchor, this._sunPos, 0.36),
+          false,
+          this.tfeFlatLabelEl,
+          isFlatView && !this.eyeView
+        );
+      } else {
+        this.syncLabelDom(this.tfeNorthEl, false, 0, 0, 'translate(-50%,-50%)', 0.9, '');
+        this.syncLabelDom(this.tfeSouthEl, false, 0, 0, 'translate(-50%,-50%)', 0.9, '');
+        this.syncLabelDom(this.tfeObsLabelEl, false, 0, 0, 'translate(-50%,-50%)', 0.9, '');
+        this.syncLabelDom(this.tfeFlatLabelEl, false, 0, 0, 'translate(-50%,-50%)', 0.9, '');
       }
 
       const moonMat = this.moon.material as THREE.ShaderMaterial;
@@ -9899,6 +12288,156 @@ export class EarthEngine {
         this.cuspLabelEl.style.display = 'none';
       }
 
+      // Update Kobayashi Outer 32 Lands, glacial ice sheet, cold 2nd-Sun hotspot & caustic chord fan
+      const showKobayashi =
+        this.layers.kobayashiOuter && !isMagOnly && this.gm < 0.001 && !underside && !raceActive;
+      const sUnionK = ((90 - UNION_GLACIER_LAT) / 180) * DISK_RAD;
+      const unionLocal = showKobayashi && showTfe
+        ? morphPos(sUnionK, UNION_GLACIER_LON, 4, this.gK, this.gY, this._v3b)
+        : this._v3b.set(0, 0, 0);
+      this.kobayashiSystem.update({
+        visible: showKobayashi,
+        sunLocalPos: this._sunPos,
+        dayNight: this.layers.dayNight,
+        timeSec,
+        tfeUnionMode: showTfe,
+        unionCampLocalPos: unionLocal,
+        showCausticRays: this.layers.secondSunCusp,
+        domeHeight: this.domeHeight,
+        domeConvexity: this.domeConvexity,
+        selectedLandId: this.selectedKobayashiLandId,
+      });
+
+      // Update 3D Antarctica Research Station Pins & Clickable Badges
+      const showAntPins =
+        this.layers.antarcticaPins &&
+        !isMagOnly &&
+        !underside &&
+        !raceActive &&
+        !this.localGroundState.active;
+      this.antarcticaPinsGroup.visible = showAntPins;
+      if (showAntPins) {
+        this.disk.updateMatrixWorld();
+        const showBadges = !this.eyeView;
+        for (const entry of this.antarcticaPinEntries) {
+          const st = entry.station;
+          const ss = ((90 - st.lat) / 180) * DISK_RAD;
+          const elevU = Math.max(0, this.hAt(st.lon, st.lat)) * this.uniforms.uHS.value;
+          morphPos(ss, st.lon, elevU + 1.2, this.gK, this.gY, entry.pos);
+          entry.holder.position.copy(entry.pos);
+          const nrm = morphNormal(ss, st.lon, this.gK, this._v3d);
+          entry.holder.quaternion.setFromUnitVectors(this._up, nrm);
+
+          const isSel = this.selectedAntarcticaStationId === st.id;
+          const pinScale = isSel ? 1.45 + 0.14 * Math.sin(timeSec * 3.8) : 0.92;
+          entry.holder.scale.setScalar(pinScale);
+          (entry.ring.material as THREE.MeshBasicMaterial).opacity = isSel ? 0.95 : 0.55;
+
+          if (!showBadges) {
+            this.syncLabelDom(entry.el, false, 0, 0, 'translate(-50%,-130%)', 1, '');
+            continue;
+          }
+          this._v3.copy(entry.pos).addScaledVector(nrm, 18 * pinScale).applyMatrix4(this.disk.matrixWorld);
+          const worldPos = this._v3b.copy(this._v3);
+          this._v3.project(this.camera);
+          let vis = this._v3.z < 1 && Math.abs(this._v3.x) < 1.04 && Math.abs(this._v3.y) < 1.04;
+          if (this.gm > 0.5 && vis) {
+            const nr = this._v3d.copy(worldPos).normalize();
+            const toCam = this._v3c.copy(this.camera.position).sub(worldPos);
+            if (nr.dot(toCam) <= 0) vis = false;
+          }
+          const dd = vis ? this.camera.position.distanceTo(worldPos) : 0;
+          const sc = isSel
+            ? 0.96
+            : vis
+              ? Math.max(0.62, Math.min(0.92, Math.pow(420 / Math.max(dd, 160), 0.45)))
+              : 1;
+          entry.el.style.borderWidth = isSel ? '2px' : '1px';
+          entry.el.style.boxShadow = isSel ? `0 0 12px ${st.countryColor}` : '';
+          this.syncLabelDom(
+            entry.el,
+            vis,
+            (this._v3.x * 0.5 + 0.5) * winW,
+            (-this._v3.y * 0.5 + 0.5) * winH,
+            'translate(-50%,-130%)',
+            sc,
+            isSel ? '109000' : String(Math.round(1.06e5 - dd))
+          );
+        }
+      } else {
+        for (const entry of this.antarcticaPinEntries) {
+          this.syncLabelDom(entry.el, false, 0, 0, 'translate(-50%,-130%)', 1, '');
+        }
+      }
+      const projKobaLabel = (localPos: THREE.Vector3, el: HTMLDivElement, showCond: boolean) => {
+        if (!showCond) {
+          this.syncLabelDom(el, false, 0, 0, 'translate(-50%,-50%)', 0.9, '');
+          return;
+        }
+        this.disk.updateMatrixWorld();
+        this._v3.copy(localPos).applyMatrix4(this.disk.matrixWorld);
+        this._v3.project(this.camera);
+        const vis = this._v3.z < 1 && Math.abs(this._v3.x) < 1.03 && Math.abs(this._v3.y) < 1.03;
+        this.syncLabelDom(
+          el,
+          vis,
+          (this._v3.x * 0.5 + 0.5) * window.innerWidth,
+          (-this._v3.y * 0.5 + 0.5) * window.innerHeight,
+          'translate(-50%,-120%)',
+          0.9,
+          '16'
+        );
+      };
+      const showKobaBadges = showKobayashi && !this.eyeView;
+      projKobaLabel(this.kobayashiSystem.anchors.n1Ring, this.kobaN1LabelEl, showKobaBadges);
+      projKobaLabel(this.kobayashiSystem.anchors.landsCluster, this.kobaLandsLabelEl, showKobaBadges);
+      projKobaLabel(this.kobayashiSystem.anchors.hotspot, this.kobaHotspotLabelEl, showKobayashi);
+      projKobaLabel(this.kobayashiSystem.anchors.outerWall, this.kobaOuterRingLabelEl, showKobaBadges);
+
+      this.kobayashiPinsGroup.visible = showKobayashi && !this.localGroundState.active;
+      if (this.kobayashiPinsGroup.visible) {
+        this.disk.updateMatrixWorld();
+        for (const kEntry of this.kobayashiPinEntries) {
+          const isSel = this.selectedKobayashiLandId === kEntry.land.id;
+          const pinScale = isSel ? 1.48 + 0.14 * Math.sin(timeSec * 3.8) : 0.92;
+          kEntry.holder.scale.setScalar(pinScale);
+          (kEntry.ring.material as THREE.MeshBasicMaterial).opacity = isSel ? 0.96 : 0.56;
+
+          if (!showKobaBadges) {
+            this.syncLabelDom(kEntry.el, false, 0, 0, 'translate(-50%,-125%)', 1, '');
+            continue;
+          }
+          this._v3.set(kEntry.pos.x, kEntry.pos.y + 28 * pinScale, kEntry.pos.z).applyMatrix4(this.disk.matrixWorld);
+          const worldP = this._v3b.copy(this._v3);
+          this._v3.project(this.camera);
+          const vis =
+            this._v3.z < 1 &&
+            Math.abs(this._v3.x) < 1.03 &&
+            Math.abs(this._v3.y) < 1.03;
+          const dd = vis ? this.camera.position.distanceTo(worldP) : 0;
+          const sc = isSel
+            ? 0.96
+            : vis
+              ? Math.max(0.58, Math.min(0.88, Math.pow(950 / Math.max(dd, 340), 0.42)))
+              : 0.85;
+          kEntry.el.style.borderWidth = isSel ? '2px' : '1px';
+          kEntry.el.style.boxShadow = isSel ? `0 0 12px ${kEntry.land.accentHex}` : '';
+          this.syncLabelDom(
+            kEntry.el,
+            vis,
+            (this._v3.x * 0.5 + 0.5) * winW,
+            (-this._v3.y * 0.5 + 0.5) * winH,
+            'translate(-50%,-125%)',
+            sc,
+            isSel ? '109500' : String(Math.round(9.8e4 - dd * 2))
+          );
+        }
+      } else {
+        for (const kEntry of this.kobayashiPinEntries) {
+          this.syncLabelDom(kEntry.el, false, 0, 0, 'translate(-50%,-125%)', 1, '');
+        }
+      }
+
       if (this.layers.coffeeCup) {
         const g = this.obsGeo();
         const S = azAlt(g.lat, g.lon, a.sLat, a.sLon);
@@ -9919,16 +12458,23 @@ export class EarthEngine {
       const eyeAtmoFade = this.eyeView
         ? 1 - THREE.MathUtils.smoothstep(this.obs.agl, 35000, 550000)
         : 1;
+      const inPairFly =
+        this.cityPairFlightActive && this.cityPairFlightCamMode !== 'explore';
+      const pairSkyFade = inPairFly
+        ? 0.85 * (1 - THREE.MathUtils.smoothstep(this.cityPairFlightAltKm, 38, 220))
+        : 0;
       const lowCamSky =
         this.eyeView
           ? 0.96 * eyeAtmoFade
-          : raceActive && !racePaused
-            ? this.raceSystem.getTrackId() === 'iss-orbit'
-              ? 0
-              : 0.74
-            : this.gm < 0.001 && !underside && !isMagOnly && curCamDist < 380
-              ? THREE.MathUtils.clamp((380 - curCamDist) / 220, 0, 0.92)
-              : 0;
+          : inPairFly
+            ? pairSkyFade
+            : raceActive && !racePaused
+              ? this.raceSystem.getTrackId() === 'iss-orbit'
+                ? 0
+                : 0.74
+              : this.gm < 0.001 && !underside && !isMagOnly && curCamDist < 380
+                ? THREE.MathUtils.clamp((380 - curCamDist) / 220, 0, 0.92)
+                : 0;
       const skyOp = inCockpit || inIssCupola ? 0 : inBow ? 0.78 : lowCamSky;
       this.skyUniforms.uOpacity.value = skyOp;
       this.skyUniforms.uTwilight.value = isTwilightMode ? 1 : 0;
@@ -9936,8 +12482,18 @@ export class EarthEngine {
       if (this.skyDome.visible) {
         this.skyDome.position.copy(this.camera.position);
         this.disk.updateMatrixWorld();
-        const skyLat = racePlayerGeo && !racePaused ? racePlayerGeo.lat : gObsSky.lat;
-        const skyLon = racePlayerGeo && !racePaused ? racePlayerGeo.lon : gObsSky.lon;
+        const skyLat =
+          inPairFly
+            ? this.cityPairFlightCurLat
+            : racePlayerGeo && !racePaused
+              ? racePlayerGeo.lat
+              : gObsSky.lat;
+        const skyLon =
+          inPairFly
+            ? this.cityPairFlightCurLon
+            : racePlayerGeo && !racePaused
+              ? racePlayerGeo.lon
+              : gObsSky.lon;
         const sObs = ((90 - skyLat) / 180) * DISK_RAD;
         morphNormal(sObs, skyLon, this.gK, this.skyUniforms.uUp.value)
           .transformDirection(this.disk.matrixWorld)
@@ -9955,13 +12511,17 @@ export class EarthEngine {
         this.sceneFog.density = 0;
       }
 
-      if (this.layers.constellations) {
+      if (this.stripDaylightForStars) {
+        this.skyUniforms.uOpacity.value = Math.min(skyOp, 0.14);
+        this.sceneFog.density *= 0.25;
+      } else if (this.layers.constellations) {
         this.skyUniforms.uOpacity.value = Math.min(skyOp, dayFactor < 0.72 ? 0.55 : skyOp);
       }
 
+      const showStarsOverlay = this.layers.constellations || this.stripDaylightForStars;
       this.constellationSystem.setSiderealRotation(this.simT);
-      this.constellationSystem.setVisible(this.layers.constellations);
-      if (this.layers.constellations || (this.gm <= 1e-4 && this.eyeView && (dayFactor < 0.78 || this.obs.agl > 180000))) {
+      this.constellationSystem.setVisible(showStarsOverlay);
+      if (showStarsOverlay || (this.gm <= 1e-4 && this.eyeView && (dayFactor < 0.78 || this.obs.agl > 180000))) {
         const starsMat = this.stars.material as THREE.PointsMaterial;
         this.farG.visible = true;
         this.stars.visible = true;
@@ -9969,13 +12529,15 @@ export class EarthEngine {
         const orbitalStarBoost = this.eyeView
           ? THREE.MathUtils.smoothstep(this.obs.agl, 120000, 600000) * 0.92
           : 0;
-        starsMat.opacity = this.layers.constellations
-          ? Math.max(0.72, THREE.MathUtils.clamp((0.88 - dayFactor) / 0.5, 0.35, 0.95))
-          : Math.max(orbitalStarBoost, THREE.MathUtils.clamp((0.78 - dayFactor) / 0.55, 0, 0.95));
+        starsMat.opacity = this.stripDaylightForStars
+          ? 0.96
+          : this.layers.constellations
+            ? Math.max(0.72, THREE.MathUtils.clamp((0.88 - dayFactor) / 0.5, 0.35, 0.95))
+            : Math.max(orbitalStarBoost, THREE.MathUtils.clamp((0.78 - dayFactor) / 0.55, 0, 0.95));
       }
 
-      // Project constellation labels when Constellation Sky layer is enabled
-      if (this.layers.constellations && this.farG.visible && !underside) {
+      // Project constellation labels when Constellation Sky layer or daylight-stripped star reveal is enabled
+      if (showStarsOverlay && this.farG.visible && !underside) {
         this.constellationSystem.group.updateMatrixWorld();
         for (const anchor of this.constellationSystem.anchors) {
           let el = this.constellationLabelEls.get(anchor.id);
@@ -10329,6 +12891,29 @@ export class EarthEngine {
       activePresetLabel: this.activePresetLabel,
       activeEclipseId: this.activeEclipseId,
       activeDiversionId: this.activeDiversionId,
+      selectedAntarcticaStationId: this.selectedAntarcticaStationId,
+      selectedKobayashiLandId: this.selectedKobayashiLandId,
+      tfeUnionMode: this.tfeUnionMode,
+      stripDaylightForStars: this.stripDaylightForStars,
+      domeHeight: this.domeHeight,
+      domeConvexity: this.domeConvexity,
+      domeHotspotBounceCount:
+        this.kobayashiSystem.getLastTraceStats()?.multiBounceRays ?? 0,
+      domeCausticRadiusKm: Math.round(
+        ((this.kobayashiSystem.getLastTraceStats()?.focusRadiusUnits ?? 1490) * M_PER_UNIT) / 1000
+      ),
+      cityPair: {
+        stops: this.cityPairStops.map((s) => ({ ...s })),
+        from: this.cityPairStops[0] ? { ...this.cityPairStops[0] } : null,
+        to:
+          this.cityPairStops.length >= 2
+            ? { ...this.cityPairStops[this.cityPairStops.length - 1] }
+            : null,
+        greatCircleKm: this.cityPairGcKm,
+        flatDiskKm: this.cityPairFlatKm,
+        drawOnMapMode: this.cityPairDrawMode,
+        flight: this.getCityPairFlightSnapshot(),
+      },
       layers: { ...this.layers },
       ruler: {
         active: this.rulerActive,
@@ -10382,6 +12967,35 @@ export class EarthEngine {
     this.constellationLabelEls.clear();
     this.constellationSystem.dispose();
     this.cuspLabelEl.remove();
+    this.kobaN1LabelEl.remove();
+    this.kobaLandsLabelEl.remove();
+    this.kobaHotspotLabelEl.remove();
+    this.kobaOuterRingLabelEl.remove();
+    this.kobayashiSystem.dispose();
+    for (const kEntry of this.kobayashiPinEntries) {
+      kEntry.el.remove();
+      kEntry.holder.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.geometry?.dispose();
+          const mat = obj.material;
+          if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+          else mat?.dispose();
+        }
+      });
+    }
+    this.kobayashiPinEntries = [];
+    for (const entry of this.antarcticaPinEntries) {
+      entry.el.remove();
+      entry.holder.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.geometry?.dispose();
+          const mat = obj.material;
+          if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+          else mat?.dispose();
+        }
+      });
+    }
+    this.antarcticaPinEntries = [];
     this.cernLabelEl.remove();
     this.npcHintEl.remove();
     for (const km of this.anaKeyMeta) {
@@ -10399,8 +13013,29 @@ export class EarthEngine {
       if ((obj as THREE.Mesh).geometry) (obj as THREE.Mesh).geometry.dispose();
     });
     this.npcShadowMat.dispose();
+    this.npcPoleGroup.traverse((obj) => {
+      const m = obj as THREE.Mesh;
+      if (m.geometry) m.geometry.dispose();
+      const mat = m.material as THREE.Material | undefined;
+      if (mat) mat.dispose();
+    });
+    this.npcShadowRod.geometry.dispose();
+    (this.npcShadowRod.material as THREE.Material).dispose();
+    this.npc24hShadowLines.geometry.dispose();
+    (this.npc24hShadowLines.material as THREE.Material).dispose();
     this.npcVitDRing.geometry.dispose();
     this.npcVitDRingMat.dispose();
+    this.tfeGroup.traverse((obj) => {
+      const m = obj as THREE.Mesh | THREE.Line;
+      if (m.geometry) m.geometry.dispose();
+      const mat = m.material as THREE.Material | THREE.Material[] | undefined;
+      if (Array.isArray(mat)) mat.forEach((x) => x.dispose());
+      else if (mat) mat.dispose();
+    });
+    this.tfeNorthEl.remove();
+    this.tfeSouthEl.remove();
+    this.tfeObsLabelEl.remove();
+    this.tfeFlatLabelEl.remove();
     if (this.obsWeatherDebounceTimer !== null) {
       window.clearTimeout(this.obsWeatherDebounceTimer);
       this.obsWeatherDebounceTimer = null;
@@ -10428,6 +13063,8 @@ export class EarthEngine {
     this.cableSystem.dispose();
     this.issSystem.dispose();
     this.clearDiversionGroup();
+    this.clearCityPairOverlay();
+    this.cityPairDistEl.remove();
     this.weatherSystem.dispose();
     this.disasterSystem.dispose();
     this.raceSystem.dispose();

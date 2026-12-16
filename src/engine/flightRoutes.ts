@@ -153,7 +153,7 @@ function smoothstep01(x: number): number {
   return c * c * (3 - 2 * c);
 }
 
-function createJetMesh(colorHex: string, isPrimary: boolean): THREE.Group {
+export function createJetMesh(colorHex: string, isPrimary: boolean): THREE.Group {
   const g = new THREE.Group();
   const mainMat = new THREE.MeshStandardMaterial({
     color: isPrimary ? 0xf8fafc : colorHex,

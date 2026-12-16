@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Minimize2 } from 'lucide-react';
 import { CernLhcCard } from './components/CernLhcCard';
+import { CityPairFlightHud } from './components/CityPairFlightHud';
 import { CompassAndLegend } from './components/CompassAndLegend';
 import { ContinentPickerModal } from './components/ContinentPickerModal';
 import { ContextMenu } from './components/ContextMenu';
@@ -7,7 +9,7 @@ import { ControlDrawer } from './components/ControlDrawer';
 import { DisasterDetailCard } from './components/DisasterDetailCard';
 import { FlightCockpitCard } from './components/FlightCockpitCard';
 import { ImpressumModal } from './components/ImpressumModal';
-import { BottomNavTab, IosBottomDock } from './components/IosBottomDock';
+import { BottomNavTab, IosBottomDock, SkySubTab } from './components/IosBottomDock';
 import { IssCockpitCard } from './components/IssCockpitCard';
 import { LidarSiteOverlay } from './components/LidarSiteOverlay';
 import { LocalGroundHud } from './components/LocalGroundHud';
@@ -15,6 +17,7 @@ import { MainInspectionBar } from './components/MainInspectionBar';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { RaceHudOverlay } from './components/RaceHudOverlay';
 import { Steuerungskugel } from './components/Steuerungskugel';
+import { TfeUnionCard } from './components/TfeUnionCard';
 import { VehicleFrameOverlay } from './components/VehicleFrameOverlay';
 import { WeatherPanel } from './components/WeatherPanel';
 import { YachtJourneyCard } from './components/YachtJourneyCard';
@@ -25,6 +28,7 @@ import {
   NPC_MOON_AGL_M,
   NPC_SUN_AGL_M,
 } from './engine/astronomy';
+import { DEFAULT_DOME_CONVEXITY, DEFAULT_DOME_HEIGHT } from './engine/domeRaytracer';
 import {
   ContextMenuState,
   EngineSnapshot,
@@ -39,9 +43,9 @@ const INITIAL_SNAPSHOT: EngineSnapshot = {
   loadingText: 'Loading global elevation + bathymetry tiles…',
   errorText: null,
   mode: 'terrain',
-  magneticPreset: 'twoRing',
+  magneticPreset: 'kobayashiOuterRing',
   magneticFlowMode: 'dc',
-  magnetismEnabled: true,
+  magnetismEnabled: false,
   magDotScale: 1.0,
   magLineWidth: 1.0,
   auroraIntensity: 1.0,
@@ -142,9 +146,41 @@ const INITIAL_SNAPSHOT: EngineSnapshot = {
   analemmaForegroundLock: false,
   analemmaEarthSpinDeg: 0,
   analemmaEarthSpinAuto: false,
-  activePresetLabel: 'Atlantic Sun Analemma · Tropic Cycle',
+  activePresetLabel: 'Kobayashi Map (Jan 1907) · 32 Outer Lands',
   activeEclipseId: null,
   activeDiversionId: null,
+  selectedAntarcticaStationId: null,
+  selectedKobayashiLandId: null,
+  tfeUnionMode: false,
+  stripDaylightForStars: false,
+  domeHeight: DEFAULT_DOME_HEIGHT,
+  domeConvexity: DEFAULT_DOME_CONVEXITY,
+  domeHotspotBounceCount: 0,
+  domeCausticRadiusKm: 29823,
+  cityPair: {
+    stops: [],
+    from: null,
+    to: null,
+    greatCircleKm: null,
+    flatDiskKm: null,
+    drawOnMapMode: false,
+    flight: {
+      active: false,
+      playing: false,
+      paused: false,
+      cameraMode: 'chase',
+      speedMult: 800,
+      progress: 0,
+      altitudeKm: 18,
+      curLat: 0,
+      curLon: 0,
+      headingDeg: 0,
+      legIndex: 0,
+      legLabel: 'No Route',
+      totalKm: 0,
+      flownKm: 0,
+    },
+  },
   layers: {
     water: true,
     flatOceans: false,
@@ -159,9 +195,9 @@ const INITIAL_SNAPSHOT: EngineSnapshot = {
     geoLabels: true,
     autoCullZoomLabels: true,
     magLines: false,
-    magDots: true,
-    magRings: true,
-    seaDots: true,
+    magDots: false,
+    magRings: false,
+    seaDots: false,
     seaLines: false,
     flightRoutes: false,
     yachtRoutes: false,
@@ -170,7 +206,7 @@ const INITIAL_SNAPSHOT: EngineSnapshot = {
     subseaCables: false,
     issOrbit: false,
     historyMap: false,
-    aurora: true,
+    aurora: false,
     legend: true,
     seasonalSnow: true,
     sunTrack: true,
@@ -178,6 +214,8 @@ const INITIAL_SNAPSHOT: EngineSnapshot = {
     constellations: false,
     coffeeCup: false,
     secondSunCusp: false,
+    kobayashiOuter: true,
+    antarcticaPins: false,
     polarEclipseBeam: false,
     altitudeSlice: true,
     faceted: false,
@@ -390,6 +428,9 @@ export default function App() {
   const [impressumOpen, setImpressumOpen] = useState(false);
   const [continentPickerOpen, setContinentPickerOpen] = useState(false);
   const [diversionHistorySignal, setDiversionHistorySignal] = useState(0);
+  const [skySubTabSignal, setSkySubTabSignal] = useState<{ subTab: SkySubTab; nonce: number } | null>(
+    null
+  );
   const [gpsBusy, setGpsBusy] = useState(false);
   const [gpsError, setGpsError] = useState<string | null>(null);
   const [nativeFullscreen, setNativeFullscreen] = useState(false);
@@ -423,17 +464,37 @@ export default function App() {
     }
   }, [isFullscreen]);
 
-  const handleStartRace = useCallback((trackId?: RaceTrackId, subRouteId?: string) => {
-    setDrawerOpen(false);
-    setActiveBottomTab(null);
-    setFlightHudOpen(false);
-    setYachtHudOpen(false);
-    setWeatherPanelOpen(false);
-    setIssHudOpen(false);
-    setKugelOpen(false);
-    setMainBarVisible(false);
-    engineRef.current?.startRace(trackId, subRouteId);
+  const isMobileFullscreenTarget = () =>
+    typeof window !== 'undefined' &&
+    (window.innerWidth < 768 ||
+      Boolean(window.matchMedia?.('(pointer: coarse)').matches));
+
+  const enterFullscreenIfMobile = useCallback(() => {
+    if (!isMobileFullscreenTarget()) return;
+    setTheaterFullscreen(true);
+    const el = document.documentElement;
+    if (!document.fullscreenElement && el.requestFullscreen) {
+      void el.requestFullscreen().catch(() => {
+        // Fallback theaterFullscreen remains active on restricted mobile/iOS webviews
+      });
+    }
   }, []);
+
+  const handleStartRace = useCallback(
+    (trackId?: RaceTrackId, subRouteId?: string) => {
+      enterFullscreenIfMobile();
+      setDrawerOpen(false);
+      setActiveBottomTab(null);
+      setFlightHudOpen(false);
+      setYachtHudOpen(false);
+      setWeatherPanelOpen(false);
+      setIssHudOpen(false);
+      setKugelOpen(false);
+      setMainBarVisible(false);
+      engineRef.current?.startRace(trackId, subRouteId);
+    },
+    [enterFullscreenIfMobile]
+  );
 
   const handleFastSwapOrbit = useCallback((trackId: RaceTrackId, subRouteId?: string) => {
     setDrawerOpen(false);
@@ -455,6 +516,32 @@ export default function App() {
     setMainBarVisible(true);
     setBottomNavVisible(true);
   }, []);
+
+  const handleStartCityPairFlight = useCallback(() => {
+    enterFullscreenIfMobile();
+    setDrawerOpen(false);
+    setActiveBottomTab(null);
+    setFlightHudOpen(false);
+    setYachtHudOpen(false);
+    setWeatherPanelOpen(false);
+    setIssHudOpen(false);
+    setKugelOpen(false);
+    setMainBarVisible(false);
+    engineRef.current?.startCityPairFlight('chase');
+  }, [enterFullscreenIfMobile]);
+
+  const handleStopCityPairFlight = useCallback(() => {
+    engineRef.current?.stopCityPairFlight(true);
+    setTheaterFullscreen(false);
+    if (document.fullscreenElement && document.exitFullscreen) {
+      void document.exitFullscreen().catch(() => {});
+    }
+    setMainBarVisible(true);
+    setBottomNavVisible(true);
+  }, []);
+
+  const launchCityPairFlightRef = useRef(handleStartCityPairFlight);
+  launchCityPairFlightRef.current = handleStartCityPairFlight;
 
   const isCompactViewport = () =>
     typeof window !== 'undefined' && window.innerWidth < 768;
@@ -478,7 +565,19 @@ export default function App() {
   const handleSelectBottomTab = useCallback((tab: BottomNavTab | null) => {
     setBottomNavVisible(true);
     setActiveBottomTab(tab);
+    if (tab === 'antarctica') {
+      engineRef.current?.focusAntarcticaOverview(true);
+    }
     if (tab !== null && isCompactViewport()) {
+      setDrawerOpen(false);
+    }
+  }, []);
+
+  const handleOpenSkySubTab = useCallback((subTab: SkySubTab) => {
+    setBottomNavVisible(true);
+    setActiveBottomTab('sky');
+    setSkySubTabSignal((prev) => ({ subTab, nonce: (prev?.nonce ?? 0) + 1 }));
+    if (isCompactViewport()) {
       setDrawerOpen(false);
     }
   }, []);
@@ -791,6 +890,7 @@ export default function App() {
       onContextMenu: (menu) => setContextMenu(menu),
       onToggleMenuShortcut: () => setDrawerOpen((prev) => !prev),
       onCupCanvasUpdate: (az, alt) => setCupSun({ az, alt }),
+      onLaunchCityPairFlight: () => launchCityPairFlightRef.current(),
     });
     engineRef.current = engine;
 
@@ -817,6 +917,7 @@ export default function App() {
         flight={snap.flight}
         yacht={snap.yacht}
         iss={snap.iss}
+        cityPairFlight={snap.cityPair.flight}
         globeMode={snap.globeMode}
       />
 
@@ -850,6 +951,7 @@ export default function App() {
         onToggleBottomNav={toggleBottomNav}
         onZenMode={enterZenMode}
         onSelectBottomTab={handleSelectBottomTab}
+        onOpenSkySubTab={handleOpenSkySubTab}
         onTogglePointWeather={() => engineRef.current?.togglePointWeather()}
         onApplySphere={(dx, dy, dz, mode, sp, dt) =>
           engineRef.current?.applySphereControl(dx, dy, dz, mode, sp, dt)
@@ -963,6 +1065,7 @@ export default function App() {
             }
           }
         }}
+        onSetDomeParams={(opts) => engineRef.current?.setDomeParams(opts)}
         onToggleFlip={() => engineRef.current?.toggleFlip()}
         onToggleGlobe={() => engineRef.current?.toggleGlobe()}
         onGlobeBodyView={(w) => engineRef.current?.setGlobeBodyView(w)}
@@ -978,17 +1081,24 @@ export default function App() {
         gpsBusy={gpsBusy}
       />
 
-      {/* Compact Top Info Bar: Jump, Weather Icon & Temp, Time/Day-Night, NPC Elev & Coords */}
-      {!snap.race.active && !isFullscreen && (
+      {/* Compact Top Info Bar: Fullscreen, Globus, Jump, From->To, Weather, Time, NPC Elev & Coords */}
+      {!snap.race.active && !snap.cityPair.flight.active && !isFullscreen && (
         <MainInspectionBar
           snap={snap}
           visible={mainBarVisible}
+          isFullscreen={isFullscreen}
+          onToggleFullscreen={handleToggleFullscreen}
           onShow={() => setMainBarVisible(true)}
           onHide={() => setMainBarVisible(false)}
           onSelectPlace={(id) => {
             setLidarCardOpen(true);
             engineRef.current?.goToPlace(id);
           }}
+          onSelectCityPair={(from, to) => engineRef.current?.setCityPairRoute(from, to)}
+          onSetCityPairStops={(stops) => engineRef.current?.setCityPairStops(stops, { frameCamera: true })}
+          onSetCityPairDrawMode={(active) => engineRef.current?.setCityPairDrawMode(active)}
+          onStartCityPairFlight={handleStartCityPairFlight}
+          onClearCityPair={() => engineRef.current?.clearCityPairRoute()}
           onToggleEyeView={() => engineRef.current?.toggleEyeView()}
           onToggleEyeAltitudePreset={handleToggleEyeAltitudePreset}
           onToggleMode={handleToggleMode}
@@ -1011,6 +1121,7 @@ export default function App() {
 
       {/* Non-blocking Sun Analemma Tropic Turn & Equator Equinox Date Flash Banner */}
       {!snap.race.active &&
+        !snap.cityPair.flight.active &&
         !isFullscreen &&
         snap.layers.sunTrack &&
         snap.analemmaFlashDateLabel && (
@@ -1030,7 +1141,7 @@ export default function App() {
         )}
 
       {/* iOS-Style Full-Width Bottom Navbar & Expandable Horizontal Control Trays */}
-      {!isFullscreen && (
+      {!isFullscreen && !snap.cityPair.flight.active && (
       <IosBottomDock
         visible={bottomNavVisible}
         activeTab={activeBottomTab}
@@ -1126,6 +1237,27 @@ export default function App() {
         onSetAnalemmaEarthSpinDeg={(deg) => engineRef.current?.setAnalemmaEarthSpinDeg(deg)}
         onSetAnalemmaEarthSpinAuto={(en) => engineRef.current?.setAnalemmaEarthSpinAuto(en)}
         onViewConstellationHemisphere={(h) => engineRef.current?.viewConstellationHemisphere(h)}
+        onOpenTfeUnion={() => engineRef.current?.setTfeUnionMode(true)}
+        onJumpTfeCheckpoint={(utcHour, solsticeDec21) =>
+          engineRef.current?.jumpTfeCheckpoint(utcHour, solsticeDec21)
+        }
+        onSetDomeParams={(opts) => engineRef.current?.setDomeParams(opts)}
+        onToggleStripDaylight={(en) => engineRef.current?.setStripDaylightForStars(en)}
+        skySubTabSignal={skySubTabSignal}
+        onFocusAntarcticaOverview={(enablePins = true) =>
+          engineRef.current?.focusAntarcticaOverview(enablePins)
+        }
+        onSelectAntarcticaStation={(id, opts) =>
+          engineRef.current?.selectAntarcticaStation(id, opts)
+        }
+        onFocusKobayashiOverview={() => engineRef.current?.focusKobayashiOverview()}
+        onSelectKobayashiLand={(id, opts) =>
+          engineRef.current?.selectKobayashiLand(id, opts)
+        }
+        onSetCityPairStart={(stop) =>
+          engineRef.current?.setCityPairStops([stop], { frameCamera: false })
+        }
+        onAddCityPairStop={(stop) => engineRef.current?.addCityPairStop(stop, false)}
         onJumpLunarPhase={(elongDeg, offsetDays, lookAtSky) =>
           engineRef.current?.jumpToLunarPhase(elongDeg, offsetDays, lookAtSky)
         }
@@ -1337,8 +1469,39 @@ export default function App() {
         />
       )}
 
+      {/* Union Glacier Dec 14 TFE Anniversary 24h Sun vs Flat-Disk Telemetry Card */}
+      {snap.tfeUnionMode &&
+        !snap.race.active &&
+        !snap.cityPair.flight.active &&
+        !isFullscreen &&
+        !flightHudOpen &&
+        !yachtHudOpen &&
+        !weatherPanelOpen &&
+        !issHudOpen && (
+          <TfeUnionCard
+            snap={snap}
+            rightDockOpen={false}
+            onClose={() => engineRef.current?.setTfeUnionMode(false)}
+            onJumpCheckpoint={(utcHour, solsticeDec21) =>
+              engineRef.current?.jumpTfeCheckpoint(utcHour, solsticeDec21)
+            }
+            onToggleEyeView={() => engineRef.current?.toggleEyeView()}
+            onToggleSecondSun={(en) => engineRef.current?.setLayer('secondSunCusp', en)}
+            onToggleKobayashiOuter={(en) => {
+              engineRef.current?.setLayer('kobayashiOuter', en);
+              if (en) {
+                engineRef.current?.focusKobayashiOverview();
+              }
+            }}
+            onToggleStripDaylight={(en) => engineRef.current?.setStripDaylightForStars(en)}
+            onSetDomeParams={(opts) => engineRef.current?.setDomeParams(opts)}
+            onToggleGlobe={() => engineRef.current?.toggleGlobe()}
+            onSetPlaying={(play) => engineRef.current?.setSpeed(play ? '3600' : '0')}
+          />
+        )}
+
       {/* Compass, Gyroscope, Dynamic Legend & Cup Caustic */}
-      {!snap.race.active && !isFullscreen && (
+      {!snap.race.active && !snap.cityPair.flight.active && !isFullscreen && (
         <CompassAndLegend
           snap={snap}
           cupSun={cupSun}
@@ -1355,16 +1518,33 @@ export default function App() {
         />
       )}
 
-      {/* Non-race Fullscreen Exit Floating Button */}
-      {isFullscreen && !snap.race.active && (
+      {/* Non-race / Non-flight Fullscreen Exit Floating Button pinned at Top-Left */}
+      {isFullscreen && !snap.race.active && !snap.cityPair.flight.active && (
         <button
           type="button"
           onClick={handleToggleFullscreen}
-          className="fixed top-3 right-3 z-40 px-3 py-1.5 rounded-lg bg-[#060b16]/90 border border-amber-400/70 text-xs font-semibold text-amber-200 hover:bg-slate-800 cursor-pointer shadow-xl"
+          className="fixed top-2 left-2 z-40 inline-flex items-center gap-1.5 min-h-[36px] px-2.5 py-1 rounded-xl bg-amber-500 hover:bg-amber-400 border border-amber-300 text-xs font-bold text-slate-950 cursor-pointer shadow-xl"
         >
-          Exit Fullscreen
+          <Minimize2 className="w-3.5 h-3.5 shrink-0" />
+          <span>Exit Fullscreen</span>
         </button>
       )}
+
+      {/* Custom Multi-Stop Route Flight & Earth/Sky Explorer HUD */}
+      <CityPairFlightHud
+        cityPair={snap.cityPair}
+        globeMode={snap.globeMode}
+        isFullscreen={isFullscreen}
+        onToggleFullscreen={handleToggleFullscreen}
+        onStopFlight={handleStopCityPairFlight}
+        onSetPaused={(paused) => engineRef.current?.setCityPairFlightPaused(paused)}
+        onSetCameraMode={(mode) => engineRef.current?.setCityPairFlightCameraMode(mode)}
+        onSetSpeedMult={(mult) => engineRef.current?.setCityPairFlightSpeedMult(mult)}
+        onSetAltitudeKm={(altKm) => engineRef.current?.setCityPairFlightAltitudeKm(altKm)}
+        onSetProgress={(t) => engineRef.current?.setCityPairFlightProgress(t)}
+        onResetLook={() => engineRef.current?.resetCityPairFlightLook()}
+        onToggleGlobe={() => engineRef.current?.toggleGlobe()}
+      />
 
       {/* Playful 1-Minute World Geography Race HUD */}
       <RaceHudOverlay
@@ -1462,6 +1642,28 @@ export default function App() {
         onNow={() => engineRef.current?.setNow()}
         onAnalemmaPreset={(opts) => engineRef.current?.activateAnalemmaCleanPreset(opts)}
         onViewConstellationHemisphere={(h) => engineRef.current?.viewConstellationHemisphere(h)}
+        onOpenTfeUnion={() => engineRef.current?.setTfeUnionMode(true)}
+        onOpenSkySubTab={handleOpenSkySubTab}
+        onJumpTfeCheckpoint={(utcHour, solsticeDec21) =>
+          engineRef.current?.jumpTfeCheckpoint(utcHour, solsticeDec21)
+        }
+        onJumpLunarPhase={(elongDeg, offsetDays, lookAtSky) =>
+          engineRef.current?.jumpToLunarPhase(elongDeg, offsetDays, lookAtSky)
+        }
+        onFocusMoonSky={(opts) => engineRef.current?.focusMoonFromObserver(opts)}
+        onSetEclipseCauseMode={(mode) => engineRef.current?.setEclipseCauseMode(mode)}
+        onTogglePolarBeam={() =>
+          engineRef.current?.setLayer('polarEclipseBeam', !snapRef.current.layers.polarEclipseBeam)
+        }
+        onSetCityPairStart={(stop) =>
+          engineRef.current?.setCityPairStops([stop], { frameCamera: false })
+        }
+        onAddCityPairStop={(stop) => engineRef.current?.addCityPairStop(stop, false)}
+        onSetCityPairDrawMode={(active) => engineRef.current?.setCityPairDrawMode(active)}
+        onStartCityPairFlight={handleStartCityPairFlight}
+        onClearCityPair={() => engineRef.current?.clearCityPairRoute()}
+        onFocusAntarcticaOverview={() => engineRef.current?.focusAntarcticaOverview(true)}
+        onFocusKobayashiOverview={() => engineRef.current?.focusKobayashiOverview()}
         onToggleFlip={() => engineRef.current?.toggleFlip()}
         onToggleGlobe={() => engineRef.current?.toggleGlobe()}
         onToggleMainBar={toggleMainBar}

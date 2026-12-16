@@ -1,11 +1,17 @@
 import React from 'react';
 import { Anchor, Compass, Orbit, Plane, Sun } from 'lucide-react';
-import { FlightSnapshot, IssSnapshot, YachtSnapshot } from '../types/earth';
+import {
+  CityPairFlightState,
+  FlightSnapshot,
+  IssSnapshot,
+  YachtSnapshot,
+} from '../types/earth';
 
 interface VehicleFrameOverlayProps {
   flight: FlightSnapshot;
   yacht: YachtSnapshot;
   iss: IssSnapshot;
+  cityPairFlight?: CityPairFlightState;
   globeMode: boolean;
 }
 
@@ -13,9 +19,13 @@ export const VehicleFrameOverlay: React.FC<VehicleFrameOverlayProps> = ({
   flight,
   yacht,
   iss,
+  cityPairFlight,
   globeMode,
 }) => {
-  if (!flight.cockpitView && !yacht.bowView && !iss.cockpitView) return null;
+  const customCockpit = Boolean(
+    cityPairFlight?.active && cityPairFlight.cameraMode === 'cockpit'
+  );
+  if (!flight.cockpitView && !customCockpit && !yacht.bowView && !iss.cockpitView) return null;
 
   if (iss.cockpitView) {
     const hdg = ((Math.round(iss.headingDeg) % 360) + 360) % 360;
@@ -187,11 +197,22 @@ export const VehicleFrameOverlay: React.FC<VehicleFrameOverlayProps> = ({
     );
   }
 
-  if (flight.cockpitView) {
-    const hdg = ((Math.round(flight.headingDeg) % 360) + 360) % 360;
-    const altM = Math.round(flight.curAltM);
-    const gsKmh = Math.round(flight.curSpeedKmh);
-    const pct = (flight.progress * 100).toFixed(1);
+  if (flight.cockpitView || customCockpit) {
+    const hdgRaw = customCockpit && cityPairFlight ? cityPairFlight.headingDeg : flight.headingDeg;
+    const hdg = ((Math.round(hdgRaw) % 360) + 360) % 360;
+    const altM =
+      customCockpit && cityPairFlight
+        ? Math.round(cityPairFlight.altitudeKm * 1000)
+        : Math.round(flight.curAltM);
+    const gsKmh =
+      customCockpit && cityPairFlight
+        ? Math.round(910 * cityPairFlight.speedMult)
+        : Math.round(flight.curSpeedKmh);
+    const progVal =
+      customCockpit && cityPairFlight ? cityPairFlight.progress : flight.progress;
+    const pct = (progVal * 100).toFixed(1);
+    const legStr =
+      customCockpit && cityPairFlight ? cityPairFlight.legLabel : flight.legLabel;
 
     return (
       <div
@@ -292,7 +313,7 @@ export const VehicleFrameOverlay: React.FC<VehicleFrameOverlayProps> = ({
             GS <strong className="text-emerald-300">{gsKmh} km/h</strong>
           </span>
           <span className="hidden sm:inline text-slate-300">
-            {flight.legLabel} ({pct}%)
+            {legStr} ({pct}%)
           </span>
         </div>
       </div>

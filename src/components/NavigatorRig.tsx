@@ -119,6 +119,7 @@ const MAG_PRESETS: Array<{ id: MagneticPresetId; label: string }> = [
   { id: 'planeOfInertia', label: 'Big Apple' },
   { id: 'birkelandHelix', label: 'Birkeland Helix' },
   { id: 'doubleTorusCell', label: 'Ferrocell 8-Lobe' },
+  { id: 'kobayashiOuterRing', label: 'Kobayashi Outer' },
 ];
 
 export const NavigatorRig: React.FC<NavigatorRigProps> = ({

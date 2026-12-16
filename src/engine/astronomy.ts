@@ -1,4 +1,9 @@
 import * as THREE from 'three';
+import {
+  DEFAULT_DOME_CONVEXITY,
+  DEFAULT_DOME_HEIGHT,
+  solveDomeCausticFocus,
+} from './domeRaytracer';
 
 export const RAD_DEG = Math.PI / 180;
 export const TILE_Z = 4;
@@ -560,5 +565,172 @@ export function computeAnalemmaTropicState(
     events: ev,
   };
 }
+
+export const UNION_GLACIER_LAT = -79.77;
+export const UNION_GLACIER_LON = -83.27;
+export const TFE_EVENT_UTC_MS = Date.UTC(2024, 11, 14, 6, 0, 0); // Dec 14, 2024 06:00 UTC (Southern Midnight Sun)
+
+export interface FlatDiskSightline {
+  azDeg: number;
+  elevDeg: number;
+  bendDeltaAzDeg: number;
+  horizDistUnits: number;
+  flatDistKm: number;
+}
+
+export function computeFlatDiskSightline(
+  obsLat: number,
+  obsLon: number,
+  targetX: number,
+  targetY: number,
+  targetZ: number,
+  observedAzDeg?: number
+): FlatDiskSightline {
+  const obsPos = gpos(obsLon, obsLat, 0);
+  const r = Math.hypot(obsPos.x, obsPos.z) || 1;
+  const nX = -obsPos.x / r;
+  const nZ = -obsPos.z / r;
+  const eX = obsPos.z / r;
+  const eZ = -obsPos.x / r;
+  const dx = targetX - obsPos.x;
+  const dy = targetY - obsPos.y;
+  const dz = targetZ - obsPos.z;
+  const nComp = dx * nX + dz * nZ;
+  const eComp = dx * eX + dz * eZ;
+  const horizDistUnits = Math.hypot(dx, dz);
+  const azDeg = ((Math.atan2(eComp, nComp) / RAD_DEG) + 360) % 360;
+  const elevDeg = Math.atan2(dy, horizDistUnits) / RAD_DEG;
+  const bendDeltaAzDeg =
+    observedAzDeg !== undefined ? normLon(observedAzDeg - azDeg) : 0;
+  const flatDistKm = Math.round((horizDistUnits * M_PER_UNIT) / 1000);
+  return { azDeg, elevDeg, bendDeltaAzDeg, horizDistUnits, flatDistKm };
+}
+
+export interface TfeUnionTelemetry {
+  obsSunAz: number;
+  obsSunAlt: number;
+  flatSunAz: number;
+  flatSunAlt: number;
+  flatDistKm: number;
+  cuspAz: number;
+  cuspAlt: number;
+  outerHotspotAz: number;
+  outerHotspotAlt: number;
+  outerHotspotDistKm: number;
+  outerHotspotLocalX: number;
+  outerHotspotLocalY: number;
+  outerHotspotLocalZ: number;
+  domeCausticRadiusKm: number;
+  domeDominantBounce: number;
+  domeMultiBounceRays: number;
+  obsShadowAz: number;
+  realShadowAz: number;
+  secondSunShadowAz: number;
+  bendDeltaAzDeg: number;
+  localSolarTimeLabel: string;
+  phaseLabel: string;
+  cuspLocalX: number;
+  cuspLocalY: number;
+  cuspLocalZ: number;
+}
+
+export function computeTfeUnionTelemetry(
+  simTimeMs: number,
+  a = astro(simTimeMs),
+  domeHeight = DEFAULT_DOME_HEIGHT,
+  domeConvexity = DEFAULT_DOME_CONVEXITY
+): TfeUnionTelemetry {
+  const obsSun = azAlt(UNION_GLACIER_LAT, UNION_GLACIER_LON, a.sLat, a.sLon);
+  const sun3d = gpos(a.sLon, a.sLat, HSUN);
+  const flatSun = computeFlatDiskSightline(
+    UNION_GLACIER_LAT,
+    UNION_GLACIER_LON,
+    sun3d.x,
+    sun3d.y,
+    sun3d.z,
+    obsSun.az
+  );
+
+  const sunHLen = Math.hypot(sun3d.x, sun3d.z) || 1;
+  const cuspLocalX = (-sun3d.x / sunHLen) * (DISK_RAD * 0.5);
+  const cuspLocalY = HSUN * 0.88;
+  const cuspLocalZ = (-sun3d.z / sunHLen) * (DISK_RAD * 0.5);
+  const cuspSight = computeFlatDiskSightline(
+    UNION_GLACIER_LAT,
+    UNION_GLACIER_LON,
+    cuspLocalX,
+    cuspLocalY,
+    cuspLocalZ,
+    obsSun.az
+  );
+
+  const domeFocus = solveDomeCausticFocus(
+    sun3d.x,
+    sun3d.y,
+    sun3d.z,
+    domeHeight,
+    domeConvexity
+  );
+  const outerHotX = domeFocus.hotX;
+  const outerHotY = Math.min(260, Math.max(26, domeFocus.hotY));
+  const outerHotZ = domeFocus.hotZ;
+  const outerHotSight = computeFlatDiskSightline(
+    UNION_GLACIER_LAT,
+    UNION_GLACIER_LON,
+    outerHotX,
+    outerHotY,
+    outerHotZ,
+    obsSun.az
+  );
+
+  const obsShadowAz = (obsSun.az + 180) % 360;
+  const realShadowAz = (flatSun.azDeg + 180) % 360;
+  const secondSunShadowAz = (outerHotSight.azDeg + 180) % 360;
+  const domeCausticRadiusKm = Math.round((domeFocus.focusRadiusUnits * M_PER_UNIT) / 1000);
+
+  const localMs = simTimeMs + (UNION_GLACIER_LON / 15) * 3600 * 1000;
+  const ld = new Date(localMs);
+  const hh = ld.getUTCHours();
+  const mm = ld.getUTCMinutes();
+  const localSolarTimeLabel = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} Solar`;
+
+  const phaseLabel =
+    hh >= 22 || hh < 3
+      ? 'Solar Midnight · Due South Low'
+      : hh >= 3 && hh < 9
+        ? 'Morning Arc · Sweeping East'
+        : hh >= 9 && hh < 15
+          ? 'Solar Noon · Due North Peak'
+          : 'Evening Arc · Sweeping West';
+
+  return {
+    obsSunAz: obsSun.az,
+    obsSunAlt: obsSun.alt,
+    flatSunAz: flatSun.azDeg,
+    flatSunAlt: flatSun.elevDeg,
+    flatDistKm: flatSun.flatDistKm,
+    cuspAz: cuspSight.azDeg,
+    cuspAlt: cuspSight.elevDeg,
+    outerHotspotAz: outerHotSight.azDeg,
+    outerHotspotAlt: outerHotSight.elevDeg,
+    outerHotspotDistKm: outerHotSight.flatDistKm,
+    outerHotspotLocalX: outerHotX,
+    outerHotspotLocalY: outerHotY,
+    outerHotspotLocalZ: outerHotZ,
+    domeCausticRadiusKm,
+    domeDominantBounce: domeFocus.dominantBounce,
+    domeMultiBounceRays: domeFocus.multiBounceRays,
+    obsShadowAz,
+    realShadowAz,
+    secondSunShadowAz,
+    bendDeltaAzDeg: flatSun.bendDeltaAzDeg,
+    localSolarTimeLabel,
+    phaseLabel,
+    cuspLocalX,
+    cuspLocalY,
+    cuspLocalZ,
+  };
+}
+
 
 

@@ -54,7 +54,16 @@ import {
   ZoomIn,
 } from 'lucide-react';
 import { COMMERCIAL_FLIGHTS } from '../data/flights';
+import {
+  ANTARCTICA_COUNTRY_GROUPS,
+  ANTARCTICA_STATIONS,
+  AntarcticaStation,
+} from '../data/antarcticaStations';
 import { EMERGENCY_DIVERSION_CASES } from '../data/emergencyDiversions';
+import {
+  KOBAYASHI_MAP_REFERENCE,
+  KOBAYASHI_OUTER_LANDS,
+} from '../data/kobayashiLands';
 import { PyramidContinentFilter, WORLD_PYRAMIDS } from '../data/pyramids';
 import { makeRecordKey, RACE_TRACK_METAS } from '../data/raceTracks';
 import { WORLD_RECORD_YACHTS } from '../data/yachts';
@@ -64,15 +73,24 @@ import {
   NPC_SUN_AGL_M,
   WIREFRAME_COLOR_SWATCHES,
   aglToSliderValue,
+  astro,
+  azAlt,
   formatSimUtc,
   formatTimeSpeedLabel,
   ratioFromWarpSpeed,
   sliderValueToAgl,
   warpSpeedFromRatio,
 } from '../engine/astronomy';
+import {
+  MAX_DOME_CONVEXITY,
+  MAX_DOME_HEIGHT,
+  MIN_DOME_CONVEXITY,
+  MIN_DOME_HEIGHT,
+} from '../engine/domeRaytracer';
 import { CARTOGRAPHY_KNOWLEDGE, HISTORICAL_MAPS } from '../engine/historicalMaps';
 import {
   CernMagneticMode,
+  CityPairEndpoint,
   EclipseCauseMode,
   EngineSnapshot,
   EyeAltitudePreset,
@@ -94,6 +112,8 @@ import { LunarEyepiecePanel } from './LunarEyepiecePanel';
 import { Steuerungskugel } from './Steuerungskugel';
 import { CelestialMotionKind } from './SunTravelBar';
 
+export type SkySubTab = 'sky' | 'lunar' | 'analemma' | 'tfe';
+
 export type BottomNavTab =
   | 'views'
   | 'inspect'
@@ -101,7 +121,7 @@ export type BottomNavTab =
   | 'magnetism'
   | 'antiqueMaps'
   | 'sky'
-  | 'analemma'
+  | 'antarctica'
   | 'move'
   | 'race';
 
@@ -194,6 +214,23 @@ interface IosBottomDockProps {
   onSetAnalemmaEarthSpinDeg: (deg: number) => void;
   onSetAnalemmaEarthSpinAuto: (enabled: boolean) => void;
   onViewConstellationHemisphere: (hemi: 'north' | 'south') => void;
+  onOpenTfeUnion?: () => void;
+  onJumpTfeCheckpoint?: (utcHour: 0 | 6 | 12 | 18, solsticeDec21?: boolean) => void;
+  onSetDomeParams?: (opts: { height?: number; convexity?: number }) => void;
+  onToggleStripDaylight?: (enabled: boolean) => void;
+  skySubTabSignal?: { subTab: SkySubTab; nonce: number } | null;
+  onFocusAntarcticaOverview?: (enablePins?: boolean) => void;
+  onSelectAntarcticaStation?: (
+    stationId: string,
+    opts?: { eyeView?: boolean; frameCamera?: boolean }
+  ) => void;
+  onFocusKobayashiOverview?: () => void;
+  onSelectKobayashiLand?: (
+    landId: number,
+    opts?: { eyeView?: boolean; frameCamera?: boolean }
+  ) => void;
+  onSetCityPairStart?: (stop: CityPairEndpoint) => void;
+  onAddCityPairStop?: (stop: CityPairEndpoint) => void;
   onJumpLunarPhase: (targetElongDeg: number, offsetDays?: number, lookAtSky?: boolean) => void;
   onFocusMoonSky: (opts?: {
     utcIso?: string;
@@ -272,6 +309,7 @@ const MAG_PRESETS: Array<{ id: MagneticPresetId; label: string }> = [
   { id: 'planeOfInertia', label: 'Big Apple' },
   { id: 'birkelandHelix', label: 'Birkeland' },
   { id: 'doubleTorusCell', label: 'Ferrocell' },
+  { id: 'kobayashiOuterRing', label: 'Kobayashi Outer' },
 ];
 
 const SURFACE_SWITCHES: Array<[keyof LayerToggles, string]> = [
@@ -295,6 +333,8 @@ const LABEL_OPTIC_SWITCHES: Array<[keyof LayerToggles, string]> = [
   ['sunTrack', 'Sun Track'],
   ['constellations', 'Constellations'],
   ['coffeeCup', 'Coffee Cup'],
+  ['kobayashiOuter', 'Kobayashi 32 Lands'],
+  ['antarcticaPins', 'Antarctica Stations'],
   ['legend', 'Legend'],
 ];
 
@@ -304,8 +344,8 @@ const TAB_TITLES: Record<BottomNavTab, string> = {
   layers: 'Flights, Yachts, Weather, Cables & ISS',
   magnetism: 'Magnetism, Sub-Layers, Aurora & CERN',
   antiqueMaps: 'History · Antique Maps, World Pyramids & Cartography',
-  sky: 'Sun & Sky · Constellations, Seasons & Time',
-  analemma: 'Analemma · Clean Terrain, Tilt & Speed',
+  sky: 'Sun & Moon · Sky, Eclipses, Analemma & TFE 24h',
+  antarctica: 'Antarctica · 34 Research Stations & Polar 24h Sun',
   move: 'Compass Ring, Steuerungskugel XYZ & Pan',
   race: 'World Geography Race (~60s Sprint)',
 };
@@ -407,6 +447,17 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
   onSetAnalemmaEarthSpinDeg,
   onSetAnalemmaEarthSpinAuto,
   onViewConstellationHemisphere,
+  onOpenTfeUnion,
+  onJumpTfeCheckpoint,
+  onSetDomeParams,
+  onToggleStripDaylight,
+  skySubTabSignal,
+  onFocusAntarcticaOverview,
+  onSelectAntarcticaStation,
+  onFocusKobayashiOverview,
+  onSelectKobayashiLand,
+  onSetCityPairStart,
+  onAddCityPairStop,
   onJumpLunarPhase,
   onFocusMoonSky,
   onSetEclipseCauseMode,
@@ -436,6 +487,15 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
   const [wirePaletteOpen, setWirePaletteOpen] = useState(false);
   const [antiqueSubView, setAntiqueSubView] = useState<'atlas' | 'pyramids' | 'diversions' | 'cartography'>('atlas');
   const [pyramidFilter, setPyramidFilter] = useState<PyramidContinentFilter>('all');
+  const [skySubTab, setSkySubTab] = useState<SkySubTab>('sky');
+  const [antCountryFilter, setAntCountryFilter] = useState<'All' | AntarcticaStation['countryGroup']>('All');
+  const [kobaBeltFilter, setKobaBeltFilter] = useState<'all' | 1 | 2>('all');
+
+  useEffect(() => {
+    if (skySubTabSignal) {
+      setSkySubTab(skySubTabSignal.subTab);
+    }
+  }, [skySubTabSignal]);
 
   useEffect(() => {
     if (diversionHistorySignal && diversionHistorySignal > 0) {
@@ -646,19 +706,26 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
       id: 'sky',
       label: 'Sun & Sky',
       active: activeTab === 'sky',
-      badge: snap.layers.constellations ? '★' : undefined,
+      badge:
+        snap.lunarEclipseKind !== 'none'
+          ? '☾'
+          : snap.tfeUnionMode
+            ? '24h'
+            : snap.layers.constellations
+              ? '★'
+              : undefined,
       accentClass: 'text-amber-300',
       activeBgClass: 'bg-amber-500/20 border-amber-400/60 text-amber-100',
       renderIcon: (cls) => <Sun className={cls} />,
     },
     {
-      id: 'analemma',
-      label: 'Analemma',
-      active: activeTab === 'analemma',
-      badge: snap.ride === 'ana' || snap.speedValue === 'ana' ? '∞' : undefined,
-      accentClass: 'text-yellow-300',
-      activeBgClass: 'bg-yellow-500/20 border-yellow-400/60 text-yellow-100',
-      renderIcon: (cls) => <Sparkles className={cls} />,
+      id: 'antarctica',
+      label: 'Antarctica',
+      active: activeTab === 'antarctica',
+      badge: snap.layers.antarcticaPins ? `${ANTARCTICA_STATIONS.length}` : undefined,
+      accentClass: snap.layers.antarcticaPins ? 'text-cyan-300' : 'text-sky-200',
+      activeBgClass: 'bg-cyan-500/20 border-cyan-400/60 text-cyan-100',
+      renderIcon: (cls) => <Compass className={cls} />,
     },
     {
       id: 'move',
@@ -2286,6 +2353,30 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                         })}
                       </div>
 
+                      {/* Explicit Kobayashi Map (Jan 1907) Reference Banner */}
+                      <div className="rounded-lg bg-teal-950/35 border border-teal-400/40 p-2 flex items-center justify-between gap-2">
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="text-[10.5px] font-bold text-teal-200 truncate">
+                            {KOBAYASHI_MAP_REFERENCE.shortTitle} · 32 Outer Ring Lands
+                          </div>
+                          <div className="text-[9.5px] text-slate-300 leading-tight">
+                            {KOBAYASHI_MAP_REFERENCE.title} — {KOBAYASHI_MAP_REFERENCE.newspapers}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSetLayer('kobayashiOuter', true);
+                            onFocusKobayashiOverview?.();
+                            setSkySubTab('tfe');
+                            onSelectTab('sky');
+                          }}
+                          className="px-2 py-1 rounded-lg bg-teal-400 hover:bg-teal-300 text-slate-950 text-[10px] font-bold shrink-0 cursor-pointer"
+                        >
+                          Explore 32
+                        </button>
+                      </div>
+
                       {/* Cartographic Spec & Landmark Inspection Card */}
                       <div className="grid grid-cols-1 gap-2 pt-1.5 border-t border-slate-700/45">
                         <div className="rounded-lg bg-slate-900/70 border border-slate-700/55 p-2 space-y-1">
@@ -2563,6 +2654,28 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                           Open Diff
                         </span>
                       </button>
+                      <div className="rounded-lg bg-teal-950/35 border border-teal-400/40 p-2 flex items-center justify-between gap-2">
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="text-[10.5px] font-bold text-teal-200">
+                            {KOBAYASHI_MAP_REFERENCE.shortTitle} ({KOBAYASHI_MAP_REFERENCE.year})
+                          </div>
+                          <div className="text-[9.5px] text-slate-300 leading-snug">
+                            {KOBAYASHI_MAP_REFERENCE.title} · {KOBAYASHI_MAP_REFERENCE.newspapers}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSetLayer('kobayashiOuter', true);
+                            onFocusKobayashiOverview?.();
+                            setSkySubTab('tfe');
+                            onSelectTab('sky');
+                          }}
+                          className="px-2 py-1 rounded-lg bg-teal-400 hover:bg-teal-300 text-slate-950 text-[10px] font-bold shrink-0 cursor-pointer"
+                        >
+                          32 Lands
+                        </button>
+                      </div>
                       {CARTOGRAPHY_KNOWLEDGE.map((topic) => (
                         <div
                           key={topic.id}
@@ -2588,622 +2701,719 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
               );
             })()}
 
-            {/* ==================== TAB 4: SKY & SUN ==================== */}
+            {/* ==================== TAB 4: CONSOLIDATED SUN, MOON, ANALEMMA & TFE 24H ==================== */}
             {activeTab === 'sky' && (
-              <>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    aria-pressed={snap.layers.sunMoon}
-                    onClick={(e) => {
-                      onToggleSunMoon(!snap.layers.sunMoon);
-                      blurOnDone(e);
-                    }}
-                    className={`inline-flex items-center gap-1.5 min-h-[38px] px-2.5 py-1 rounded-xl border text-[11px] font-semibold cursor-pointer ${
-                      snap.layers.sunMoon
-                        ? 'bg-amber-500/20 text-amber-200 border-amber-400/75'
-                        : 'bg-slate-900/85 text-slate-400 border-slate-600/60'
-                    }`}
-                  >
-                    <Sun className="w-3.5 h-3.5 text-amber-300" />
-                    <Moon className="w-3.5 h-3.5 text-indigo-300" />
-                    <span>{snap.layers.sunMoon ? 'Bodies On' : 'Off'}</span>
-                  </button>
+              <div className="space-y-2">
+                {/* Unified 4-Section Sun & Moon Sub-Switcher */}
+                <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-slate-900/90 border border-slate-700/60">
+                  {(
+                    [
+                      ['sky', 'Sun & Sky'],
+                      ['lunar', 'Moon · Eclipse'],
+                      ['analemma', 'Analemma'],
+                      ['tfe', '2nd Sun · TFE'],
+                    ] as const
+                  ).map(([subId, lbl]) => (
+                    <button
+                      key={subId}
+                      type="button"
+                      onClick={(e) => {
+                        setSkySubTab(subId);
+                        blurOnDone(e);
+                      }}
+                      className={`py-1.5 px-1 rounded-lg text-[10px] font-semibold border cursor-pointer truncate ${
+                        skySubTab === subId
+                          ? subId === 'lunar'
+                            ? 'bg-indigo-500 text-white border-indigo-300'
+                            : subId === 'tfe'
+                              ? 'bg-cyan-500 text-slate-950 border-cyan-300'
+                              : 'bg-amber-500 text-slate-950 border-amber-300'
+                          : 'bg-transparent text-slate-300 border-transparent hover:bg-slate-800/70'
+                      }`}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
 
-                  <div className="inline-flex items-center gap-0.5 p-0.5 rounded-xl bg-slate-900/90 border border-slate-600/50">
-                    <button
-                      type="button"
-                      onClick={() => onSetTimePlayback('reverse')}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold rounded-lg cursor-pointer ${
-                        isPlayingReverse ? 'bg-indigo-500 text-white' : 'text-indigo-200 hover:bg-slate-800'
-                      }`}
-                    >
-                      <Rewind className="w-3 h-3" />
-                      Rev
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onSetTimePlayback('pause')}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold rounded-lg cursor-pointer ${
-                        isPaused ? 'bg-rose-600 text-white' : 'text-slate-200 hover:bg-slate-800'
-                      }`}
-                    >
-                      <Pause className="w-3 h-3" />
-                      Pause
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onSetTimePlayback('play')}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold rounded-lg cursor-pointer ${
-                        isPlayingForward ? 'bg-emerald-500 text-slate-950' : 'text-emerald-200 hover:bg-slate-800'
-                      }`}
-                    >
-                      <Play className="w-3 h-3" />
-                      Play
-                    </button>
-                  </div>
-
-                  <span className="font-mono-tabular text-[11px] text-amber-200 px-2">
-                    {utcFmt.fullUtc} · ☉ {snap.obsSunAlt.toFixed(0)}°
+                {/* Live Sun & Moon Telemetry Strip */}
+                <div className="flex flex-wrap items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900/80 border border-slate-700/55 font-mono-tabular text-[10px]">
+                  <span className="text-amber-200 font-semibold">
+                    ☉ {snap.obsSunAlt.toFixed(1)}° · Az {Math.round(snap.obsSunAz)}°
                   </span>
-
-                  <div className="flex flex-wrap items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => onJumpHours(-6)}
-                      className="px-2 py-1.5 text-[10.5px] bg-slate-800/85 text-slate-200 border border-slate-600/55 rounded-lg hover:border-slate-400 cursor-pointer"
-                    >
-                      −6h
-                    </button>
-                    <button
-                      type="button"
-                      onClick={onNow}
-                      className="px-2.5 py-1.5 text-[10.5px] font-semibold bg-slate-800/85 text-amber-200 border border-slate-600/55 rounded-lg hover:border-amber-400 cursor-pointer"
-                    >
-                      Now
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onJumpHours(6)}
-                      className="inline-flex items-center gap-0.5 px-2 py-1.5 text-[10.5px] bg-slate-800/85 text-slate-200 border border-slate-600/55 rounded-lg hover:border-slate-400 cursor-pointer"
-                    >
-                      +6h
-                      <FastForward className="w-2.5 h-2.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onStartRide('real')}
-                      className={`px-2 py-1.5 text-[10.5px] rounded-lg border cursor-pointer ${
-                        snap.ride === 'real'
-                          ? 'bg-amber-500 text-slate-950 border-amber-400 font-semibold'
-                          : 'bg-slate-800/85 text-slate-200 border-slate-600/55'
-                      }`}
-                    >
-                      1×
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onStartRide('day')}
-                      className={`px-2 py-1.5 text-[10.5px] rounded-lg border cursor-pointer ${
-                        snap.ride === 'day'
-                          ? 'bg-amber-500 text-slate-950 border-amber-400 font-semibold'
-                          : 'bg-slate-800/85 text-slate-200 border-slate-600/55'
-                      }`}
-                    >
-                      1d/30s
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onStartRide('ana')}
-                      className={`px-2 py-1.5 text-[10.5px] rounded-lg border cursor-pointer ${
-                        snap.ride === 'ana'
-                          ? 'bg-amber-500 text-slate-950 border-amber-400 font-semibold'
-                          : 'bg-slate-800/85 text-slate-200 border-slate-600/55'
-                      }`}
-                    >
-                      Analemma
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={snap.layers.secondSunCusp}
-                      onClick={() => onToggleSecondSun(!snap.layers.secondSunCusp)}
-                      className={`px-2 py-1.5 text-[10.5px] rounded-lg border cursor-pointer ${
-                        snap.layers.secondSunCusp
-                          ? 'bg-yellow-400/25 text-yellow-200 border-yellow-300/75 font-semibold'
-                          : 'bg-slate-800/85 text-slate-200 border-slate-600/55'
-                      }`}
-                    >
-                      2nd Sun
-                    </button>
-                    {snap.ride && (
-                      <button
-                        type="button"
-                        onClick={onStopRide}
-                        className="inline-flex items-center gap-1 px-2 py-1.5 text-[10.5px] font-semibold rounded-lg bg-rose-500 text-white border border-rose-400 cursor-pointer"
-                      >
-                        <Square className="w-2.5 h-2.5 fill-current" />
-                        Stop
-                      </button>
-                    )}
-                  </div>
+                  <span className="text-indigo-200">
+                    ☾ {snap.moonPhaseName} ({snap.moonIllumPct}%) · {snap.obsMoonAlt.toFixed(0)}°
+                  </span>
                 </div>
 
-                {/* Stacked Grid: Time Speed Warp + Seasons / Date */}
-                <div className="grid grid-cols-1 gap-2 pt-1.5 border-t border-slate-700/50">
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2 text-[10.5px]">
-                      <span className="inline-flex items-center gap-1 text-sky-300 font-semibold">
-                        <Gauge className="w-3.5 h-3.5" />
-                        Time Speed: {speedBadge}
-                      </span>
-                      <div className="flex flex-wrap gap-1">
-                        {(
-                          [
-                            ['3600', '1h/s'],
-                            ['86400', '1d/s'],
-                            ['2592000', '30d/s'],
-                            ['34713360', '1.1y/s'],
-                            ['31557600000', '1000y/s'],
-                          ] as const
-                        ).map(([val, lbl]) => (
+                {/* SUB-TAB 1: SUN & SKY (Bodies, Playback, Warp, Dates, Seasons, Orbit Views, Stars) */}
+                {skySubTab === 'sky' && (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        aria-pressed={snap.layers.sunMoon}
+                        onClick={(e) => {
+                          onToggleSunMoon(!snap.layers.sunMoon);
+                          blurOnDone(e);
+                        }}
+                        className={`inline-flex items-center gap-1.5 min-h-[34px] px-2.5 py-1 rounded-xl border text-[10.5px] font-semibold cursor-pointer ${
+                          snap.layers.sunMoon
+                            ? 'bg-amber-500/20 text-amber-200 border-amber-400/75'
+                            : 'bg-slate-900/85 text-slate-400 border-slate-600/60'
+                        }`}
+                      >
+                        <Sun className="w-3.5 h-3.5 text-amber-300" />
+                        <Moon className="w-3.5 h-3.5 text-indigo-300" />
+                        <span>{snap.layers.sunMoon ? 'Sun & Moon On' : 'Off'}</span>
+                      </button>
+
+                      <div className="inline-flex items-center gap-0.5 p-0.5 rounded-xl bg-slate-900/90 border border-slate-600/50">
+                        <button
+                          type="button"
+                          onClick={() => onSetTimePlayback('reverse')}
+                          className={`inline-flex items-center gap-1 px-2 py-1 text-[10.5px] font-semibold rounded-lg cursor-pointer ${
+                            isPlayingReverse ? 'bg-indigo-500 text-white' : 'text-indigo-200 hover:bg-slate-800'
+                          }`}
+                        >
+                          <Rewind className="w-3 h-3" />
+                          Rev
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onSetTimePlayback('pause')}
+                          className={`inline-flex items-center gap-1 px-2 py-1 text-[10.5px] font-semibold rounded-lg cursor-pointer ${
+                            isPaused ? 'bg-rose-600 text-white' : 'text-slate-200 hover:bg-slate-800'
+                          }`}
+                        >
+                          <Pause className="w-3 h-3" />
+                          Pause
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onSetTimePlayback('play')}
+                          className={`inline-flex items-center gap-1 px-2 py-1 text-[10.5px] font-semibold rounded-lg cursor-pointer ${
+                            isPlayingForward ? 'bg-emerald-500 text-slate-950' : 'text-emerald-200 hover:bg-slate-800'
+                          }`}
+                        >
+                          <Play className="w-3 h-3" />
+                          Play
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => onJumpHours(-6)}
+                          className="px-2 py-1 text-[10.5px] bg-slate-800/85 text-slate-200 border border-slate-600/55 rounded-lg hover:border-slate-400 cursor-pointer"
+                        >
+                          −6h
+                        </button>
+                        <button
+                          type="button"
+                          onClick={onNow}
+                          className="px-2 py-1 text-[10.5px] font-semibold bg-slate-800/85 text-amber-200 border border-slate-600/55 rounded-lg hover:border-amber-400 cursor-pointer"
+                        >
+                          Now
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onJumpHours(6)}
+                          className="inline-flex items-center gap-0.5 px-2 py-1 text-[10.5px] bg-slate-800/85 text-slate-200 border border-slate-600/55 rounded-lg hover:border-slate-400 cursor-pointer"
+                        >
+                          +6h
+                          <FastForward className="w-2.5 h-2.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onStartRide('real')}
+                          className={`px-2 py-1 text-[10.5px] rounded-lg border cursor-pointer ${
+                            snap.ride === 'real'
+                              ? 'bg-amber-500 text-slate-950 border-amber-400 font-semibold'
+                              : 'bg-slate-800/85 text-slate-200 border-slate-600/55'
+                          }`}
+                        >
+                          1×
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onStartRide('day')}
+                          className={`px-2 py-1 text-[10.5px] rounded-lg border cursor-pointer ${
+                            snap.ride === 'day'
+                              ? 'bg-amber-500 text-slate-950 border-amber-400 font-semibold'
+                              : 'bg-slate-800/85 text-slate-200 border-slate-600/55'
+                          }`}
+                        >
+                          1d/30s
+                        </button>
+                        {snap.ride && (
                           <button
-                            key={val}
                             type="button"
-                            onClick={() => onSetTimeWarpSpeed(Number(val))}
-                            className={`px-2 py-0.5 text-[10px] font-mono-tabular rounded border cursor-pointer ${
-                              !isPaused && Math.abs(snap.timeSpeed) === Number(val)
-                                ? 'bg-sky-500 text-white border-sky-400 font-semibold'
-                                : 'bg-slate-800/85 text-slate-200 border-slate-600/50'
-                            }`}
+                            onClick={onStopRide}
+                            className="inline-flex items-center gap-1 px-2 py-1 text-[10.5px] font-semibold rounded-lg bg-rose-500 text-white border border-rose-400 cursor-pointer"
                           >
-                            {lbl}
+                            <Square className="w-2.5 h-2.5 fill-current" />
+                            Stop
                           </button>
-                        ))}
+                        )}
                       </div>
                     </div>
-                    <input
-                      type="range"
-                      aria-label="Time warp speed"
-                      min={0}
-                      max={1000}
-                      step={1}
-                      value={warpSliderVal}
-                      onChange={(e) => onSetTimeWarpSpeed(warpSpeedFromRatio(Number(e.target.value) / 1000))}
-                      onPointerUp={blurOnDone}
-                      className="w-full accent-sky-400 h-2 cursor-pointer"
-                    />
-                    <div className="flex flex-wrap gap-1">
-                      {(
-                        [
-                          ['sunDay', 'Sun Day'],
-                          ['moonCycle', 'Moon 29.5d'],
-                          ['tropicsYear', 'Tropics / Year'],
-                          ['sarosMultiYear', 'Multi-Year'],
-                        ] as const
-                      ).map(([kind, lbl]) => (
-                        <button
-                          key={kind}
-                          type="button"
-                          onClick={() => onStartCelestialMotion(kind)}
-                          className="px-2 py-1 rounded-lg bg-slate-800/85 border border-slate-600/55 text-slate-200 hover:border-indigo-400 text-[10px] cursor-pointer"
-                        >
-                          {lbl}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
 
-                  <div className="space-y-1.5">
-                    <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10.5px]">
-                      <span className="inline-flex items-center gap-1 text-amber-200 font-mono-tabular">
-                        <Calendar className="w-3.5 h-3.5 text-sky-300" />
-                        Day {snap.dayOfYear}/365 · {curYear}
-                      </span>
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => onJumpYears(-1)}
-                          className="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-600/50 text-slate-200 text-[10px] font-mono-tabular cursor-pointer"
-                        >
-                          −1y
-                        </button>
+                    {/* Sun & Moon Orbit Views + NPC Altitude Orbit Shortcuts */}
+                    <div className="grid grid-cols-2 gap-1.5 pt-1.5 border-t border-slate-700/50">
+                      <button
+                        type="button"
+                        onClick={() => onToggleEyeAltitudePreset('sun')}
+                        className="inline-flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg border border-amber-400/55 bg-amber-500/15 hover:bg-amber-500/25 text-amber-100 text-[10.5px] font-semibold cursor-pointer"
+                      >
+                        <Sun className="w-3.5 h-3.5 text-amber-300" />
+                        Sun Orbit View
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onToggleEyeAltitudePreset('moon')}
+                        className="inline-flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg border border-indigo-400/55 bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-100 text-[10.5px] font-semibold cursor-pointer"
+                      >
+                        <Moon className="w-3.5 h-3.5 text-indigo-300" />
+                        Moon Orbit View
+                      </button>
+                      {snap.globeMode && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => onGlobeBodyView('sun')}
+                            className="py-1 px-2 rounded-lg border border-slate-600/60 bg-slate-800/85 text-amber-200 hover:border-amber-400 text-[10px] font-medium cursor-pointer"
+                          >
+                            Globe · Face Sun
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onGlobeBodyView('moon')}
+                            className="py-1 px-2 rounded-lg border border-slate-600/60 bg-slate-800/85 text-indigo-200 hover:border-indigo-400 text-[10px] font-medium cursor-pointer"
+                          >
+                            Globe · Face Moon
+                          </button>
+                        </>
+                      )}
+                    </div>
+
+                    {/* Time Speed Warp + Seasons / Date */}
+                    <div className="grid grid-cols-1 gap-2 pt-1.5 border-t border-slate-700/50">
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                          <span className="inline-flex items-center gap-1 text-sky-300 font-semibold">
+                            <Gauge className="w-3.5 h-3.5" />
+                            Speed: {speedBadge}
+                          </span>
+                          <div className="flex flex-wrap gap-1">
+                            {(
+                              [
+                                ['3600', '1h/s'],
+                                ['86400', '1d/s'],
+                                ['2592000', '30d/s'],
+                                ['34713360', '1.1y/s'],
+                                ['31557600000', '1000y/s'],
+                              ] as const
+                            ).map(([val, lbl]) => (
+                              <button
+                                key={val}
+                                type="button"
+                                onClick={() => onSetTimeWarpSpeed(Number(val))}
+                                className={`px-1.5 py-0.5 text-[10px] font-mono-tabular rounded border cursor-pointer ${
+                                  !isPaused && Math.abs(snap.timeSpeed) === Number(val)
+                                    ? 'bg-sky-500 text-white border-sky-400 font-semibold'
+                                    : 'bg-slate-800/85 text-slate-200 border-slate-600/50'
+                                }`}
+                              >
+                                {lbl}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
                         <input
-                          type="date"
-                          aria-label="Simulation Year and Date"
-                          min="1800-01-01"
-                          max="2200-12-31"
-                          value={utcFmt.inputDateValue}
-                          onChange={(e) => {
-                            if (e.target.value) onSetYearDate(e.target.value);
-                          }}
-                          className="bg-slate-950 text-slate-100 border border-slate-600/50 rounded px-1.5 py-0.5 text-[10px] font-mono-tabular cursor-pointer"
+                          type="range"
+                          aria-label="Time warp speed"
+                          min={0}
+                          max={1000}
+                          step={1}
+                          value={warpSliderVal}
+                          onChange={(e) => onSetTimeWarpSpeed(warpSpeedFromRatio(Number(e.target.value) / 1000))}
+                          onPointerUp={blurOnDone}
+                          className="w-full accent-sky-400 h-2 cursor-pointer"
                         />
-                        <button
-                          type="button"
-                          onClick={() => onJumpYears(1)}
-                          className="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-600/50 text-slate-200 text-[10px] font-mono-tabular cursor-pointer"
-                        >
-                          +1y
-                        </button>
+                        <div className="grid grid-cols-4 gap-1">
+                          {(
+                            [
+                              ['sunDay', 'Sun Day'],
+                              ['moonCycle', 'Moon 29.5d'],
+                              ['tropicsYear', 'Tropics / Yr'],
+                              ['sarosMultiYear', 'Multi-Year'],
+                            ] as const
+                          ).map(([kind, lbl]) => (
+                            <button
+                              key={kind}
+                              type="button"
+                              onClick={() => onStartCelestialMotion(kind)}
+                              className="py-1 px-1 rounded-lg bg-slate-800/85 border border-slate-600/55 text-slate-200 hover:border-indigo-400 text-[10px] cursor-pointer truncate"
+                            >
+                              {lbl}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10.5px]">
+                          <span className="inline-flex items-center gap-1 text-amber-200 font-mono-tabular">
+                            <Calendar className="w-3.5 h-3.5 text-sky-300" />
+                            Day {snap.dayOfYear}/365 · {utcFmt.fullUtc}
+                          </span>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => onJumpYears(-1)}
+                              className="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-600/50 text-slate-200 text-[10px] font-mono-tabular cursor-pointer"
+                            >
+                              −1y
+                            </button>
+                            <input
+                              type="date"
+                              aria-label="Simulation Year and Date"
+                              min="1800-01-01"
+                              max="2200-12-31"
+                              value={utcFmt.inputDateValue}
+                              onChange={(e) => {
+                                if (e.target.value) onSetYearDate(e.target.value);
+                              }}
+                              className="bg-slate-950 text-slate-100 border border-slate-600/50 rounded px-1.5 py-0.5 text-[10px] font-mono-tabular cursor-pointer"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => onJumpYears(1)}
+                              className="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-600/50 text-slate-200 text-[10px] font-mono-tabular cursor-pointer"
+                            >
+                              +1y
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <input
+                            type="range"
+                            aria-label="Day of year"
+                            min={1}
+                            max={365}
+                            value={snap.dayOfYear}
+                            onChange={(e) => onDayOfYear(Number(e.target.value))}
+                            onPointerUp={blurOnDone}
+                            className="w-full accent-amber-400 h-2 cursor-pointer"
+                          />
+                          <input
+                            type="range"
+                            aria-label="Year timeline"
+                            min={1950}
+                            max={2050}
+                            value={clampedYear}
+                            onChange={(e) => onSetYearDate(`${Number(e.target.value)}-${utcFmt.inputDateValue.slice(5)}`)}
+                            onPointerUp={blurOnDone}
+                            className="w-full accent-sky-400 h-2 cursor-pointer"
+                          />
+                        </div>
+
+                        <div className="grid grid-cols-4 gap-1">
+                          {(
+                            [
+                              ['mar', 'Mar Eq'],
+                              ['jun', 'Cancer ☀'],
+                              ['sep', 'Sep Eq'],
+                              ['dec', 'Capri ☀'],
+                            ] as const
+                          ).map(([id, label]) => (
+                            <button
+                              key={id}
+                              type="button"
+                              onClick={() => onSeason(id)}
+                              className="py-1 text-[10.5px] bg-slate-800/85 text-slate-200 border border-slate-600/50 rounded-lg hover:border-amber-400/70 hover:text-amber-200 cursor-pointer"
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+
+                        {onJumpToVitDPeak && (
+                          <div className="grid grid-cols-2 gap-1 pt-0.5">
+                            <button
+                              type="button"
+                              onClick={() => onJumpToVitDPeak('localNoon')}
+                              className="py-1 px-2 text-[10px] font-semibold rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/60 text-emerald-100 cursor-pointer"
+                            >
+                              ☀ Fast Vit-D Noon ({snap.vitDActive ? `${snap.vitDRatePct}%` : `${snap.obsShadowRatio.toFixed(1)}×`})
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onJumpToVitDPeak('summerNoon')}
+                              className="py-1 px-2 text-[10px] font-semibold rounded-lg bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/60 text-amber-100 cursor-pointer"
+                            >
+                              ☀ Summer Vit-D Peak
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2">
-                      <input
-                        type="range"
-                        aria-label="Day of year"
-                        min={1}
-                        max={365}
-                        value={snap.dayOfYear}
-                        onChange={(e) => onDayOfYear(Number(e.target.value))}
-                        onPointerUp={blurOnDone}
-                        className="w-full accent-amber-400 h-2 cursor-pointer"
-                      />
-                      <input
-                        type="range"
-                        aria-label="Year timeline"
-                        min={1950}
-                        max={2050}
-                        value={clampedYear}
-                        onChange={(e) => onSetYearDate(`${Number(e.target.value)}-${utcFmt.inputDateValue.slice(5)}`)}
-                        onPointerUp={blurOnDone}
-                        className="w-full accent-sky-400 h-2 cursor-pointer"
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-4 gap-1">
-                      {(
-                        [
-                          ['mar', 'Mar Eq'],
-                          ['jun', 'Cancer ☀'],
-                          ['sep', 'Sep Eq'],
-                          ['dec', 'Capri ☀'],
-                        ] as const
-                      ).map(([id, label]) => (
-                        <button
-                          key={id}
-                          type="button"
-                          onClick={() => onSeason(id)}
-                          className="py-1 text-[10.5px] bg-slate-800/85 text-slate-200 border border-slate-600/50 rounded-lg hover:border-amber-400/70 hover:text-amber-200 cursor-pointer"
-                        >
-                          {label}
-                        </button>
-                      ))}
-                    </div>
-
-                    {onJumpToVitDPeak && (
-                      <div className="grid grid-cols-2 gap-1 pt-1">
-                        <button
-                          type="button"
-                          onClick={() => onJumpToVitDPeak('localNoon')}
-                          className="py-1 px-2 text-[10px] font-semibold rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/60 text-emerald-100 cursor-pointer"
-                        >
-                          ☀ Fast Vit-D Noon ({snap.vitDActive ? `${snap.vitDRatePct}%` : `${snap.obsShadowRatio.toFixed(1)}×`})
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onJumpToVitDPeak('summerNoon')}
-                          className="py-1 px-2 text-[10px] font-semibold rounded-lg bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/60 text-amber-100 cursor-pointer"
-                        >
-                          ☀ Summer Vit-D Peak
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* Northern & Southern Celestial Constellations + Night-Sky Presets */}
-                <div className="pt-2 border-t border-slate-700/50 flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    aria-pressed={snap.layers.constellations}
-                    onClick={() => onSetLayer('constellations', !snap.layers.constellations)}
-                    className={`inline-flex items-center gap-1.5 min-h-[38px] px-2.5 py-1 rounded-xl border text-[11px] font-semibold cursor-pointer transition-colors ${
-                      snap.layers.constellations
-                        ? 'bg-sky-500 text-slate-950 border-sky-300 shadow'
-                        : 'bg-slate-900/85 text-sky-200 border-sky-500/45 hover:border-sky-400'
-                    }`}
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    <span>{snap.layers.constellations ? 'Constellations · ON' : 'Constellations (N & S)'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => onViewConstellationHemisphere('north')}
-                    className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1 rounded-xl border bg-indigo-500/20 hover:bg-indigo-500/35 border-indigo-400/60 text-indigo-100 text-[11px] font-semibold cursor-pointer"
-                  >
-                    <span>★ Northern Night Sky</span>
-                    <span className="hidden sm:inline text-[9.5px] text-indigo-200/85">(Polaris · UMa)</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => onViewConstellationHemisphere('south')}
-                    className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1 rounded-xl border bg-amber-500/20 hover:bg-amber-500/35 border-amber-400/60 text-amber-100 text-[11px] font-semibold cursor-pointer"
-                  >
-                    <span>★ Southern Night Sky</span>
-                    <span className="hidden sm:inline text-[9.5px] text-amber-200/85">(Crux · α Cen)</span>
-                  </button>
-                </div>
-
-                {/* Live Dual Sun/Moon Eyepiece, P900 IR Filter, Polar Vortex Telemetry & Vienna Catalog */}
-                <div className="pt-2">
-                  <LunarEyepiecePanel
-                    snap={snap}
-                    compact
-                    onJumpLunarPhase={onJumpLunarPhase}
-                    onFocusMoonSky={onFocusMoonSky}
-                    onSetEclipseCauseMode={onSetEclipseCauseMode}
-                    onTogglePolarBeam={onTogglePolarBeam}
-                  />
-                </div>
-              </>
-            )}
-
-            {/* ==================== TAB 4B: DEDICATED ANALEMMA (SUN & MOON + ROTATE ANALEMMA / SPIN EARTH) ==================== */}
-            {activeTab === 'analemma' && (
-              <div className="space-y-1.5">
-                {/* Preset Launchers: Sun Analemma, Moon Analemma, Path Toggles & Daily Stepping */}
-                <div className="grid grid-cols-2 gap-1">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onAnalemmaPreset({ target: 'sun', viewPreset: 'oblique', clearDistractions: true })
-                    }
-                    className={`inline-flex items-center justify-center gap-1 min-h-[28px] px-2 py-0.5 rounded-lg font-bold text-[10.5px] border shadow cursor-pointer ${
-                      snap.layers.sunTrack && !snap.layers.moonTrack
-                        ? 'bg-amber-500 text-slate-950 border-amber-300'
-                        : 'bg-amber-500/20 hover:bg-amber-500/35 text-amber-100 border-amber-400/60'
-                    }`}
-                  >
-                    <Sun className="w-3 h-3" />
-                    <span>Sun Analemma</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onAnalemmaPreset({ target: 'moon', viewPreset: 'oblique', clearDistractions: true })
-                    }
-                    className={`inline-flex items-center justify-center gap-1 min-h-[28px] px-2 py-0.5 rounded-lg font-bold text-[10.5px] border shadow cursor-pointer ${
-                      snap.layers.moonTrack && !snap.layers.sunTrack
-                        ? 'bg-sky-400 text-slate-950 border-sky-200'
-                        : 'bg-sky-500/20 hover:bg-sky-500/35 text-sky-100 border-sky-400/60'
-                    }`}
-                  >
-                    <Moon className="w-3 h-3" />
-                    <span>Moon Analemma</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    aria-pressed={snap.layers.sunTrack}
-                    onClick={() => onSetLayer('sunTrack', !snap.layers.sunTrack)}
-                    className={`min-h-[26px] px-1.5 py-0.5 rounded-lg border text-[10px] font-semibold cursor-pointer ${
-                      snap.layers.sunTrack
-                        ? 'bg-yellow-400/25 border-yellow-300 text-yellow-100'
-                        : 'bg-slate-900/80 border-slate-700 text-slate-300'
-                    }`}
-                  >
-                    {snap.layers.sunTrack ? 'Sun 8: ON' : 'Sun 8: OFF'}
-                  </button>
-
-                  <button
-                    type="button"
-                    aria-pressed={snap.layers.moonTrack}
-                    onClick={() => onSetLayer('moonTrack', !snap.layers.moonTrack)}
-                    className={`min-h-[26px] px-1.5 py-0.5 rounded-lg border text-[10px] font-semibold cursor-pointer ${
-                      snap.layers.moonTrack
-                        ? 'bg-sky-400/25 border-sky-300 text-sky-100'
-                        : 'bg-slate-900/80 border-slate-700 text-slate-300'
-                    }`}
-                  >
-                    {snap.layers.moonTrack ? 'Moon 8: ON' : 'Moon 8: OFF'}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => onSetAnalemmaStepSpeed('ana')}
-                    className={`inline-flex items-center justify-center gap-1 min-h-[26px] px-1.5 py-0.5 rounded-lg border text-[10px] font-semibold cursor-pointer ${
-                      snap.speedValue === 'ana'
-                        ? 'bg-emerald-500 text-slate-950 border-emerald-300'
-                        : 'bg-slate-800/90 text-emerald-200 border-emerald-500/45 hover:border-emerald-400'
-                    }`}
-                  >
-                    <Play className="w-2.5 h-2.5 fill-current" />
-                    <span>Sun 24h Step</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => onSetAnalemmaStepSpeed('moonAna')}
-                    className={`inline-flex items-center justify-center gap-1 min-h-[26px] px-1.5 py-0.5 rounded-lg border text-[10px] font-semibold cursor-pointer ${
-                      snap.speedValue === 'moonAna'
-                        ? 'bg-cyan-400 text-slate-950 border-cyan-200'
-                        : 'bg-slate-800/90 text-cyan-200 border-cyan-500/45 hover:border-cyan-400'
-                    }`}
-                  >
-                    <Play className="w-2.5 h-2.5 fill-current" />
-                    <span>Moon 24h50m Step</span>
-                  </button>
-                </div>
-
-                {/* Live Analemma Tropic Phase + Flashing Equinox / Solstice Dates + Vit-D Jump */}
-                <div className="p-1.5 rounded-lg bg-slate-900/80 border border-slate-700/60 space-y-1">
-                  <div className="flex items-center justify-between gap-1 text-[10px]">
-                    <span className="text-slate-300 truncate">{snap.analemmaTropicPhase}</span>
-                    {snap.analemmaFlashDateLabel ? (
-                      <span className="px-1.5 py-0.5 rounded bg-amber-500/25 border border-amber-400/60 text-amber-100 font-bold animate-pulse shrink-0">
-                        {snap.analemmaFlashDateLabel}
-                      </span>
-                    ) : (
-                      <span className="font-mono-tabular text-slate-400 shrink-0">
-                        {snap.sunLat >= 0 ? `${snap.sunLat.toFixed(1)}°N` : `${Math.abs(snap.sunLat).toFixed(1)}°S`}
-                      </span>
-                    )}
-                  </div>
-                  {onJumpToVitDPeak && (
-                    <div className="grid grid-cols-2 gap-1">
+                    {/* Constellations & Night-Sky Daylight Strip */}
+                    <div className="pt-1.5 border-t border-slate-700/50 flex flex-wrap items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() => onJumpToVitDPeak('localNoon')}
-                        className="px-1.5 py-0.5 rounded bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/55 text-[9.5px] font-semibold text-emerald-100 cursor-pointer"
-                      >
-                        Vit-D Noon ({snap.obsShadowRatio <= 1 ? 'ON' : `${snap.obsShadowRatio.toFixed(1)}×`})
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onJumpToVitDPeak('summerNoon')}
-                        className="px-1.5 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/55 text-[9.5px] font-semibold text-amber-100 cursor-pointer"
-                      >
-                        Summer Vit-D Peak
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                {/* Place Analemma Anywhere Across the Plane <-> Rotate Earth Underneath Foreground Analemma */}
-                <div className="grid grid-cols-1 gap-1.5 pt-1.5 border-t border-slate-700/50">
-                  {/* A. Rotate Sun / Moon Analemma Anywhere (e.g. Over Europe) */}
-                  <div className="p-1.5 rounded-lg bg-slate-900/75 border border-amber-400/25 space-y-1">
-                    <div className="flex items-center justify-between text-[10px]">
-                      <span className="font-semibold text-amber-200 inline-flex items-center gap-1">
-                        <Orbit className="w-3 h-3 text-amber-300" />
-                        Move {activeBodyIsMoon ? 'Moon' : 'Sun'} Analemma
-                      </span>
-                      <span className="font-mono-tabular text-amber-300 font-bold">
-                        {Math.abs(activeAnalemmaLon)}°{activeAnalemmaLon >= 0 ? 'E' : 'W'}
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      aria-label="Rotate Analemma Longitude"
-                      min={-180}
-                      max={180}
-                      step={1}
-                      value={activeAnalemmaLon}
-                      onChange={(e) => onMoveAnalemmaLon(Number(e.target.value))}
-                      className="w-full accent-amber-400 h-1.5 cursor-pointer"
-                    />
-                    <div className="flex flex-wrap gap-1">
-                      <button
-                        type="button"
-                        onClick={() => onAnalemmaPreset({ viewPreset: 'fromEurope', clearDistractions: true })}
-                        className="px-1.5 py-0.5 rounded bg-amber-500/25 hover:bg-amber-500/40 border border-amber-400/60 text-[9.5px] font-semibold text-amber-100 cursor-pointer"
-                        title="Place Analemma over Europe meridian and view skyward from Europe"
-                      >
-                        From Europe ↑
-                      </button>
-                      {(
-                        [
-                          [15, 'Europe 15°E'],
-                          [20, 'Africa 20°E'],
-                          [100, 'Asia 100°E'],
-                          [-85, 'Americas 85°W'],
-                        ] as const
-                      ).map(([lon, lbl]) => (
-                        <button
-                          key={lbl}
-                          type="button"
-                          onClick={() => onMoveAnalemmaLon(lon)}
-                          className="px-1.5 py-0.5 rounded bg-slate-800/90 hover:bg-slate-700 border border-slate-600/60 text-[9.5px] text-slate-200 cursor-pointer"
-                        >
-                          {lbl}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* B. Rotate Earth Under Locked Foreground Analemma (Tilt & Zoom Enabled) */}
-                  <div className="p-1.5 rounded-lg bg-slate-900/75 border border-cyan-400/25 space-y-1">
-                    <div className="flex items-center justify-between gap-1 text-[10px]">
-                      <span className="font-semibold text-cyan-200 inline-flex items-center gap-1 truncate">
-                        <RefreshCw className={`w-3 h-3 text-cyan-300 shrink-0 ${snap.analemmaEarthSpinAuto ? 'animate-spin' : ''}`} />
-                        Spin Earth (Analemma Fixed)
-                      </span>
-                      <span className="font-mono-tabular text-cyan-300 font-bold shrink-0">
-                        {snap.analemmaEarthSpinDeg}°
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      aria-label="Rotate Earth Under Foreground Analemma"
-                      min={0}
-                      max={360}
-                      step={1}
-                      value={snap.analemmaEarthSpinDeg}
-                      onChange={(e) => onSetAnalemmaEarthSpinDeg(Number(e.target.value))}
-                      className="w-full accent-cyan-400 h-1.5 cursor-pointer"
-                    />
-                    <div className="flex flex-wrap items-center gap-1">
-                      <button
-                        type="button"
-                        aria-pressed={snap.analemmaForegroundLock}
-                        onClick={() => onSetAnalemmaForegroundLock(!snap.analemmaForegroundLock)}
-                        className={`px-1.5 py-0.5 rounded border text-[9.5px] font-semibold cursor-pointer ${
-                          snap.analemmaForegroundLock
-                            ? 'bg-cyan-500 text-slate-950 border-cyan-300'
-                            : 'bg-slate-800 text-cyan-200 border-cyan-500/45'
+                        aria-pressed={snap.layers.constellations}
+                        onClick={() => onSetLayer('constellations', !snap.layers.constellations)}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[10.5px] font-semibold cursor-pointer transition-colors ${
+                          snap.layers.constellations
+                            ? 'bg-sky-500 text-slate-950 border-sky-300'
+                            : 'bg-slate-900/85 text-sky-200 border-sky-500/45 hover:border-sky-400'
                         }`}
                       >
-                        {snap.analemmaForegroundLock ? 'Lock: ON' : 'Lock Analemma'}
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>{snap.layers.constellations ? 'Constellations On' : 'Constellations'}</span>
                       </button>
+
                       <button
                         type="button"
-                        aria-pressed={snap.analemmaEarthSpinAuto}
-                        onClick={() =>
-                          snap.analemmaEarthSpinAuto
-                            ? onSetAnalemmaEarthSpinAuto(false)
-                            : onAnalemmaPreset({ viewPreset: 'foregroundSpin', clearDistractions: true })
-                        }
-                        className={`px-1.5 py-0.5 rounded border text-[9.5px] font-semibold cursor-pointer ${
-                          snap.analemmaEarthSpinAuto
-                            ? 'bg-emerald-500 text-slate-950 border-emerald-300'
-                            : 'bg-slate-800 text-emerald-200 border-emerald-500/45'
-                        }`}
+                        onClick={() => onViewConstellationHemisphere('north')}
+                        className="px-2.5 py-1.5 rounded-lg border bg-indigo-500/20 hover:bg-indigo-500/35 border-indigo-400/60 text-indigo-100 text-[10.5px] font-semibold cursor-pointer"
                       >
-                        {snap.analemmaEarthSpinAuto ? 'Spin ⏸' : 'Auto-Spin ⟳'}
+                        ★ North Sky
                       </button>
+
                       <button
                         type="button"
-                        onClick={() => onSetAnalemmaEarthSpinDeg(snap.analemmaEarthSpinDeg - 30)}
-                        className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600/60 text-[9.5px] font-mono-tabular text-slate-200 cursor-pointer"
+                        onClick={() => onViewConstellationHemisphere('south')}
+                        className="px-2.5 py-1.5 rounded-lg border bg-amber-500/20 hover:bg-amber-500/35 border-amber-400/60 text-amber-100 text-[10.5px] font-semibold cursor-pointer"
                       >
-                        −30°
+                        ★ South Sky
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => onSetAnalemmaEarthSpinDeg(snap.analemmaEarthSpinDeg + 30)}
-                        className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600/60 text-[9.5px] font-mono-tabular text-slate-200 cursor-pointer"
-                      >
-                        +30°
-                      </button>
-                      {snap.analemmaEarthSpinDeg !== 0 && (
+
+                      {onToggleStripDaylight && (
                         <button
                           type="button"
-                          onClick={() => onSetAnalemmaForegroundLock(false)}
-                          className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600/60 text-[9.5px] text-rose-200 cursor-pointer"
+                          aria-pressed={snap.stripDaylightForStars}
+                          onClick={() => onToggleStripDaylight(!snap.stripDaylightForStars)}
+                          className={`px-2.5 py-1.5 rounded-lg border text-[10.5px] font-semibold cursor-pointer ${
+                            snap.stripDaylightForStars
+                              ? 'bg-indigo-600 text-white border-indigo-300'
+                              : 'bg-slate-800/85 text-slate-200 border-slate-600/60'
+                          }`}
                         >
-                          Reset
+                          {snap.stripDaylightForStars ? 'Stars Glare Strip On' : 'Strip Daylight'}
                         </button>
                       )}
                     </div>
                   </div>
-                </div>
+                )}
 
-                {/* Tilt Presets + Observation Heights */}
-                <div className="grid grid-cols-1 gap-1.5 pt-1.5 border-t border-slate-700/50">
-                  <div className="space-y-1">
-                    <div className="text-[10px] font-semibold text-sky-300">
-                      Tilt &amp; Zoom Views
+                {/* SUB-TAB 2: MOON PHASES, SKY LOOKUP & SOLAR/LUNAR ECLIPSES */}
+                {skySubTab === 'lunar' && (
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-4 gap-1">
+                      {(
+                        [
+                          [0, 'New Moon'],
+                          [90, '1st Qtr'],
+                          [180, 'Full Moon'],
+                          [270, 'Last Qtr'],
+                        ] as const
+                      ).map(([deg, lbl]) => (
+                        <button
+                          key={deg}
+                          type="button"
+                          onClick={() => onJumpLunarPhase(deg, 0, true)}
+                          className="py-1 px-1 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/30 border border-indigo-400/45 text-indigo-100 text-[10px] font-semibold cursor-pointer truncate"
+                        >
+                          {lbl}
+                        </button>
+                      ))}
                     </div>
+
                     <div className="grid grid-cols-2 gap-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onFocusMoonSky({
+                            utcIso: '2026-08-12T17:47:00Z',
+                            lat: 64.96,
+                            lon: -23.7,
+                            placeLabel: '2026 Iceland Total Solar Eclipse',
+                            fovDeg: 22,
+                            lookAtSky: true,
+                            target: 'sun',
+                          })
+                        }
+                        className="py-1 px-2 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/50 text-amber-100 text-[10px] font-semibold cursor-pointer"
+                      >
+                        ☉ 2026 Total Solar Eclipse
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onFocusMoonSky({
+                            utcIso: '2027-08-02T10:07:00Z',
+                            lat: 25.69,
+                            lon: 32.64,
+                            placeLabel: '2027 Luxor Total Solar Eclipse',
+                            fovDeg: 22,
+                            lookAtSky: true,
+                            target: 'sun',
+                          })
+                        }
+                        className="py-1 px-2 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/50 text-rose-100 text-[10px] font-semibold cursor-pointer"
+                      >
+                        ☉ 2027 Luxor Solar Eclipse
+                      </button>
+                    </div>
+
+                    <LunarEyepiecePanel
+                      snap={snap}
+                      compact
+                      onJumpLunarPhase={onJumpLunarPhase}
+                      onFocusMoonSky={onFocusMoonSky}
+                      onSetEclipseCauseMode={onSetEclipseCauseMode}
+                      onTogglePolarBeam={onTogglePolarBeam}
+                    />
+                  </div>
+                )}
+
+                {/* SUB-TAB 3: SUN & MOON ANALEMMA (8-FIGURE, LONGITUDE MOVE, SPIN EARTH, TILT & SPEED) */}
+                {skySubTab === 'analemma' && (
+                  <div className="space-y-1.5">
+                    <div className="grid grid-cols-2 gap-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onAnalemmaPreset({ target: 'sun', viewPreset: 'oblique', clearDistractions: true })
+                        }
+                        className={`inline-flex items-center justify-center gap-1 min-h-[28px] px-2 py-0.5 rounded-lg font-bold text-[10.5px] border shadow cursor-pointer ${
+                          snap.layers.sunTrack && !snap.layers.moonTrack
+                            ? 'bg-amber-500 text-slate-950 border-amber-300'
+                            : 'bg-amber-500/20 hover:bg-amber-500/35 text-amber-100 border-amber-400/60'
+                        }`}
+                      >
+                        <Sun className="w-3 h-3" />
+                        <span>Sun Analemma</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onAnalemmaPreset({ target: 'moon', viewPreset: 'oblique', clearDistractions: true })
+                        }
+                        className={`inline-flex items-center justify-center gap-1 min-h-[28px] px-2 py-0.5 rounded-lg font-bold text-[10.5px] border shadow cursor-pointer ${
+                          snap.layers.moonTrack && !snap.layers.sunTrack
+                            ? 'bg-sky-400 text-slate-950 border-sky-200'
+                            : 'bg-sky-500/20 hover:bg-sky-500/35 text-sky-100 border-sky-400/60'
+                        }`}
+                      >
+                        <Moon className="w-3 h-3" />
+                        <span>Moon Analemma</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        aria-pressed={snap.layers.sunTrack}
+                        onClick={() => onSetLayer('sunTrack', !snap.layers.sunTrack)}
+                        className={`min-h-[26px] px-1.5 py-0.5 rounded-lg border text-[10px] font-semibold cursor-pointer ${
+                          snap.layers.sunTrack
+                            ? 'bg-yellow-400/25 border-yellow-300 text-yellow-100'
+                            : 'bg-slate-900/80 border-slate-700 text-slate-300'
+                        }`}
+                      >
+                        {snap.layers.sunTrack ? 'Sun 8: ON' : 'Sun 8: OFF'}
+                      </button>
+
+                      <button
+                        type="button"
+                        aria-pressed={snap.layers.moonTrack}
+                        onClick={() => onSetLayer('moonTrack', !snap.layers.moonTrack)}
+                        className={`min-h-[26px] px-1.5 py-0.5 rounded-lg border text-[10px] font-semibold cursor-pointer ${
+                          snap.layers.moonTrack
+                            ? 'bg-sky-400/25 border-sky-300 text-sky-100'
+                            : 'bg-slate-900/80 border-slate-700 text-slate-300'
+                        }`}
+                      >
+                        {snap.layers.moonTrack ? 'Moon 8: ON' : 'Moon 8: OFF'}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => onSetAnalemmaStepSpeed('ana')}
+                        className={`inline-flex items-center justify-center gap-1 min-h-[26px] px-1.5 py-0.5 rounded-lg border text-[10px] font-semibold cursor-pointer ${
+                          snap.speedValue === 'ana'
+                            ? 'bg-emerald-500 text-slate-950 border-emerald-300'
+                            : 'bg-slate-800/90 text-emerald-200 border-emerald-500/45 hover:border-emerald-400'
+                        }`}
+                      >
+                        <Play className="w-2.5 h-2.5 fill-current" />
+                        <span>Sun 24h Step</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => onSetAnalemmaStepSpeed('moonAna')}
+                        className={`inline-flex items-center justify-center gap-1 min-h-[26px] px-1.5 py-0.5 rounded-lg border text-[10px] font-semibold cursor-pointer ${
+                          snap.speedValue === 'moonAna'
+                            ? 'bg-cyan-400 text-slate-950 border-cyan-200'
+                            : 'bg-slate-800/90 text-cyan-200 border-cyan-500/45 hover:border-cyan-400'
+                        }`}
+                      >
+                        <Play className="w-2.5 h-2.5 fill-current" />
+                        <span>Moon 24h50m Step</span>
+                      </button>
+                    </div>
+
+                    <div className="p-1.5 rounded-lg bg-slate-900/80 border border-slate-700/60 space-y-1">
+                      <div className="flex items-center justify-between gap-1 text-[10px]">
+                        <span className="text-slate-300 truncate">{snap.analemmaTropicPhase}</span>
+                        <span className="font-mono-tabular text-slate-400 shrink-0">
+                          {snap.analemmaFlashDateLabel ||
+                            (snap.sunLat >= 0
+                              ? `${snap.sunLat.toFixed(1)}°N`
+                              : `${Math.abs(snap.sunLat).toFixed(1)}°S`)}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Rotate Analemma Meridian & Spin Earth Under Fixed Analemma */}
+                    <div className="grid grid-cols-1 gap-1.5 pt-1 border-t border-slate-700/50">
+                      <div className="p-1.5 rounded-lg bg-slate-900/75 border border-slate-700/60 space-y-1">
+                        <div className="flex items-center justify-between text-[10px]">
+                          <span className="font-semibold text-amber-200 inline-flex items-center gap-1">
+                            <Orbit className="w-3 h-3 text-amber-300" />
+                            Move {activeBodyIsMoon ? 'Moon' : 'Sun'} Analemma
+                          </span>
+                          <span className="font-mono-tabular text-amber-300 font-bold">
+                            {Math.abs(activeAnalemmaLon)}°{activeAnalemmaLon >= 0 ? 'E' : 'W'}
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          aria-label="Rotate Analemma Longitude"
+                          min={-180}
+                          max={180}
+                          step={1}
+                          value={activeAnalemmaLon}
+                          onChange={(e) => onMoveAnalemmaLon(Number(e.target.value))}
+                          className="w-full accent-amber-400 h-1.5 cursor-pointer"
+                        />
+                        <div className="flex flex-wrap gap-1">
+                          <button
+                            type="button"
+                            onClick={() => onAnalemmaPreset({ viewPreset: 'fromEurope', clearDistractions: true })}
+                            className="px-1.5 py-0.5 rounded bg-amber-500/25 hover:bg-amber-500/40 border border-amber-400/60 text-[9.5px] font-semibold text-amber-100 cursor-pointer"
+                          >
+                            From Europe ↑
+                          </button>
+                          {(
+                            [
+                              [15, 'Europe 15°E'],
+                              [20, 'Africa 20°E'],
+                              [100, 'Asia 100°E'],
+                              [-85, 'Americas 85°W'],
+                            ] as const
+                          ).map(([lon, lbl]) => (
+                            <button
+                              key={lbl}
+                              type="button"
+                              onClick={() => onMoveAnalemmaLon(lon)}
+                              className="px-1.5 py-0.5 rounded bg-slate-800/90 hover:bg-slate-700 border border-slate-600/60 text-[9.5px] text-slate-200 cursor-pointer"
+                            >
+                              {lbl}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="p-1.5 rounded-lg bg-slate-900/75 border border-slate-700/60 space-y-1">
+                        <div className="flex items-center justify-between gap-1 text-[10px]">
+                          <span className="font-semibold text-cyan-200 inline-flex items-center gap-1 truncate">
+                            <RefreshCw className={`w-3 h-3 text-cyan-300 shrink-0 ${snap.analemmaEarthSpinAuto ? 'animate-spin' : ''}`} />
+                            Spin Earth (Analemma Fixed)
+                          </span>
+                          <span className="font-mono-tabular text-cyan-300 font-bold shrink-0">
+                            {snap.analemmaEarthSpinDeg}°
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          aria-label="Rotate Earth Under Foreground Analemma"
+                          min={0}
+                          max={360}
+                          step={1}
+                          value={snap.analemmaEarthSpinDeg}
+                          onChange={(e) => onSetAnalemmaEarthSpinDeg(Number(e.target.value))}
+                          className="w-full accent-cyan-400 h-1.5 cursor-pointer"
+                        />
+                        <div className="flex flex-wrap items-center gap-1">
+                          <button
+                            type="button"
+                            aria-pressed={snap.analemmaForegroundLock}
+                            onClick={() => onSetAnalemmaForegroundLock(!snap.analemmaForegroundLock)}
+                            className={`px-1.5 py-0.5 rounded border text-[9.5px] font-semibold cursor-pointer ${
+                              snap.analemmaForegroundLock
+                                ? 'bg-cyan-500 text-slate-950 border-cyan-300'
+                                : 'bg-slate-800 text-cyan-200 border-cyan-500/45'
+                            }`}
+                          >
+                            {snap.analemmaForegroundLock ? 'Lock: ON' : 'Lock Analemma'}
+                          </button>
+                          <button
+                            type="button"
+                            aria-pressed={snap.analemmaEarthSpinAuto}
+                            onClick={() =>
+                              snap.analemmaEarthSpinAuto
+                                ? onSetAnalemmaEarthSpinAuto(false)
+                                : onAnalemmaPreset({ viewPreset: 'foregroundSpin', clearDistractions: true })
+                            }
+                            className={`px-1.5 py-0.5 rounded border text-[9.5px] font-semibold cursor-pointer ${
+                              snap.analemmaEarthSpinAuto
+                                ? 'bg-emerald-500 text-slate-950 border-emerald-300'
+                                : 'bg-slate-800 text-emerald-200 border-emerald-500/45'
+                            }`}
+                          >
+                            {snap.analemmaEarthSpinAuto ? 'Spin ⏸' : 'Auto-Spin ⟳'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onSetAnalemmaEarthSpinDeg(snap.analemmaEarthSpinDeg - 30)}
+                            className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600/60 text-[9.5px] font-mono-tabular text-slate-200 cursor-pointer"
+                          >
+                            −30°
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onSetAnalemmaEarthSpinDeg(snap.analemmaEarthSpinDeg + 30)}
+                            className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600/60 text-[9.5px] font-mono-tabular text-slate-200 cursor-pointer"
+                          >
+                            +30°
+                          </button>
+                          {snap.analemmaEarthSpinDeg !== 0 && (
+                            <button
+                              type="button"
+                              onClick={() => onSetAnalemmaForegroundLock(false)}
+                              className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600/60 text-[9.5px] text-rose-200 cursor-pointer"
+                            >
+                              Reset
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Tilt Presets + Observation Heights */}
+                    <div className="grid grid-cols-2 gap-1 pt-1 border-t border-slate-700/50">
                       {(
                         [
                           ['top', 'Top-Down'],
                           ['oblique', '45° Oblique'],
-                          ['groundUp', 'Ground Look Up ↑'],
+                          ['groundUp', 'Ground Look ↑'],
                           ['horizon', 'Horizon Edge'],
                         ] as const
                       ).map(([vp, lbl]) => (
@@ -3217,12 +3427,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                         </button>
                       ))}
                     </div>
-                  </div>
 
-                  <div className="space-y-1">
-                    <div className="text-[10px] font-semibold text-amber-300">
-                      Observation Heights
-                    </div>
                     <div className="grid grid-cols-3 gap-1">
                       {(
                         [
@@ -3238,117 +3443,524 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                           key={hk}
                           type="button"
                           onClick={() => onAnalemmaPreset({ heightKey: hk, clearDistractions: true })}
-                          className="min-h-[26px] px-1.5 py-0.5 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-slate-700/70 hover:border-amber-400 text-[10px] font-mono-tabular font-semibold text-amber-100 cursor-pointer"
+                          className="min-h-[24px] px-1.5 py-0.5 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-slate-700/70 hover:border-amber-400 text-[10px] font-mono-tabular font-semibold text-amber-100 cursor-pointer"
                         >
                           {lbl}
                         </button>
                       ))}
                     </div>
                   </div>
-                </div>
+                )}
 
-                {/* Speed + Day of Year Controls */}
-                <div className="grid grid-cols-1 gap-1.5 pt-1.5 border-t border-slate-700/50">
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center justify-between gap-1 text-[10px]">
-                      <span className="inline-flex items-center gap-1 text-sky-300 font-semibold">
-                        <Gauge className="w-3 h-3" />
-                        {speedBadge}
-                      </span>
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => onSetTimePlayback('reverse')}
-                          className={`px-1.5 py-0.5 rounded border text-[9.5px] font-semibold cursor-pointer ${
-                            isPlayingReverse ? 'bg-indigo-500 text-white border-indigo-400' : 'bg-slate-800 text-indigo-200 border-slate-600/60'
-                          }`}
-                        >
-                          Rev
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onSetTimePlayback('pause')}
-                          className={`px-1.5 py-0.5 rounded border text-[9.5px] font-semibold cursor-pointer ${
-                            isPaused ? 'bg-rose-600 text-white border-rose-400' : 'bg-slate-800 text-slate-200 border-slate-600/60'
-                          }`}
-                        >
-                          Pause
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onSetTimePlayback('play')}
-                          className={`px-1.5 py-0.5 rounded border text-[9.5px] font-semibold cursor-pointer ${
-                            isPlayingForward ? 'bg-emerald-500 text-slate-950 border-emerald-400' : 'bg-slate-800 text-emerald-200 border-slate-600/60'
-                          }`}
-                        >
-                          Play
-                        </button>
+                {/* SUB-TAB 4: 2ND SUN RAYTRACER, DOME SLIDERS & TFE UNION GLACIER 24H SUN */}
+                {skySubTab === 'tfe' && (
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        aria-pressed={snap.layers.secondSunCusp}
+                        onClick={() => onToggleSecondSun(!snap.layers.secondSunCusp)}
+                        className={`py-1.5 px-2 rounded-lg border text-[10.5px] font-semibold cursor-pointer ${
+                          snap.layers.secondSunCusp
+                            ? 'bg-yellow-400/25 text-yellow-100 border-yellow-300/75'
+                            : 'bg-slate-800/85 text-slate-200 border-slate-600/60'
+                        }`}
+                      >
+                        {snap.layers.secondSunCusp ? '☀ 2nd Sun & Rays On' : '☀ 2nd Sun & Rays Off'}
+                      </button>
+
+                      <button
+                        type="button"
+                        aria-pressed={snap.layers.kobayashiOuter}
+                        onClick={() => onSetLayer('kobayashiOuter', !snap.layers.kobayashiOuter)}
+                        className={`py-1.5 px-2 rounded-lg border text-[10.5px] font-semibold cursor-pointer ${
+                          snap.layers.kobayashiOuter
+                            ? 'bg-cyan-500/25 text-cyan-100 border-cyan-400/75'
+                            : 'bg-slate-800/85 text-slate-200 border-slate-600/60'
+                        }`}
+                      >
+                        {snap.layers.kobayashiOuter ? 'Kobayashi Lands On' : 'Kobayashi Off'}
+                      </button>
+                    </div>
+
+                    {onSetDomeParams && (
+                      <div className="p-2 rounded-lg bg-slate-900/80 border border-slate-700/60 space-y-2">
+                        <div className="flex items-center justify-between text-[10px] font-mono-tabular text-slate-300">
+                          <span>Reflective Dome Geometry</span>
+                          <span className="text-cyan-300">
+                            {snap.domeHotspotBounceCount} rays · R {snap.domeCausticRadiusKm.toLocaleString('en-US')} km
+                          </span>
+                        </div>
+                        <div>
+                          <div className="flex justify-between text-[10px] text-slate-300">
+                            <span>Dome Height H</span>
+                            <span className="font-mono-tabular text-amber-300">{snap.domeHeight.toFixed(0)}</span>
+                          </div>
+                          <input
+                            type="range"
+                            aria-label="Dome height H"
+                            min={MIN_DOME_HEIGHT}
+                            max={MAX_DOME_HEIGHT}
+                            step={10}
+                            value={snap.domeHeight}
+                            onChange={(e) => onSetDomeParams({ height: Number(e.target.value) })}
+                            className="w-full h-1.5 accent-amber-400 cursor-pointer"
+                          />
+                        </div>
+                        <div>
+                          <div className="flex justify-between text-[10px] text-slate-300">
+                            <span>Convexity Power p</span>
+                            <span className="font-mono-tabular text-cyan-300">{snap.domeConvexity.toFixed(2)}</span>
+                          </div>
+                          <input
+                            type="range"
+                            aria-label="Dome convexity p"
+                            min={MIN_DOME_CONVEXITY}
+                            max={MAX_DOME_CONVEXITY}
+                            step={0.05}
+                            value={snap.domeConvexity}
+                            onChange={(e) => onSetDomeParams({ convexity: Number(e.target.value) })}
+                            className="w-full h-1.5 accent-cyan-400 cursor-pointer"
+                          />
+                        </div>
                       </div>
-                    </div>
-                    <div className="grid grid-cols-5 gap-1">
-                      {(
-                        [
-                          ['1', '1×'],
-                          ['3600', '1h/s'],
-                          ['86400', '1d/s'],
-                          ['604800', '7d/s'],
-                          ['2592000', '30d/s'],
-                        ] as const
-                      ).map(([val, lbl]) => (
+                    )}
+
+                    {onOpenTfeUnion && (
+                      <div className="p-2 rounded-lg bg-slate-900/80 border border-slate-700/60 space-y-1.5">
                         <button
-                          key={val}
                           type="button"
-                          onClick={() => onSetTimeWarpSpeed(Number(val))}
-                          className={`py-0.5 text-[9.5px] font-mono-tabular rounded border cursor-pointer ${
-                            !isPaused && Math.abs(snap.timeSpeed) === Number(val)
-                              ? 'bg-sky-500 text-white border-sky-400 font-semibold'
-                              : 'bg-slate-800/85 text-slate-200 border-slate-600/55'
+                          aria-pressed={snap.tfeUnionMode}
+                          onClick={onOpenTfeUnion}
+                          className={`w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                            snap.tfeUnionMode
+                              ? 'bg-cyan-500 text-slate-950 border-cyan-300'
+                              : 'bg-cyan-500/20 hover:bg-cyan-500/35 border-cyan-400/60 text-cyan-100'
                           }`}
                         >
-                          {lbl}
+                          <Compass className="w-3.5 h-3.5" />
+                          <span>Union Glacier Dec 14 · 24h TFE Sun</span>
                         </button>
-                      ))}
-                    </div>
-                  </div>
 
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between text-[10px] font-mono-tabular text-amber-200">
-                      <span>Day {snap.dayOfYear}/365 · {utcFmt.dateDisplay}</span>
-                      <span>☉ {snap.obsSunAlt.toFixed(1)}°</span>
-                    </div>
-                    <input
-                      type="range"
-                      aria-label="Analemma Day of Year"
-                      min={1}
-                      max={365}
-                      value={snap.dayOfYear}
-                      onChange={(e) => onDayOfYear(Number(e.target.value))}
-                      onPointerUp={blurOnDone}
-                      className="w-full accent-amber-400 h-1.5 cursor-pointer"
-                    />
-                    <div className="grid grid-cols-4 gap-1">
-                      {(
-                        [
-                          ['mar', 'Mar Eq'],
-                          ['jun', 'Cancer ☀'],
-                          ['sep', 'Sep Eq'],
-                          ['dec', 'Capri ☀'],
-                        ] as const
-                      ).map(([id, label]) => (
-                        <button
-                          key={id}
-                          type="button"
-                          onClick={() => onSeason(id)}
-                          className="py-0.5 text-[9.5px] bg-slate-800/85 text-slate-200 border border-slate-600/50 rounded hover:border-amber-400 cursor-pointer"
-                        >
-                          {label}
-                        </button>
-                      ))}
-                    </div>
+                        {onJumpTfeCheckpoint && (
+                          <div className="grid grid-cols-5 gap-1">
+                            {(
+                              [
+                                [6, false, '06h S'],
+                                [12, false, '12h E'],
+                                [18, false, '18h N'],
+                                [0, false, '00h W'],
+                                [18, true, 'Dec 21'],
+                              ] as const
+                            ).map(([hr, isSolstice, lbl]) => (
+                              <button
+                                key={lbl}
+                                type="button"
+                                onClick={() => onJumpTfeCheckpoint(hr, isSolstice)}
+                                className="py-1 px-1 rounded bg-slate-800/90 hover:bg-slate-700 border border-slate-600/60 text-[9.5px] font-mono-tabular text-cyan-100 cursor-pointer"
+                              >
+                                {lbl}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* KOBAYASHI MAP (JANUARY 1907) · 32 OUTER LANDS EXPLORER */}
+                    {(() => {
+                      const belt1Count = KOBAYASHI_OUTER_LANDS.filter((l) => l.belt === 1).length;
+                      const belt2Count = KOBAYASHI_OUTER_LANDS.filter((l) => l.belt === 2).length;
+                      const filteredLands =
+                        kobaBeltFilter === 'all'
+                          ? KOBAYASHI_OUTER_LANDS
+                          : KOBAYASHI_OUTER_LANDS.filter((l) => l.belt === kobaBeltFilter);
+                      const selectedLand =
+                        KOBAYASHI_OUTER_LANDS.find((l) => l.id === snap.selectedKobayashiLandId) ??
+                        filteredLands[0] ??
+                        KOBAYASHI_OUTER_LANDS[0];
+                      return (
+                        <div className="p-2 rounded-lg bg-slate-900/85 border border-teal-400/45 space-y-2">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="text-[11px] font-bold text-teal-200 flex items-center gap-1.5">
+                                <Compass className="w-3.5 h-3.5 text-teal-300 shrink-0" />
+                                <span>{KOBAYASHI_MAP_REFERENCE.shortTitle} · 32 Outer Lands</span>
+                              </div>
+                              <div className="text-[9.5px] text-slate-300 leading-snug mt-0.5">
+                                {KOBAYASHI_MAP_REFERENCE.title} —{' '}
+                                <span className="text-teal-200/90">{KOBAYASHI_MAP_REFERENCE.newspapers}</span>
+                              </div>
+                            </div>
+                            {onFocusKobayashiOverview && (
+                              <button
+                                type="button"
+                                onClick={onFocusKobayashiOverview}
+                                className="px-2 py-1 rounded-md bg-teal-400 hover:bg-teal-300 text-slate-950 text-[9.5px] font-bold shrink-0 cursor-pointer"
+                              >
+                                Overview All 32
+                              </button>
+                            )}
+                          </div>
+
+                          {/* Belt Filter Row */}
+                          <div className="grid grid-cols-3 gap-1">
+                            {(
+                              [
+                                ['all', `All (${KOBAYASHI_OUTER_LANDS.length})`],
+                                [1, `Belt 1 (${belt1Count})`],
+                                [2, `Belt 2 (${belt2Count})`],
+                              ] as const
+                            ).map(([bKey, bLbl]) => (
+                              <button
+                                key={String(bKey)}
+                                type="button"
+                                onClick={() => setKobaBeltFilter(bKey)}
+                                className={`py-1 px-1.5 rounded-md border text-[10px] font-semibold cursor-pointer ${
+                                  kobaBeltFilter === bKey
+                                    ? 'bg-teal-500/25 text-teal-100 border-teal-400'
+                                    : 'bg-slate-800/80 text-slate-300 border-slate-700/60 hover:border-teal-400/50'
+                                }`}
+                              >
+                                {bLbl}
+                              </button>
+                            ))}
+                          </div>
+
+                          {/* Active Selected Island Detail Card */}
+                          <div className="p-2 rounded-lg bg-slate-950/75 border border-slate-700/65 space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span
+                                  className="w-2.5 h-2.5 rounded-sm shrink-0 border border-white/30"
+                                  style={{ backgroundColor: selectedLand.accentHex }}
+                                />
+                                <span className="font-bold text-[11px] text-slate-100 truncate">
+                                  #{selectedLand.id} {selectedLand.name}
+                                </span>
+                              </div>
+                              <span className="font-mono-tabular text-[9.5px] text-teal-300 shrink-0">
+                                Belt {selectedLand.belt} · {selectedLand.biomeLabel}
+                              </span>
+                            </div>
+
+                            <div className="grid grid-cols-3 gap-1 text-[9.5px] font-mono-tabular bg-slate-900/75 rounded px-1.5 py-1 border border-slate-800">
+                              <div>
+                                <span className="text-slate-400">Elev </span>
+                                <span className="text-amber-300 font-semibold">
+                                  {selectedLand.elevationM.toLocaleString('en-US')} m
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-slate-400">R </span>
+                                <span className="text-sky-300 font-semibold">
+                                  {selectedLand.radiusKm.toLocaleString('en-US')} km
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-slate-400">Az </span>
+                                <span className="text-teal-200 font-semibold">
+                                  {Math.round(selectedLand.azDeg)}°
+                                </span>
+                              </div>
+                            </div>
+
+                            <p className="text-[9.5px] text-slate-300 leading-snug">
+                              {selectedLand.summary}
+                            </p>
+
+                            {onSelectKobayashiLand && (
+                              <div className="grid grid-cols-2 gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onSelectKobayashiLand(selectedLand.id, {
+                                      eyeView: false,
+                                      frameCamera: true,
+                                    })
+                                  }
+                                  className="py-1 px-2 rounded-md bg-slate-800 hover:bg-slate-700 border border-teal-400/55 text-[10px] font-semibold text-teal-100 cursor-pointer"
+                                >
+                                  Focus Island
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onSelectKobayashiLand(selectedLand.id, {
+                                      eyeView: true,
+                                    })
+                                  }
+                                  className="py-1 px-2 rounded-md bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/60 text-[10px] font-semibold text-emerald-100 cursor-pointer"
+                                >
+                                  Walk 0m · Watch Sky
+                                </button>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Scrollable 32-Island Selector List */}
+                          <div className="max-h-[164px] overflow-y-auto drawer-scroll space-y-1 pr-0.5">
+                            {filteredLands.map((land) => {
+                              const isSel = snap.selectedKobayashiLandId === land.id;
+                              return (
+                                <button
+                                  key={land.id}
+                                  type="button"
+                                  onClick={() =>
+                                    onSelectKobayashiLand?.(land.id, {
+                                      eyeView: false,
+                                      frameCamera: true,
+                                    })
+                                  }
+                                  className={`w-full flex items-center justify-between gap-2 px-2 py-1 rounded-md border text-left cursor-pointer transition-colors ${
+                                    isSel
+                                      ? 'bg-teal-500/25 border-teal-300 text-teal-50'
+                                      : 'bg-slate-950/60 hover:bg-slate-800/80 border-slate-800 text-slate-200'
+                                  }`}
+                                >
+                                  <span className="inline-flex items-center gap-1.5 min-w-0 text-[10px]">
+                                    <span
+                                      className="w-2 h-2 rounded-sm shrink-0"
+                                      style={{ backgroundColor: land.accentHex }}
+                                    />
+                                    <span className="font-mono-tabular text-slate-400 shrink-0">
+                                      #{land.id}
+                                    </span>
+                                    <span className="font-semibold truncate">{land.name}</span>
+                                  </span>
+                                  <span className="font-mono-tabular text-[9.5px] text-slate-400 shrink-0">
+                                    B{land.belt} · {land.radiusKm.toLocaleString('en-US')} km
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
-                </div>
+                )}
               </div>
             )}
+
+            {/* ==================== TAB 4B: ANTARCTICA STATIONS & 24H SUN EXPLORER ==================== */}
+            {activeTab === 'antarctica' && (() => {
+              const filteredStations =
+                antCountryFilter === 'All'
+                  ? ANTARCTICA_STATIONS
+                  : ANTARCTICA_STATIONS.filter((s) => s.countryGroup === antCountryFilter);
+              const selectedStation =
+                ANTARCTICA_STATIONS.find((s) => s.id === snap.selectedAntarcticaStationId) ??
+                filteredStations[0] ??
+                ANTARCTICA_STATIONS[0];
+              const aNow = astro(snap.simTimeMs);
+              const selSun = azAlt(selectedStation.lat, selectedStation.lon, aNow.sLat, aNow.sLon);
+
+              return (
+                <div className="space-y-2">
+                  {/* Top Overview Actions */}
+                  <div className="grid grid-cols-3 gap-1">
+                    <button
+                      type="button"
+                      aria-pressed={snap.layers.antarcticaPins}
+                      onClick={(e) => {
+                        onSetLayer('antarcticaPins', !snap.layers.antarcticaPins);
+                        blurOnDone(e);
+                      }}
+                      className={`inline-flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-lg border text-[10px] font-semibold cursor-pointer ${
+                        snap.layers.antarcticaPins
+                          ? 'bg-cyan-500 text-slate-950 border-cyan-300'
+                          : 'bg-slate-800/85 text-cyan-200 border-cyan-500/45'
+                      }`}
+                    >
+                      <MapPin className="w-3 h-3" />
+                      {snap.layers.antarcticaPins ? 'Pins On' : 'Show Pins'}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        onFocusAntarcticaOverview?.(true);
+                        blurOnDone(e);
+                      }}
+                      className="inline-flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-lg border border-sky-400/50 bg-sky-500/15 hover:bg-sky-500/25 text-sky-100 text-[10px] font-semibold cursor-pointer"
+                    >
+                      <Globe2 className="w-3 h-3" />
+                      Overview
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        if (onOpenTfeUnion) onOpenTfeUnion();
+                        blurOnDone(e);
+                      }}
+                      className={`inline-flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-lg border text-[10px] font-semibold cursor-pointer ${
+                        snap.tfeUnionMode
+                          ? 'bg-amber-500 text-slate-950 border-amber-300'
+                          : 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-400/50 text-amber-100'
+                      }`}
+                    >
+                      <Sun className="w-3 h-3" />
+                      TFE Dec 14
+                    </button>
+                  </div>
+
+                  {/* Owner Nation Filter Row */}
+                  <div className="flex flex-wrap gap-1">
+                    {ANTARCTICA_COUNTRY_GROUPS.map((grp) => (
+                      <button
+                        key={grp.id}
+                        type="button"
+                        onClick={() => setAntCountryFilter(grp.id)}
+                        className={`px-1.5 py-0.5 rounded-md border text-[9.5px] font-semibold cursor-pointer ${
+                          antCountryFilter === grp.id
+                            ? 'bg-sky-500 text-slate-950 border-sky-300'
+                            : 'bg-slate-900/80 text-slate-300 border-slate-700/60 hover:border-sky-400/60'
+                        }`}
+                      >
+                        {grp.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Selected Station Telemetry & Explore Actions */}
+                  <div className="p-2 rounded-lg bg-slate-900/85 border border-slate-700/70 space-y-1.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-semibold text-[11.5px] text-slate-100 truncate">
+                          {selectedStation.flag} {selectedStation.name}
+                        </div>
+                        <div className="text-[10px] text-slate-300 truncate">
+                          {selectedStation.country} · {selectedStation.operator}
+                        </div>
+                      </div>
+                      <span
+                        className="font-mono-tabular text-[10px] font-semibold shrink-0"
+                        style={{ color: selectedStation.countryColor }}
+                      >
+                        {selectedStation.elevationM} m
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono-tabular text-[10px] text-slate-300">
+                      <span>
+                        {Math.abs(selectedStation.lat).toFixed(2)}°S,{' '}
+                        {Math.abs(selectedStation.lon).toFixed(2)}°
+                        {selectedStation.lon >= 0 ? 'E' : 'W'}
+                      </span>
+                      <span>·</span>
+                      <span>Est. {selectedStation.foundedYear}</span>
+                      <span>·</span>
+                      <span>{selectedStation.season}</span>
+                      <span>·</span>
+                      <span className={selSun.alt >= 0 ? 'text-amber-300 font-semibold' : 'text-indigo-300'}>
+                        ☉ {selSun.alt.toFixed(1)}° Az {Math.round(selSun.az)}°
+                      </span>
+                    </div>
+
+                    <div className="text-[10px] text-cyan-200/90 leading-snug">
+                      {selectedStation.midnightSunWindow} — {selectedStation.researchFocus}
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onSelectAntarcticaStation?.(selectedStation.id, {
+                            frameCamera: true,
+                            eyeView: false,
+                          })
+                        }
+                        className="py-1 px-2 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/55 text-sky-100 text-[10px] font-semibold cursor-pointer"
+                      >
+                        Focus Station Pin
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onSelectAntarcticaStation?.(selectedStation.id, { eyeView: true })
+                        }
+                        className="py-1 px-2 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/55 text-emerald-100 text-[10px] font-semibold cursor-pointer"
+                      >
+                        Walk 0m · Watch Sky
+                      </button>
+                      {onSetCityPairStart && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onSetCityPairStart({
+                              id: `ant-${selectedStation.id}`,
+                              name: selectedStation.shortName,
+                              lat: selectedStation.lat,
+                              lon: selectedStation.lon,
+                              meta: selectedStation.country,
+                            })
+                          }
+                          className="py-1 px-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600/60 text-slate-200 text-[10px] font-semibold cursor-pointer"
+                        >
+                          Set Path Start
+                        </button>
+                      )}
+                      {onAddCityPairStop && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onAddCityPairStop({
+                              id: `ant-${selectedStation.id}`,
+                              name: selectedStation.shortName,
+                              lat: selectedStation.lat,
+                              lon: selectedStation.lon,
+                              meta: selectedStation.country,
+                            })
+                          }
+                          className="py-1 px-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600/60 text-cyan-200 text-[10px] font-semibold cursor-pointer"
+                        >
+                          + Add to Route
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Scrollable Station Directory */}
+                  <div className="max-h-[168px] overflow-y-auto drawer-scroll space-y-1 pr-0.5">
+                    {filteredStations.map((st) => {
+                      const isSel = selectedStation.id === st.id;
+                      const sAzAlt = azAlt(st.lat, st.lon, aNow.sLat, aNow.sLon);
+                      return (
+                        <button
+                          key={st.id}
+                          type="button"
+                          onClick={() =>
+                            onSelectAntarcticaStation?.(st.id, { frameCamera: true, eyeView: false })
+                          }
+                          className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg border text-left cursor-pointer transition-colors ${
+                            isSel
+                              ? 'bg-cyan-500/20 border-cyan-400 text-slate-100'
+                              : 'bg-slate-900/70 border-slate-700/50 text-slate-200 hover:border-slate-500'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="font-semibold text-[10.5px] truncate">
+                              {st.flag} {st.shortName}
+                            </div>
+                            <div className="text-[9.5px] text-slate-400 truncate">
+                              {st.country} · {st.season} · {st.elevationM} m
+                            </div>
+                          </div>
+                          <div className="text-right font-mono-tabular text-[9.5px] shrink-0">
+                            <div className={sAzAlt.alt >= 0 ? 'text-amber-300 font-semibold' : 'text-indigo-300'}>
+                              ☉ {sAzAlt.alt.toFixed(0)}°
+                            </div>
+                            <div className="text-slate-400">{Math.abs(st.lat).toFixed(1)}°S</div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* ==================== TAB 5: MOVE (STEUERUNGSKUGEL XYZ + D-PAD + ALTITUDE + TRANSFORM) ==================== */}
             {activeTab === 'move' && (

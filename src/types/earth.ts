@@ -41,7 +41,8 @@ export type MagneticPresetId =
   | 'fourPoleDielectric'
   | 'planeOfInertia'
   | 'birkelandHelix'
-  | 'doubleTorusCell';
+  | 'doubleTorusCell'
+  | 'kobayashiOuterRing';
 
 export type HistoricalMapId =
   | 'gleason1892'
@@ -453,7 +454,9 @@ export interface LayerToggles {
   constellations: boolean;
   coffeeCup: boolean;
   secondSunCusp: boolean;
+  kobayashiOuter: boolean;
   polarEclipseBeam: boolean;
+  antarcticaPins: boolean;
   altitudeSlice: boolean;
   faceted: boolean;
   wireframe: boolean;
@@ -676,6 +679,15 @@ export interface EngineSnapshot {
   activePresetLabel: string;
   activeEclipseId: string | null;
   activeDiversionId: string | null;
+  selectedAntarcticaStationId: string | null;
+  selectedKobayashiLandId: number | null;
+  tfeUnionMode: boolean;
+  stripDaylightForStars: boolean;
+  domeHeight: number;
+  domeConvexity: number;
+  domeHotspotBounceCount: number;
+  domeCausticRadiusKm: number;
+  cityPair: CityPairSnapshot;
   layers: LayerToggles;
   ruler: RulerState;
   flight: FlightSnapshot;
@@ -686,4 +698,41 @@ export interface EngineSnapshot {
   disasters: DisasterSnapshot;
   localGround: LocalGroundSnapshot;
   race: RaceSnapshot;
+}
+
+export interface CityPairEndpoint {
+  id: string;
+  name: string;
+  lat: number;
+  lon: number;
+  meta?: string;
+}
+
+export type CityPairFlightCameraMode = 'chase' | 'cockpit' | 'explore';
+
+export interface CityPairFlightState {
+  active: boolean;
+  playing: boolean;
+  paused: boolean;
+  cameraMode: CityPairFlightCameraMode;
+  speedMult: number;
+  progress: number;
+  altitudeKm: number;
+  curLat: number;
+  curLon: number;
+  headingDeg: number;
+  legIndex: number;
+  legLabel: string;
+  totalKm: number;
+  flownKm: number;
+}
+
+export interface CityPairSnapshot {
+  stops: CityPairEndpoint[];
+  from: CityPairEndpoint | null;
+  to: CityPairEndpoint | null;
+  greatCircleKm: number | null;
+  flatDiskKm: number | null;
+  drawOnMapMode: boolean;
+  flight: CityPairFlightState;
 }

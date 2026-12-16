@@ -502,6 +502,246 @@ export const EMERGENCY_DIVERSION_CASES: EmergencyDiversionCase[] = [
     ],
     recommendedViewCenter: { lat: 28, lon: 56 },
   },
+  {
+    id: 'qr725-ord-dme-doh',
+    flightCode: 'QR725',
+    airline: 'Qatar Airways',
+    aircraft: 'Boeing 777-300ER',
+    dateStr: 'Aug 11, 2016',
+    shortTitle: 'QR725 · ORD → DME → DOH',
+    title: 'Qatar Airways QR725 · Chicago → Doha (Diverted to Moscow)',
+    origin: {
+      iata: 'ORD',
+      city: 'Chicago O’Hare',
+      country: 'USA',
+      lat: 41.97,
+      lon: -87.91,
+    },
+    diversionStop: {
+      iata: 'DME',
+      city: 'Moscow Domodedovo',
+      country: 'Russia',
+      lat: 55.41,
+      lon: 37.91,
+      reasonShort: 'In-flight pediatric medical emergency (severe hyperthermia)',
+    },
+    plannedDest: {
+      iata: 'DOH',
+      city: 'Doha Hamad',
+      country: 'Qatar',
+      lat: 25.27,
+      lon: 51.61,
+    },
+    headline: {
+      source: 'Aviation Herald / "16 Emergency Landings" Case Study',
+      authorDate: 'Aug 11, 2016',
+      headlineText:
+        'Qatar Airways Chicago–Doha flight diverts to Moscow for urgent teen medical emergency',
+      subheadlineQuote:
+        'Operating across the North Atlantic and Scandinavia toward the Persian Gulf, crew declared a medical emergency over northern Europe and diverted into Moscow Domodedovo.',
+      summaryFacts: [
+        'One of the signature Northern Hemisphere polar-corridor diversions cited in "16 Emergency Landings".',
+        'Chicago (88°W) to Doha (52°E) spans 140° of longitude across Greenland, Norway, and Western Russia.',
+        'Moscow sits almost directly along both the Globe polar Great Circle and the North-Pole Flat AE Disk chord.',
+      ],
+    },
+    globeExplanation:
+      'Chicago (42°N, 88°W) to Doha (25°N, 52°E) arches over Labrador, southern Greenland, and Scandinavia at ~66°N before tracking southeast over Russia—so Moscow Domodedovo lies near the corridor with minimal detour.',
+    flatPlaneExplanation:
+      'On a North-Pole Flat AE Disk, the straight ruler line between Chicago and Doha cuts through Greenland, Scandinavia, and European Russia right past Moscow.',
+    verdictFlatVsGlobe:
+      'Because both origin and destination sit in northern latitudes separated by 140° of longitude, both the Globe polar Great Circle and Flat AE straight chord track through Western Russia near Moscow—unlike rectangular Mercator wall maps where Moscow looks abnormally far north.',
+    howItHappenedSteps: [
+      'Departure: Qatar Airways QR725 departed Chicago O’Hare northeast-bound over Hudson Bay and Greenland.',
+      'Medical Emergency: Cruising south of Scandinavia, a young passenger developed severe hyperthermia requiring urgent hospital care.',
+      'Moscow Diversion: Pilots turned slightly southeast into Moscow Domodedovo (DME), adding only ~1% to total route distance.',
+    ],
+    keyFacts: [
+      'Polar apex crosses ~66°N between Iceland, Norway, and northwestern Russia.',
+      'Cited in Eddie Alencar’s "16 Emergency Landings" comparison of Mercator vs Azimuthal polar corridors.',
+    ],
+    recommendedViewCenter: { lat: 58, lon: 5 },
+  },
+  {
+    id: 'lh727-pvg-kja-muc',
+    flightCode: 'LH727',
+    airline: 'Lufthansa',
+    aircraft: 'Airbus A340-600',
+    dateStr: 'Aug 15, 2013',
+    shortTitle: 'LH727 · PVG → KJA → MUC',
+    title: 'Lufthansa LH727 · Shanghai → Munich (Diverted to Krasnoyarsk)',
+    origin: {
+      iata: 'PVG',
+      city: 'Shanghai Pudong',
+      country: 'China',
+      lat: 31.14,
+      lon: 121.81,
+    },
+    diversionStop: {
+      iata: 'KJA',
+      city: 'Krasnoyarsk Yemelyanovo',
+      country: 'Russia',
+      lat: 56.17,
+      lon: 92.49,
+      reasonShort: 'Urgent medical emergency involving a child over Siberia',
+    },
+    plannedDest: {
+      iata: 'MUC',
+      city: 'Munich',
+      country: 'Germany',
+      lat: 48.35,
+      lon: 11.79,
+    },
+    headline: {
+      source: 'Aviation Herald / Siberian Times',
+      authorDate: 'Aug 15, 2013',
+      headlineText:
+        'Lufthansa Shanghai–Munich Airbus A340 makes emergency medical landing in Krasnoyarsk, Siberia',
+      subheadlineQuote:
+        'Midway across Central Siberia on the trans-Eurasian great-circle corridor, LH727 descended safely into Yemelyanovo Airport near Krasnoyarsk.',
+      summaryFacts: [
+        'Featured in "16 Emergency Landings" showing why East Asia–Europe jets cross deep northern Siberia (~57°N).',
+        'Krasnoyarsk lies within ~180 km of the direct Shanghai → Munich Great Circle.',
+        'Confusing only on horizontal East–West cylindrical charts that make Mongolia/Siberia appear way out of line.',
+      ],
+    },
+    globeExplanation:
+      'Shanghai (31°N, 122°E) to Munich (48°N, 12°E) tracks northwest across Mongolia and Central Siberia (~57°N) rather than staying at 40°N—placing Krasnoyarsk right underneath the flight corridor.',
+    flatPlaneExplanation:
+      'On a Polar Flat AE Disk, connecting Shanghai to Munich draws an inward chord sweeping through Mongolia and Siberia near 56°N–58°N, passing directly alongside Krasnoyarsk.',
+    verdictFlatVsGlobe:
+      'In the Northern Hemisphere, both Globe Great Circles and Polar AE chords curve poleward between East Asia and Europe—making Central Siberian hubs like Krasnoyarsk and Novosibirsk primary en-route emergency alternates.',
+    howItHappenedSteps: [
+      'Departure: Lufthansa LH727 lifted off from Shanghai heading northwest over Beijing, Mongolia, and Lake Baikal.',
+      'Emergency Descent: Over central Siberia, a child fell critically ill and pilots diverted to Krasnoyarsk Yemelyanovo (KJA).',
+      'Corridor Fit: Rejoining Munich from KJA adds virtually negligible total track distance.',
+    ],
+    keyFacts: [
+      'Krasnoyarsk (KJA) is a standard widebody ETOPS medical & technical diversion hub on China–Europe tracks.',
+      'Shows why northern Great Circles bend poleward across Siberia.',
+    ],
+    recommendedViewCenter: { lat: 52, lon: 74 },
+  },
+  {
+    id: 'pk785-isb-svo-lhr',
+    flightCode: 'PK785',
+    airline: 'PIA · Pakistan Int’l',
+    aircraft: 'Boeing 777-200ER',
+    dateStr: 'Jul 9, 2018',
+    shortTitle: 'PK785 · ISB → SVO → LHR',
+    title: 'PIA PK785 · Islamabad → London (Diverted to Moscow)',
+    origin: {
+      iata: 'ISB',
+      city: 'Islamabad',
+      country: 'Pakistan',
+      lat: 33.55,
+      lon: 72.83,
+    },
+    diversionStop: {
+      iata: 'SVO',
+      city: 'Moscow Sheremetyevo',
+      country: 'Russia',
+      lat: 55.97,
+      lon: 37.41,
+      reasonShort: 'Medical / technical emergency along Eurasian corridor',
+    },
+    plannedDest: {
+      iata: 'LHR',
+      city: 'London Heathrow',
+      country: 'UK',
+      lat: 51.47,
+      lon: -0.45,
+    },
+    headline: {
+      source: 'DAWN / Aviation Herald ("16 Emergency Landings" List)',
+      authorDate: 'Historical Case Reference',
+      headlineText:
+        'Pakistan International Airlines Islamabad–London flight diverts via Moscow',
+      subheadlineQuote:
+        'Crossing Central Asia, the Caspian/Urals steppes, and European Russia, PK785 sits near Moscow mid-corridor between Pakistan and the UK.',
+      summaryFacts: [
+        'Highlighted in "16 Emergency Landings" as a classic South Asia → UK polar/northern-corridor diversion.',
+        'Connecting 33.5°N, 73°E to 51.5°N, 0°W runs northwest over Afghanistan/Central Asia toward Eastern Europe.',
+        'Moscow sits roughly midway longitudinally and slightly north-east of the direct track.',
+      ],
+    },
+    globeExplanation:
+      'From Islamabad (34°N, 73°E) to London (51°N, 0°W), the spherical Great Circle crosses Uzbekistan, Kazakhstan, and European Russia (~54°N), placing Moscow ~400 km off the centerline as a compact medical diversion.',
+    flatPlaneExplanation:
+      'On a North-Pole Flat AE Disk, the inward chord from Islamabad to London passes cleanly north of the Black Sea through Russia just below Moscow.',
+    verdictFlatVsGlobe:
+      'Both projections place Western Russia directly between Islamabad and London, so diverting to Moscow adds less than ~4% to total distance while avoiding high mountain terrain or restricted airspaces.',
+    howItHappenedSteps: [
+      'Departure: PIA PK785 tracked northwest out of Islamabad across Central Asia toward Europe.',
+      'Emergency Diversion: Over Western Russia, pilots elected for a widebody landing at Moscow (SVO).',
+      'Comparison: Both Globe Great Circle and AE Disk track closely across the Russian plain.',
+    ],
+    keyFacts: [
+      'South Asia → UK routes traverse ~50°N–55°N across Eastern Europe.',
+      'Paired with Qatar QR725 and Emirates SFO–DXB in "16 Emergency Landings".',
+    ],
+    recommendedViewCenter: { lat: 49, lon: 36 },
+  },
+  {
+    id: 'cx882-hkg-anc-lax',
+    flightCode: 'CX882',
+    airline: 'Cathay Pacific',
+    aircraft: 'Boeing 777-300ER',
+    dateStr: 'Jul 29, 2015',
+    shortTitle: 'CX882 · HKG → ANC → LAX',
+    title: 'Cathay Pacific CX882 · Hong Kong → Los Angeles (Diverted to Alaska)',
+    origin: {
+      iata: 'HKG',
+      city: 'Hong Kong',
+      country: 'China',
+      lat: 22.31,
+      lon: 113.91,
+    },
+    diversionStop: {
+      iata: 'ANC',
+      city: 'Anchorage / Aleutians',
+      country: 'Alaska, USA',
+      lat: 61.18,
+      lon: -149.99,
+      reasonShort: 'Cabin smoke alert over Aleutian–North Pacific corridor',
+    },
+    plannedDest: {
+      iata: 'LAX',
+      city: 'Los Angeles',
+      country: 'USA',
+      lat: 33.94,
+      lon: -118.41,
+    },
+    headline: {
+      source: 'SCMP / Aviation Herald ("16 Emergency Landings" Pacific Case)',
+      authorDate: 'Jul 29, 2015',
+      headlineText:
+        'Cathay Pacific Hong Kong–Los Angeles 777 diverts to Alaska after cockpit smoke warning',
+      subheadlineQuote:
+        'Similar to China Airlines CI-008, trans-Pacific flights from South China hug Japan, Kamchatka, and the Aleutian Islands where Alaska provides primary emergency runways.',
+      summaryFacts: [
+        'Hong Kong (22°N, 114°E) to Los Angeles (34°N, 118°W) spans 128° across the North Pacific.',
+        'The Great Circle crests around ~54°N south of the Aleutian trench—right next to Shemya & Anchorage.',
+        'Shows why North Pacific ETOPS diversions land in Alaska rather than tropical Hawaii.',
+      ],
+    },
+    globeExplanation:
+      'On a sphere, Hong Kong to Los Angeles climbs sharply past Okinawa, Tokyo, and the Aleutian arc (~54°N), making Anchorage/Adak/Shemya the closest emergency runways mid-Pacific.',
+    flatPlaneExplanation:
+      'On the Flat AE Disk, the straight ruler line between Hong Kong and Los Angeles cuts directly across the Bering Sea and Alaska, putting Anchorage almost squarely on the line.',
+    verdictFlatVsGlobe:
+      'Just like Taipei → LAX (CI-008), Hong Kong → LAX passes near Alaska on BOTH a Globe Great Circle and a Flat AE Disk—which only looks surprising to viewers picturing horizontal Hawaii routes on a flat wall map.',
+    howItHappenedSteps: [
+      'Departure: CX882 departed Hong Kong heading northeast past Japan toward the Bering/Aleutian corridor.',
+      'Diversion Call: An onboard technical/smoke alert mid-Pacific prompted diversion to Alaskan runways (Shemya / Anchorage sector).',
+      'Geometric Alignment: Both Arctic/polar Globe paths and Flat AE chords converge near Alaska.',
+    ],
+    keyFacts: [
+      'Direct HKG → LAX great circle crests near ~54°N south of the Aleutians.',
+      'Anchorage sits dramatically closer to HKG–LAX than Hawaii does.',
+    ],
+    recommendedViewCenter: { lat: 46, lon: -165 },
+  },
 ];
 
 function minDistToPolylineKm(

@@ -9,6 +9,7 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-react';
+import { KOBAYASHI_MAP_REFERENCE } from '../data/kobayashiLands';
 import { DISK_RAD, formatSimUtc, lonLatToPlaneXY, RAD_DEG } from '../engine/astronomy';
 import { EngineSnapshot, FlipAxis } from '../types/earth';
 
@@ -1159,7 +1160,9 @@ export const CompassAndLegend: React.FC<CompassAndLegendProps> = ({
                       ? 'Birkeland Vortex Helix'
                       : snap.magneticPreset === 'doubleTorusCell'
                         ? 'Dual Ferrocell 8-Lobe'
-                        : '4-Magnet 90° Funnel'}
+                        : snap.magneticPreset === 'kobayashiOuterRing'
+                          ? 'Kobayashi Outer 32-Land Ring'
+                          : '4-Magnet 90° Funnel'}
             </div>
             <div className="text-[10.5px] text-cyan-300/90">
               {snap.magneticFlowMode === 'dc' ? 'DC Toroidal' : 'AC Oscillating'} · Dots {snap.magDotScale.toFixed(1)}× · Lines {snap.magLineWidth.toFixed(1)}×
@@ -1229,6 +1232,15 @@ export const CompassAndLegend: React.FC<CompassAndLegendProps> = ({
             <div className="text-[10.5px] text-amber-200/85 pt-0.5 border-t border-slate-700/50">
               Deep darkened night sky &amp; horizon Dämmerung scatter · visible in Walk 0 m &amp; Lighthouse modes
             </div>
+          </div>
+        )}
+        {snap.layers.kobayashiOuter && !snap.globeMode && (
+          <div className="pt-1 mt-1 border-t border-slate-700/55 text-[10px] text-teal-200/90 leading-snug">
+            <span className="font-semibold text-teal-100">{KOBAYASHI_MAP_REFERENCE.shortTitle}</span>
+            {' · '}
+            <span className="text-slate-300">
+              “Was This World Map Made Ten Centuries Ago?” (1907, Honolulu)
+            </span>
           </div>
         )}
             </>
