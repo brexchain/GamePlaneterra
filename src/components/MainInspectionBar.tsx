@@ -741,6 +741,7 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
             {(onSelectCityPair || onSetCityPairStops) && (
               <>
                 <span aria-hidden="true" className="w-px h-3.5 bg-slate-700/80 shrink-0" />
+                {/* Compact mobile button */}
                 <button
                   type="button"
                   title="Draw a custom multi-stop route, add destinations, and fly along the path"
@@ -749,14 +750,14 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
                     setPairOpen((p) => !p);
                     blurOnDone(e);
                   }}
-                  className={`inline-flex items-center gap-1 text-[11px] font-semibold cursor-pointer min-w-0 whitespace-nowrap ${
+                  className={`md:hidden inline-flex items-center gap-1 text-[11px] font-semibold cursor-pointer min-w-0 whitespace-nowrap ${
                     snap.cityPair.stops.length >= 2
                       ? 'text-cyan-200 hover:text-cyan-100'
                       : 'text-slate-300 hover:text-cyan-200'
                   }`}
                 >
                   <ArrowLeftRight className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-                  <span className="truncate max-w-[120px] sm:max-w-[185px]">
+                  <span className="truncate max-w-[110px]">
                     {snap.cityPair.stops.length >= 2
                       ? `${snap.cityPair.stops[0].name} → ${
                           snap.cityPair.stops[snap.cityPair.stops.length - 1].name
@@ -764,6 +765,92 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
                       : 'From → To'}
                   </span>
                 </button>
+
+                {/* Desktop horizontal inline From ↔ To box */}
+                <div className="hidden md:inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg bg-slate-900/85 border border-slate-700/70">
+                  <input
+                    type="text"
+                    aria-label="Origin city (From)"
+                    value={stopQueries[0] ?? ''}
+                    onFocus={() => {
+                      setJumpOpen(false);
+                      setActiveStopIdx(0);
+                      setPairOpen(true);
+                    }}
+                    onChange={(e) => {
+                      setJumpOpen(false);
+                      setActiveStopIdx(0);
+                      setPairOpen(true);
+                      const val = e.target.value;
+                      setStopQueries((prev) => {
+                        const next = prev.length >= 2 ? [...prev] : [val, ''];
+                        next[0] = val;
+                        return next;
+                      });
+                    }}
+                    placeholder="From…"
+                    className="w-[74px] xl:w-[92px] bg-transparent text-[11px] text-emerald-200 placeholder:text-slate-400 focus:outline-none truncate"
+                  />
+                  <button
+                    type="button"
+                    title="Swap From & To / open path drawer"
+                    onClick={(e) => {
+                      setJumpOpen(false);
+                      if (draftStops[0] || draftStops[draftStops.length - 1]) {
+                        const revDraft = [...draftStops].reverse();
+                        const revQueries = [...stopQueries].reverse();
+                        setDraftStops(revDraft);
+                        setStopQueries(revQueries);
+                        applyDraftStops(revDraft);
+                      } else {
+                        setPairOpen((p) => !p);
+                      }
+                      blurOnDone(e);
+                    }}
+                    className="p-0.5 rounded text-cyan-400 hover:text-cyan-200 hover:bg-slate-800 cursor-pointer shrink-0"
+                  >
+                    <ArrowLeftRight className="w-3 h-3" />
+                  </button>
+                  <input
+                    type="text"
+                    aria-label="Destination city (To)"
+                    value={stopQueries[stopQueries.length - 1] ?? ''}
+                    onFocus={() => {
+                      setJumpOpen(false);
+                      setActiveStopIdx(Math.max(1, draftStops.length - 1));
+                      setPairOpen(true);
+                    }}
+                    onChange={(e) => {
+                      const targetIdx = Math.max(1, draftStops.length - 1);
+                      setJumpOpen(false);
+                      setActiveStopIdx(targetIdx);
+                      setPairOpen(true);
+                      const val = e.target.value;
+                      setStopQueries((prev) => {
+                        const next = [...prev];
+                        while (next.length <= targetIdx) next.push('');
+                        next[targetIdx] = val;
+                        return next;
+                      });
+                    }}
+                    placeholder="To…"
+                    className="w-[74px] xl:w-[92px] bg-transparent text-[11px] text-sky-200 placeholder:text-slate-400 focus:outline-none truncate"
+                  />
+                  <button
+                    type="button"
+                    title="More path options, Via stops & Draw on Map"
+                    onClick={(e) => {
+                      setJumpOpen(false);
+                      setPairOpen((p) => !p);
+                      blurOnDone(e);
+                    }}
+                    className={`p-0.5 rounded cursor-pointer shrink-0 ${
+                      pairOpen ? 'text-cyan-300 bg-slate-800' : 'text-slate-400 hover:text-cyan-200'
+                    }`}
+                  >
+                    <ChevronDown className="w-3 h-3" />
+                  </button>
+                </div>
                 {snap.cityPair.drawOnMapMode && onSetCityPairDrawMode && (
                   <button
                     type="button"
@@ -917,7 +1004,7 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
               <div
                 ref={setPairPanelRef}
                 style={pairDragStyle}
-                className={`mt-1.5 w-[min(365px,calc(100vw-20px))] bg-[#0a101d]/96 border border-cyan-400/35 rounded-2xl shadow-2xl overflow-hidden text-xs ${
+                className={`mt-1.5 w-[min(440px,calc(100vw-20px))] bg-[#0a101d]/96 border border-cyan-400/35 rounded-2xl shadow-2xl overflow-hidden text-xs ${
                   pairDragging ? 'ring-1 ring-cyan-400/60' : ''
                 }`}
               >
@@ -960,8 +1047,8 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
                 </div>
 
                 <div className="p-2.5 space-y-2 border-b border-slate-700/60">
-                  <div className="flex items-start gap-1.5">
-                    <div className="flex-1 space-y-1.5 max-h-[156px] overflow-y-auto drawer-scroll pr-0.5">
+                  <div className="flex items-center gap-1.5">
+                    <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-[156px] overflow-y-auto drawer-scroll pr-0.5">
                       {draftStops.map((stop, idx) => {
                         const isFirst = idx === 0;
                         const isLast = idx === draftStops.length - 1;
@@ -983,9 +1070,9 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
                         return (
                           <div
                             key={idx}
-                            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border ${borderClass}`}
+                            className={`flex items-center gap-1.5 px-2 py-1.5 rounded-xl border ${borderClass}`}
                           >
-                            <span className={`text-[10px] font-bold uppercase w-10 shrink-0 ${badgeColor}`}>
+                            <span className={`text-[9.5px] font-bold uppercase w-8 shrink-0 ${badgeColor}`}>
                               {badgeText}
                             </span>
                             <input
@@ -1001,8 +1088,8 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
                                   return next;
                                 });
                               }}
-                              placeholder={stop ? stop.name : `Pick ${badgeText} city…`}
-                              className="w-full bg-transparent text-slate-100 placeholder:text-slate-400 text-xs focus:outline-none min-w-0"
+                              placeholder={stop ? stop.name : `Pick ${badgeText}…`}
+                              className="w-full bg-transparent text-slate-100 placeholder:text-slate-400 text-[11px] focus:outline-none min-w-0"
                             />
                             {(draftStops.length > 2 || stop !== null) && (
                               <button

@@ -108,16 +108,29 @@ import {
   utcYearStartMs,
 } from './astronomy';
 import { createAuroraSystem, AuroraSystem, getAuroraLatRange } from './aurora';
+import {
+  CountryFlagBundle,
+  disposeCountryFlagCache,
+  getCountryFlagBundle,
+} from './antarcticaFlags';
 import { createBathymetryFlowSystem, BathymetryFlowSystem } from './bathymetryFlow';
 import { createConstellationSystem, ConstellationSystem } from './constellations';
 import { createDisasterSystem, DisasterSystem } from './disasters';
 import {
   DEFAULT_DOME_CONVEXITY,
   DEFAULT_DOME_HEIGHT,
+  DEFAULT_FIRMAMENT_SHAPE,
+  DEFAULT_FIRMAMENT_SHELL_THICKNESS,
+  DEFAULT_FIRMAMENT_WATER_IOR,
+  FirmamentShapeMode,
   MAX_DOME_CONVEXITY,
   MAX_DOME_HEIGHT,
+  MAX_SHELL_THICKNESS,
+  MAX_WATER_IOR,
   MIN_DOME_CONVEXITY,
   MIN_DOME_HEIGHT,
+  MIN_SHELL_THICKNESS,
+  MIN_WATER_IOR,
   solveDomeCausticFocus,
 } from './domeRaytracer';
 import { createFlightSystem, createJetMesh, FlightSystem } from './flightRoutes';
@@ -138,6 +151,10 @@ import {
 } from './moonSurface';
 import { createRaceSystem, RaceSystem } from './raceGame';
 import { createSubseaCableSystem, SubseaCableSystem } from './subseaCables';
+import {
+  createWanderingStarsSystem,
+  WanderingStarsSystem,
+} from './wanderingStars';
 import { createWeatherSystem, WeatherSystem } from './weatherClouds';
 import { fetchPointLiveWeather } from './weatherData';
 import { createYachtSystem, YachtSystem } from './yachtRoutes';
@@ -698,8 +715,13 @@ export class EarthEngine {
   private cuspLabelEl: HTMLDivElement;
 
   private kobayashiSystem: KobayashiOuterWorldsSystem;
+  private wanderingStarsSystem: WanderingStarsSystem;
+  private wandererLabelEls: Map<string, HTMLDivElement> = new Map();
   private domeHeight = DEFAULT_DOME_HEIGHT;
   private domeConvexity = DEFAULT_DOME_CONVEXITY;
+  private firmamentShape: FirmamentShapeMode = DEFAULT_FIRMAMENT_SHAPE;
+  private firmamentWaterIor = DEFAULT_FIRMAMENT_WATER_IOR;
+  private firmamentShellThickness = DEFAULT_FIRMAMENT_SHELL_THICKNESS;
   private kobaN1LabelEl: HTMLDivElement;
   private kobaLandsLabelEl: HTMLDivElement;
   private kobaHotspotLabelEl: HTMLDivElement;
@@ -712,6 +734,7 @@ export class EarthEngine {
     ring: THREE.Mesh;
     pos: THREE.Vector3;
     el: HTMLDivElement;
+    lastSel?: boolean;
   }> = [];
 
   // Polar Dielectric Vortex Beam & Globe Umbral Shadow Cone
@@ -876,14 +899,28 @@ export class EarthEngine {
   private labelItems: LabelItem[] = [];
   private selectedAntarcticaStationId: string | null = null;
   private antarcticaPinsGroup: THREE.Group;
+  private antarcticaFlagCache = new Map<string, CountryFlagBundle>();
   private antarcticaPinEntries: Array<{
     station: AntarcticaStation;
     holder: THREE.Group;
+    flagPivot: THREE.Group;
     sphere: THREE.Mesh;
     ring: THREE.Mesh;
     pos: THREE.Vector3;
     el: HTMLDivElement;
+    lastSel?: boolean;
   }> = [];
+  private _antProjVis = new Uint8Array(64);
+  private _antProjX = new Float32Array(64);
+  private _antProjY = new Float32Array(64);
+  private _antProjD = new Float32Array(64);
+  private _antProjSc = new Float32Array(64);
+  private _antOrder: number[] = [];
+  private _antAcceptedX = new Float32Array(64);
+  private _antAcceptedY = new Float32Array(64);
+  private _anaProjVis = [false, false, false, false];
+  private _anaProjX = [0, 0, 0, 0];
+  private _anaProjY = [0, 0, 0, 0];
 
   // State
   private loaded = false;
@@ -950,7 +987,7 @@ export class EarthEngine {
     peakLabels: true,
     cityLabels: true,
     trenchLabels: true,
-    lidarLabels: true,
+    lidarLabels: false,
     geoLabels: true,
     autoCullZoomLabels: true,
     magLines: false,
@@ -971,11 +1008,12 @@ export class EarthEngine {
     sunTrack: true,
     moonTrack: false,
     constellations: false,
+    wanderingStars: true,
     coffeeCup: false,
     secondSunCusp: false,
     kobayashiOuter: true,
     polarEclipseBeam: false,
-    antarcticaPins: false,
+    antarcticaPins: true,
     altitudeSlice: true,
     faceted: false,
     wireframe: true,
@@ -1152,7 +1190,7 @@ export class EarthEngine {
     this.scene.add(hemiLight, keyLight);
 
     this.camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.4, 100000);
-    this.camera.position.set(0, 1250, 1450);
+    this.camera.position.set(0, 538, 1435);
 
     this.renderer.domElement.style.touchAction = 'none';
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
@@ -1256,7 +1294,7 @@ export class EarthEngine {
     this.disk.add(this.rim);
 
     this.water = new THREE.Mesh(
-      new THREE.PlaneGeometry(PLANE_W, PLANE_W, 320, 320),
+      new THREE.PlaneGeometry(PLANE_W, PLANE_W, 128, 128),
       new THREE.ShaderMaterial({
         uniforms: {
           uK: this.uniforms.uK,
@@ -1762,12 +1800,38 @@ export class EarthEngine {
     };
     this.kobaN1LabelEl = mkKobaBadge('N1 Outer-World Ring', '#c4b5fd', 'rgba(167,139,250,0.6)');
     this.kobaLandsLabelEl = mkKobaBadge('Kobayashi Map (Jan 1907) · 32 Outer Lands', '#e2e8f0', 'rgba(125,211,252,0.72)');
-    this.kobaHotspotLabelEl = mkKobaBadge('✦ 2nd Sun Cold Hotspot', '#67e8f9', 'rgba(56,189,248,0.75)');
+    this.kobaHotspotLabelEl = mkKobaBadge('✦ Apparent 2nd Sun · Dome Caustic', '#a5f3fc', 'rgba(34,211,238,0.88)');
+    this.kobaHotspotLabelEl.style.fontWeight = '700';
+    this.kobaHotspotLabelEl.style.boxShadow = '0 0 12px rgba(34,211,238,0.38)';
     this.kobaOuterRingLabelEl = mkKobaBadge('Kobayashi 1907 Outer Ring', '#fde047', 'rgba(250,204,21,0.65)');
     this.kobayashiPinsGroup = new THREE.Group();
     this.kobayashiPinsGroup.visible = false;
     this.disk.add(this.kobayashiPinsGroup);
     this.initKobayashiPins();
+
+    // Wandering Stars (Mercury, Venus, Mars, Jupiter, Saturn) & Celestial Band inside Aqueous Sphere Firmament
+    this.wanderingStarsSystem = createWanderingStarsSystem();
+    this.disk.add(this.wanderingStarsSystem.group);
+    for (const wEntry of this.wanderingStarsSystem.entries) {
+      const t = wEntry.telemetry;
+      const el = document.createElement('div');
+      el.className = 'map-label';
+      el.style.color = '#f8fafc';
+      el.style.borderColor = `#${t.colorHex.toString(16).padStart(6, '0')}`;
+      el.style.background = 'rgba(4, 10, 24, 0.84)';
+      el.style.fontSize = '10px';
+      el.style.pointerEvents = 'auto';
+      el.style.cursor = 'pointer';
+      el.style.display = 'none';
+      el.textContent = `${t.symbol} ${t.name}`;
+      el.addEventListener('pointerdown', (e) => e.stopPropagation());
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.focusWanderingStar(wEntry.id);
+      });
+      this.labelLayer.appendChild(el);
+      this.wandererLabelEls.set(wEntry.id, el);
+    }
 
     // Magnetic system (toroidal flowing polarity dots + rings + CERN LHC engine)
     this.magSystem = createMagneticSystem();
@@ -1786,7 +1850,7 @@ export class EarthEngine {
     this.disk.add(this.auroraSystem.group);
 
     // Sea Depths flowing trench & abyssal basin dots/lines (counter-flowing Red/Blue, White on collision)
-    this.bathymetryFlow = createBathymetryFlowSystem((lon, lat) => this.hAt(lon, lat));
+    this.bathymetryFlow = createBathymetryFlowSystem((lon, lat) => this.hAt(lon, lat), true);
     this.bathymetryFlow.uniforms.uPixelRatio.value = initPixelRatio;
     this.disk.add(this.bathymetryFlow.dots, this.bathymetryFlow.lines);
 
@@ -2297,7 +2361,7 @@ export class EarthEngine {
 
     // Antarctica 3D station pins group
     this.antarcticaPinsGroup = new THREE.Group();
-    this.antarcticaPinsGroup.visible = false;
+    this.antarcticaPinsGroup.visible = true;
     this.disk.add(this.antarcticaPinsGroup);
     this.initAntarcticaPins();
 
@@ -2313,26 +2377,45 @@ export class EarthEngine {
   }
 
   private initAntarcticaPins() {
-    const stalkGeo = new THREE.CylinderGeometry(0.95, 1.35, 14, 10);
-    stalkGeo.translate(0, 7, 0);
-    const sphereGeo = new THREE.SphereGeometry(3.6, 14, 10);
-    const ringGeo = new THREE.RingGeometry(4.6, 7.0, 24);
+    const stalkGeo = new THREE.CylinderGeometry(0.42, 0.65, 16.4, 10);
+    stalkGeo.translate(0, 8.2, 0);
+    const sphereGeo = new THREE.SphereGeometry(2.15, 16, 12);
+    const flagGeo = new THREE.PlaneGeometry(11.4, 7.2, 8, 2);
+    flagGeo.translate(5.95, 12.1, 0);
+    const fPos = flagGeo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < fPos.count; i++) {
+      const fx = fPos.getX(i);
+      const hoistFrac = Math.max(0, Math.min(1, (fx - 0.25) / 11.4));
+      const wave = Math.sin(hoistFrac * Math.PI * 2.1) * 0.72 * Math.min(1, hoistFrac * 2.4);
+      fPos.setZ(i, wave);
+    }
+    flagGeo.computeVertexNormals();
+    const ringGeo = new THREE.RingGeometry(4.2, 6.4, 24);
     ringGeo.rotateX(-Math.PI / 2);
 
     for (const station of ANTARCTICA_STATIONS) {
+      const flagBundle = getCountryFlagBundle(station.country, this.antarcticaFlagCache);
       const holder = new THREE.Group();
       const stalkMat = new THREE.MeshBasicMaterial({
-        color: station.countryHex,
+        color: 0xe2e8f0,
         transparent: true,
-        opacity: 0.88,
+        opacity: 0.92,
       });
       const stalk = new THREE.Mesh(stalkGeo, stalkMat);
 
       const sphereMat = new THREE.MeshBasicMaterial({
-        color: station.countryHex,
+        map: flagBundle.ballTex,
       });
       const sphere = new THREE.Mesh(sphereGeo, sphereMat);
-      sphere.position.y = 15.5;
+      sphere.position.y = 17.5;
+
+      const flagPivot = new THREE.Group();
+      const flagMat = new THREE.MeshBasicMaterial({
+        map: flagBundle.bannerTex,
+        side: THREE.DoubleSide,
+      });
+      const flagMesh = new THREE.Mesh(flagGeo, flagMat);
+      flagPivot.add(flagMesh);
 
       const ringMat = new THREE.MeshBasicMaterial({
         color: station.countryHex,
@@ -2342,14 +2425,27 @@ export class EarthEngine {
         depthWrite: false,
       });
       const ring = new THREE.Mesh(ringGeo, ringMat);
-      ring.position.y = 1.1;
+      ring.position.y = 1.05;
 
-      holder.add(stalk, sphere, ring);
+      holder.add(stalk, flagPivot, sphere, ring);
       this.antarcticaPinsGroup.add(holder);
 
       const el = document.createElement('div');
       el.className = 'map-label';
-      el.textContent = `${station.flag} ${station.shortName}`;
+      const flagImg = document.createElement('img');
+      flagImg.src = flagBundle.dataUrl;
+      flagImg.alt = station.country;
+      flagImg.style.width = '14px';
+      flagImg.style.height = '9px';
+      flagImg.style.objectFit = 'cover';
+      flagImg.style.borderRadius = '1.5px';
+      flagImg.style.border = '1px solid rgba(255,255,255,0.35)';
+      flagImg.style.display = 'inline-block';
+      flagImg.style.verticalAlign = '-1px';
+      flagImg.style.marginRight = '4px';
+      const nameSpan = document.createElement('span');
+      nameSpan.textContent = station.shortName;
+      el.append(flagImg, nameSpan);
       el.style.borderColor = station.countryColor;
       el.style.color = '#f8fafc';
       el.style.background = 'rgba(7, 13, 27, 0.88)';
@@ -2368,6 +2464,7 @@ export class EarthEngine {
       this.antarcticaPinEntries.push({
         station,
         holder,
+        flagPivot,
         sphere,
         ring,
         pos: new THREE.Vector3(),
@@ -3292,7 +3389,7 @@ export class EarthEngine {
   private async bootstrap() {
     try {
       await this.fetchMerc();
-      this.buildTerrain(1024);
+      this.buildTerrain(512);
       this.loaded = true;
       this.layers.weatherClouds = false;
       this.weatherSystem.setVisible(false);
@@ -3311,6 +3408,7 @@ export class EarthEngine {
       this.layers.dayNight = true;
       this.layers.secondSunCusp = false;
       this.layers.kobayashiOuter = true;
+      this.layers.antarcticaPins = true;
       this.layers.magLines = false;
       this.layers.magDots = false;
       this.layers.magRings = false;
@@ -3330,14 +3428,29 @@ export class EarthEngine {
       this.setObserver(sunLonNow, obsLatNow, null, 'Live Subsolar Point');
       this.activePresetLabel = 'Kobayashi Map (Jan 1907) · 32 Outer Lands';
 
-      // Elevated overview camera oriented around today's live Sun & framing the entire Kobayashi 1907 32-land outer ice ring
-      const camLonRad = normLon(sunLonNow - 22) * RAD_DEG;
-      const camPt = new THREE.Vector3(
-        -3360 * Math.sin(camLonRad),
-        2440,
-        -3360 * Math.cos(camLonRad)
+      // Default load framing: live current time with Sun centered in foreground,
+      // Altitude ~10,770 km, Pitch -27°, Target ~16.56° N (Heading ~0° N looking North across Sun/Analemma)
+      const viewAspect = Math.max(
+        0.55,
+        (window.innerWidth || 1280) / Math.max(1, window.innerHeight || 720)
       );
-      const tgtPt = new THREE.Vector3(0, 25, 0);
+      const zoomScale = viewAspect < 1.0 ? 1 + (1.0 - viewAspect) * 0.55 : 1.0;
+      const focusLon = normLon(sunLonNow - 18.5);
+      const focusLonRad = focusLon * RAD_DEG;
+      const tgtHoriz = ((90 - 16.56) / 180) * DISK_RAD;
+      const tgtPt = new THREE.Vector3(
+        tgtHoriz * Math.sin(focusLonRad),
+        15,
+        tgtHoriz * Math.cos(focusLonRad)
+      );
+      const camPt = new THREE.Vector3(
+        1435 * Math.sin(focusLonRad),
+        538,
+        1435 * Math.cos(focusLonRad)
+      );
+      if (zoomScale > 1.0) {
+        camPt.sub(tgtPt).multiplyScalar(zoomScale).add(tgtPt);
+      }
       this.camera.position.copy(camPt);
       this.camera.up.set(0, 1, 0);
       this.controls.target.copy(tgtPt);
@@ -3370,7 +3483,7 @@ export class EarthEngine {
 
     const cv = document.createElement('canvas');
     cv.width = cv.height = MERC_W;
-    const cx = cv.getContext('2d', { willReadFrequently: true })!;
+    const cx = cv.getContext('2d')!;
     const hosts = [
       'https://s3.amazonaws.com/elevation-tiles-prod',
       'https://elevation-tiles-prod.s3.amazonaws.com',
@@ -3378,9 +3491,11 @@ export class EarthEngine {
     const q: Array<[number, number]> = [];
     let done = 0;
     const n = 2 ** TILE_Z;
+    const totalTiles = n * n;
     for (let x = 0; x < n; x++) {
       for (let y = 0; y < n; y++) q.push([x, y]);
     }
+    let lastProgressEmitMs = 0;
 
     const fetchTile = async (x: number, y: number) => {
       let lastErr: unknown;
@@ -3397,8 +3512,12 @@ export class EarthEngine {
           cx.drawImage(bmp, x * 256, y * 256);
           bmp.close();
           done++;
-          this.loadingText = `Loading global elevation + bathymetry tiles… ${done}/${n * n}`;
-          this.emitSnapshot();
+          this.loadingText = `Loading global elevation + bathymetry tiles… ${done}/${totalTiles}`;
+          const nowMs = performance.now();
+          if (done === totalTiles || nowMs - lastProgressEmitMs >= 200) {
+            lastProgressEmitMs = nowMs;
+            this.emitSnapshot();
+          }
           return;
         } catch (e) {
           lastErr = e;
@@ -3409,7 +3528,7 @@ export class EarthEngine {
     };
 
     await Promise.all(
-      Array.from({ length: 8 }, async () => {
+      Array.from({ length: 12 }, async () => {
         let t: [number, number] | undefined;
         while ((t = q.pop())) {
           await fetchTile(t[0], t[1]);
@@ -3436,7 +3555,8 @@ export class EarthEngine {
   }
 
   private mSample(lon: number, lat: number): number {
-    if (!this.merc) return 0;
+    const merc = this.merc;
+    if (!merc) return 0;
     const s = Math.sin(lat * RAD_DEG);
     const fx = ((lon + 180) / 360) * MERC_W - 0.5;
     const fy = (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * MERC_W - 0.5;
@@ -3446,47 +3566,77 @@ export class EarthEngine {
     const ty = Math.max(0, Math.min(1, fy - y0));
     const xa = ((x0 % MERC_W) + MERC_W) % MERC_W;
     const xb = (xa + 1) % MERC_W;
-    const g = (x: number, y: number) => this.merc![y * MERC_W + x];
+    const row0 = y0 * MERC_W;
+    const row1 = row0 + MERC_W;
     return (
-      (g(xa, y0) * (1 - tx) + g(xb, y0) * tx) * (1 - ty) +
-      (g(xa, y0 + 1) * (1 - tx) + g(xb, y0 + 1) * tx) * ty
+      (merc[row0 + xa] * (1 - tx) + merc[row0 + xb] * tx) * (1 - ty) +
+      (merc[row1 + xa] * (1 - tx) + merc[row1 + xb] * tx) * ty
     );
   }
 
   private buildHeights(n: number) {
     this.N = n;
-    this.H = new Float32Array(n * n);
+    const H = new Float32Array(n * n);
+    this.H = H;
+    const merc = this.merc;
     let mn = 1e9;
     let mx = -1e9;
-    const o = (0.25 * 2) / (n - 1);
+    const invNm1 = 2 / (n - 1);
+    const fourPi = 4 * Math.PI;
+    const avN = this.avN;
+    const avS = this.avS;
 
-    const sampleOne = (x: number, y: number) => {
-      const r = Math.hypot(x, y);
-      if (r > 1) return 0;
+    const sampleOne = (x: number, y: number): number => {
+      const rSq = x * x + y * y;
+      if (rSq > 1) return 0;
+      const r = Math.sqrt(rSq);
       const lat = 90 - 180 * r;
       const lon = Math.atan2(x, -y) / RAD_DEG;
-      const c = Math.max(-83, Math.min(83, lat));
-      let v = this.mSample(lon, c);
-      if (Math.abs(lat) > 83) {
+      const c = lat < -83 ? -83 : lat > 83 ? 83 : lat;
+      let v = 0;
+      if (merc) {
+        const s = Math.sin(c * RAD_DEG);
+        const fx = ((lon + 180) / 360) * MERC_W - 0.5;
+        const fy = (0.5 - Math.log((1 + s) / (1 - s)) / fourPi) * MERC_W - 0.5;
+        const x0 = Math.floor(fx);
+        const fyFloor = Math.floor(fy);
+        const y0 = fyFloor < 0 ? 0 : fyFloor > MERC_W - 2 ? MERC_W - 2 : fyFloor;
+        const tx = fx - x0;
+        const tyRaw = fy - y0;
+        const ty = tyRaw < 0 ? 0 : tyRaw > 1 ? 1 : tyRaw;
+        const xa = ((x0 % MERC_W) + MERC_W) % MERC_W;
+        const xb = (xa + 1) % MERC_W;
+        const row0 = y0 * MERC_W;
+        const row1 = row0 + MERC_W;
+        v =
+          (merc[row0 + xa] * (1 - tx) + merc[row0 + xb] * tx) * (1 - ty) +
+          (merc[row1 + xa] * (1 - tx) + merc[row1 + xb] * tx) * ty;
+      }
+      if (lat > 83 || lat < -83) {
         const w = (Math.abs(lat) - 83) / 7;
-        const a = lat > 0 ? this.avN : this.avS;
+        const a = lat > 0 ? avN : avS;
         v = v * (1 - w) + a * w;
       }
       return v;
     };
 
+    const useSupersample = n > 768;
+    const o = 0.25 * invNm1;
+
     for (let j = 0; j < n; j++) {
+      const y = j * invNm1 - 1;
+      const rowBase = j * n;
       for (let i = 0; i < n; i++) {
-        const x = (i / (n - 1)) * 2 - 1;
-        const y = (j / (n - 1)) * 2 - 1;
-        const v =
-          (sampleOne(x - o, y - o) +
-            sampleOne(x + o, y - o) +
-            sampleOne(x - o, y + o) +
-            sampleOne(x + o, y + o)) /
-          4;
-        this.H[j * n + i] = v;
-        if (Math.hypot(x, y) <= 1) {
+        const x = i * invNm1 - 1;
+        const v = useSupersample
+          ? (sampleOne(x - o, y - o) +
+              sampleOne(x + o, y - o) +
+              sampleOne(x - o, y + o) +
+              sampleOne(x + o, y + o)) *
+            0.25
+          : sampleOne(x, y);
+        H[rowBase + i] = v;
+        if (x * x + y * y <= 1) {
           if (v < mn) mn = v;
           if (v > mx) mx = v;
         }
@@ -3560,23 +3710,27 @@ export class EarthEngine {
 
     const geo = new THREE.PlaneGeometry(PLANE_W, PLANE_W, this.N - 1, this.N - 1);
 
-    // Build disk-clipped wireframe index buffer using precomputed vertex mask to avoid per-triangle hypot calls
+    // Build disk-clipped wireframe index buffer using direct TypedArray access
     const srcPos = geo.attributes.position as THREE.BufferAttribute;
+    const srcPosArr = srcPos.array as Float32Array;
     const vertCount = srcPos.count;
     const inDiskMask = new Uint8Array(vertCount);
     const maxRSq = (DISK_RAD * 1.001) * (DISK_RAD * 1.001);
     for (let v = 0; v < vertCount; v++) {
-      const vx = srcPos.getX(v);
-      const vy = srcPos.getY(v);
+      const pOff = v * 3;
+      const vx = srcPosArr[pOff];
+      const vy = srcPosArr[pOff + 1];
       if (vx * vx + vy * vy <= maxRSq) inDiskMask[v] = 1;
     }
     const srcIdx = geo.getIndex()!;
-    const wireIdx = new Uint32Array(srcIdx.count);
+    const srcIdxArr = srcIdx.array as Uint16Array | Uint32Array;
+    const srcIdxLen = srcIdxArr.length;
+    const wireIdx = new Uint32Array(srcIdxLen);
     let wi = 0;
-    for (let k = 0; k < srcIdx.count; k += 3) {
-      const ia = srcIdx.getX(k);
-      const ib = srcIdx.getX(k + 1);
-      const ic = srcIdx.getX(k + 2);
+    for (let k = 0; k < srcIdxLen; k += 3) {
+      const ia = srcIdxArr[k];
+      const ib = srcIdxArr[k + 1];
+      const ic = srcIdxArr[k + 2];
       if (inDiskMask[ia] && inDiskMask[ib] && inDiskMask[ic]) {
         wireIdx[wi++] = ia;
         wireIdx[wi++] = ib;
@@ -6785,15 +6939,13 @@ export class EarthEngine {
     let targetN = this.N;
 
     if (this.isSoftwareGl) {
-      targetN = effDist < 900 ? 768 : 512;
+      targetN = 512;
     } else {
-      // Cap dynamic auto-LOD at 1024 to prevent multi-second CPU/GPU rebuild stalls during live zoom/pan;
-      // users can still explicitly select 1536 or 2048 via manual Mesh Detail if desired.
-      const desired = effDist < 950 ? 1024 : 768;
+      const desired = effDist < 550 ? 768 : 512;
       if (force || this.N < 512) {
         targetN = desired;
       } else if (desired !== this.N) {
-        const ok = (desired === 1024 && effDist < 850) || (desired === 768 && effDist >= 1060);
+        const ok = (desired === 768 && effDist < 480) || (desired === 512 && effDist >= 720);
         if (ok) targetN = desired;
       }
     }
@@ -8775,6 +8927,10 @@ export class EarthEngine {
       this.layers.sunMoon = true;
       this.layers.dayNight = true;
       this.layers.sunTrack = true;
+      this.layers.secondSunCusp = true;
+      this.layers.kobayashiOuter = true;
+      this.layers.antarcticaPins = true;
+      this.selectedAntarcticaStationId = 'union-glacier';
       this.uniforms.uDN.value = 1;
       this.anaMode = false;
       this.moonAnaMode = false;
@@ -8810,8 +8966,8 @@ export class EarthEngine {
           };
         } else {
           this.goal = {
-            pos: m.clone().addScaledVector(out, -230).addScaledVector(east, 155).add(new THREE.Vector3(0, 260, 0)),
-            tgt: m.clone().addScaledVector(out, -95).add(new THREE.Vector3(0, 32, 0)),
+            pos: m.clone().addScaledVector(out, -310).addScaledVector(east, 185).add(new THREE.Vector3(0, 290, 0)),
+            tgt: m.clone().addScaledVector(out, 160).add(new THREE.Vector3(0, 24, 0)),
             n: 0,
           };
         }
@@ -8831,7 +8987,13 @@ export class EarthEngine {
     this.emitSnapshot();
   }
 
-  public setDomeParams(opts: { height?: number; convexity?: number }) {
+  public setDomeParams(opts: {
+    height?: number;
+    convexity?: number;
+    shape?: FirmamentShapeMode;
+    waterIor?: number;
+    shellThickness?: number;
+  }) {
     if (typeof opts.height === 'number' && Number.isFinite(opts.height)) {
       this.domeHeight = THREE.MathUtils.clamp(opts.height, MIN_DOME_HEIGHT, MAX_DOME_HEIGHT);
     }
@@ -8842,7 +9004,46 @@ export class EarthEngine {
         MAX_DOME_CONVEXITY
       );
     }
+    if (opts.shape === 'waterSphere' || opts.shape === 'upperCap') {
+      this.firmamentShape = opts.shape;
+    }
+    if (typeof opts.waterIor === 'number' && Number.isFinite(opts.waterIor)) {
+      this.firmamentWaterIor = THREE.MathUtils.clamp(
+        opts.waterIor,
+        MIN_WATER_IOR,
+        MAX_WATER_IOR
+      );
+    }
+    if (typeof opts.shellThickness === 'number' && Number.isFinite(opts.shellThickness)) {
+      this.firmamentShellThickness = THREE.MathUtils.clamp(
+        opts.shellThickness,
+        MIN_SHELL_THICKNESS,
+        MAX_SHELL_THICKNESS
+      );
+    }
     this.tfeShadowCacheKey = '';
+    this.emitSnapshot();
+  }
+
+  public focusWanderingStar(id: string) {
+    const entry = this.wanderingStarsSystem.entries.find((e) => e.id === id);
+    if (!entry) return;
+    this.layers.wanderingStars = true;
+    this.layers.kobayashiOuter = true;
+    if (this.eyeView) {
+      const dv = this.skyDir(entry.telemetry.obsAzDeg, Math.max(-18, entry.telemetry.obsAltDeg));
+      this.yaw = Math.atan2(-dv.x, -dv.z);
+      this.pitch = Math.asin(Math.max(-0.95, Math.min(0.95, dv.y)));
+      this.activePresetLabel = `Sky Sightline · ${entry.telemetry.symbol} ${entry.telemetry.name}`;
+      this.emitSnapshot();
+      return;
+    }
+    const wp = entry.worldPos.clone().applyMatrix4(this.disk.matrixWorld);
+    const radialDir = wp.clone().normalize();
+    const camPos = wp.clone().addScaledVector(radialDir, 1180).add(new THREE.Vector3(0, 320, 0));
+    const tgtPos = wp.clone().multiplyScalar(0.55);
+    this.goal = { pos: camPos, tgt: tgtPos, n: 0 };
+    this.activePresetLabel = `Firmament Shell · ${entry.telemetry.symbol} ${entry.telemetry.name}`;
     this.emitSnapshot();
   }
 
@@ -9488,6 +9689,10 @@ export class EarthEngine {
         this.layers.sunMoon = true;
         this.layers.dayNight = true;
         this.layers.sunTrack = true;
+        this.layers.secondSunCusp = true;
+        this.layers.kobayashiOuter = true;
+        this.layers.antarcticaPins = true;
+        this.selectedAntarcticaStationId = 'union-glacier';
         this.uniforms.uDN.value = 1;
         this.simT = TFE_EVENT_UTC_MS;
         this.anaMode = false;
@@ -9501,8 +9706,8 @@ export class EarthEngine {
           const u = new V(m.x / rLen, 0, m.z / rLen);
           const east = new V(m.z / rLen, 0, -m.x / rLen);
           this.goal = {
-            pos: m.clone().addScaledVector(u, -230).addScaledVector(east, 155).add(new V(0, 260, 0)),
-            tgt: m.clone().addScaledVector(u, -95).add(new V(0, 32, 0)),
+            pos: m.clone().addScaledVector(u, -310).addScaledVector(east, 185).add(new V(0, 290, 0)),
+            tgt: m.clone().addScaledVector(u, 160).add(new V(0, 24, 0)),
             n: 0,
           };
           this.activePresetLabel = 'Union Glacier TFE Dec 14 Anniversary';
@@ -10285,8 +10490,13 @@ export class EarthEngine {
       this.controls.maxPolarAngle =
         this.gm > 0.5
           ? Math.PI * 0.96
-          : !undersidePre && this.analemmaTiltUnlocked && this.controls.target.y > 40
-            ? Math.PI * 0.96
+          : !undersidePre &&
+              (this.analemmaTiltUnlocked ||
+                (this.layers.kobayashiOuter &&
+                  this.firmamentShape === 'waterSphere' &&
+                  !this.eyeView &&
+                  curCamDist > 900))
+            ? Math.PI * 0.95
             : Math.PI * 0.488;
       this.controls.minDistance = 8;
       this.controls.maxDistance = 90000;
@@ -11266,9 +11476,9 @@ export class EarthEngine {
       const showSM =
         (this.layers.sunMoon && !isMagOnly) ||
         (isMagOnly && this.layers.polarEclipseBeam);
-      this.smGroup.forEach((o) => {
-        o.visible = showSM;
-      });
+      for (let i = 0; i < this.smGroup.length; i++) {
+        this.smGroup[i].visible = showSM;
+      }
       if (raceActive && this.raceSystem.getSnapshot().cameraMode === 'moon') {
         this.moon.visible = true;
       }
@@ -11389,26 +11599,58 @@ export class EarthEngine {
 
         const tropicNow = computeAnalemmaTropicState(this.simT, a.sLat);
         this.celestialPivot.updateMatrixWorld();
-        for (const km of this.anaKeyMeta) {
+        const showAnaMetaByZoom = curCamDist <= 2200 || this.anaMode;
+        const anaHudMinY = 102;
+        const anaHudMaxY = window.innerHeight - 58;
+        for (let ki = 0; ki < this.anaKeyMeta.length; ki++) {
+          const km = this.anaKeyMeta[ki];
+          const isFlashing =
+            tropicNow.flashKind === km.kind &&
+            (km.kind !== 'equinox' || tropicNow.phaseLabel.includes(km.dateStr));
+          if (!showAnaMetaByZoom && !isFlashing) {
+            this._anaProjVis[ki] = false;
+            continue;
+          }
           this._v3.copy(km.pos).applyMatrix4(this.celestialPivot.matrixWorld);
           this._v3.project(this.camera);
-          const inV = this._v3.z < 1 && Math.abs(this._v3.x) < 1.02 && Math.abs(this._v3.y) < 1.02;
-          km.el.style.display = inV && this.gm < 0.001 ? 'block' : 'none';
-          if (inV) {
-            const isFlashing =
-              tropicNow.flashKind === km.kind &&
-              (km.kind !== 'equinox' || tropicNow.phaseLabel.includes(km.dateStr));
-            km.el.textContent = isFlashing ? `✦ ${km.label} ✦` : km.label;
-            km.el.style.backgroundColor = isFlashing ? 'rgba(245,158,11,0.9)' : 'rgba(6,11,22,0.78)';
-            km.el.style.color = isFlashing ? '#020617' : km.kind === 'cancer' ? '#fdba74' : km.kind === 'capricorn' ? '#93c5fd' : '#67e8f9';
-            km.el.style.padding = isFlashing ? '2px 7px' : '1px 5px';
-            km.el.style.borderRadius = '6px';
-            km.el.style.border = isFlashing ? '1px solid #fef08a' : '1px solid rgba(148,163,184,0.35)';
-            const sc = isFlashing ? 1.02 + 0.06 * Math.sin(timeSec * 7.5) : 0.85;
-            km.el.style.transform = `translate(${(this._v3.x * 0.5 + 0.5) * window.innerWidth}px,${
-              (-this._v3.y * 0.5 + 0.5) * window.innerHeight
-            }px) translate(-50%,-100%) scale(${sc})`;
+          const px = (this._v3.x * 0.5 + 0.5) * window.innerWidth;
+          const py = (-this._v3.y * 0.5 + 0.5) * window.innerHeight;
+          const inV =
+            this.gm < 0.001 &&
+            this._v3.z < 1 &&
+            Math.abs(this._v3.x) < 1.02 &&
+            Math.abs(this._v3.y) < 1.02 &&
+            py >= anaHudMinY &&
+            py <= anaHudMaxY;
+          this._anaProjVis[ki] = inV;
+          this._anaProjX[ki] = px;
+          this._anaProjY[ki] = py;
+        }
+        const eqOverlap =
+          this._anaProjVis[1] &&
+          this._anaProjVis[3] &&
+          Math.hypot(this._anaProjX[1] - this._anaProjX[3], this._anaProjY[1] - this._anaProjY[3]) < 120;
+        for (let ki = 0; ki < this.anaKeyMeta.length; ki++) {
+          const km = this.anaKeyMeta[ki];
+          const inV = this._anaProjVis[ki];
+          km.el.style.display = inV ? 'block' : 'none';
+          if (!inV) continue;
+          const isFlashing =
+            tropicNow.flashKind === km.kind &&
+            (km.kind !== 'equinox' || tropicNow.phaseLabel.includes(km.dateStr));
+          km.el.textContent = isFlashing ? `✦ ${km.label} ✦` : km.label;
+          km.el.style.backgroundColor = isFlashing ? 'rgba(245,158,11,0.9)' : 'rgba(6,11,22,0.78)';
+          km.el.style.color = isFlashing ? '#020617' : km.kind === 'cancer' ? '#fdba74' : km.kind === 'capricorn' ? '#93c5fd' : '#67e8f9';
+          km.el.style.padding = isFlashing ? '2px 7px' : '1px 5px';
+          km.el.style.borderRadius = '6px';
+          km.el.style.border = isFlashing ? '1px solid #fef08a' : '1px solid rgba(148,163,184,0.35)';
+          const sc = isFlashing ? 1.02 + 0.06 * Math.sin(timeSec * 7.5) : 0.85;
+          let xAnc = '-50%';
+          if (eqOverlap && (ki === 1 || ki === 3)) {
+            const leftIsVernal = this._anaProjX[1] <= this._anaProjX[3];
+            xAnc = (ki === 1 ? leftIsVernal : !leftIsVernal) ? '-106%' : '6%';
           }
+          km.el.style.transform = `translate(${this._anaProjX[ki].toFixed(1)}px,${this._anaProjY[ki].toFixed(1)}px) translate(${xAnc},-100%) scale(${sc})`;
         }
       } else {
         for (const km of this.anaKeyMeta) {
@@ -11512,9 +11754,9 @@ export class EarthEngine {
             .addScaledVector(eLoc, -Math.sin(azRad))
             .normalize();
           const shadowRight = this._v3f.crossVectors(surfN, shadowDir).normalize();
-          const shBasis = new THREE.Matrix4().makeBasis(shadowRight, surfN, shadowDir);
+          this._npcM4.makeBasis(shadowRight, surfN, shadowDir);
           this.npcShadowGroup.position.copy(shadowAnchor);
-          this.npcShadowGroup.quaternion.setFromRotationMatrix(shBasis);
+          this.npcShadowGroup.quaternion.setFromRotationMatrix(this._npcM4);
           const lenScale = THREE.MathUtils.clamp(vitInfo.obsShadowRatio, 0.05, 7.5);
           this.npcShadowGroup.scale.set(lScale, lScale, lScale * lenScale);
           this.npcShadowMat.color.setHex(vitInfo.vitDActive ? 0x062c22 : 0x1e1b2e);
@@ -11578,7 +11820,10 @@ export class EarthEngine {
           this.simT,
           a,
           this.domeHeight,
-          this.domeConvexity
+          this.domeConvexity,
+          this.firmamentShape,
+          this.firmamentWaterIor,
+          this.firmamentShellThickness
         );
         const obsAzRad = telem.obsSunAz * RAD_DEG;
         const obsAltRad = Math.max(0, telem.obsSunAlt) * RAD_DEG;
@@ -11643,7 +11888,7 @@ export class EarthEngine {
         secShAttr.setXYZ(1, -secShLen * Math.sin(secAzRad), 0.48, secShLen * Math.cos(secAzRad));
         secShAttr.needsUpdate = true;
 
-        const shKey = `${a.sLat.toFixed(2)}_${Math.round(this.domeHeight)}_${this.domeConvexity.toFixed(2)}`;
+        const shKey = `${this.firmamentShape}_${a.sLat.toFixed(2)}_${Math.round(this.domeHeight)}_${this.domeConvexity.toFixed(2)}_${this.firmamentWaterIor.toFixed(3)}_${Math.round(this.firmamentShellThickness)}`;
         if (shKey !== this.tfeShadowCacheKey) {
           this.tfeShadowCacheKey = shKey;
           const obsLoopAttr = this.tfeObsShadowLoop.geometry.attributes.position as THREE.BufferAttribute;
@@ -11691,7 +11936,11 @@ export class EarthEngine {
               sunP.y,
               sunP.z,
               this.domeHeight,
-              this.domeConvexity
+              this.domeConvexity,
+              undefined,
+              this.firmamentShape,
+              this.firmamentWaterIor,
+              this.firmamentShellThickness
             );
             const hSight = computeFlatDiskSightline(
               UNION_GLACIER_LAT,
@@ -11971,6 +12220,15 @@ export class EarthEngine {
           vis = vis && isMagOnly && this.gm < 0.001;
         else vis = vis && (this.layers.geoLabels || raceActive) && !this.eyeView;
 
+        if (
+          vis &&
+          this.layers.antarcticaPins &&
+          !underside &&
+          (it.entry.id.startsWith('city:Antarctica:') || it.entry.name === 'Union Glacier Camp')
+        ) {
+          vis = false;
+        }
+
         if (this.gm > 0.5 && vis) {
           const nr = this._v3d.copy(worldPos).normalize();
           const toCam = this._v3c.copy(this.camera.position).sub(worldPos);
@@ -11981,10 +12239,17 @@ export class EarthEngine {
         const isPointType = tp === 'city' || tp === 'pk' || tp === 'tr' || tp === 'lidar';
         let geoKm = 0;
 
-        if (vis && isPointType) {
-          if (this.layers.autoCullZoomLabels && (tp === 'city' || tp === 'pk') && orbitCamDist > 360) {
-            vis = false;
-          } else {
+        if (vis && (isPointType || tp === 'geo')) {
+          if (this.layers.autoCullZoomLabels) {
+            if ((tp === 'city' || tp === 'pk') && orbitCamDist > 360) {
+              vis = false;
+            } else if (tp === 'lidar' && orbitCamDist > (this.mode === 'lidarXray' ? 1600 : 850)) {
+              vis = false;
+            } else if (tp === 'geo' && orbitCamDist > 1650 && !raceActive) {
+              vis = false;
+            }
+          }
+          if (vis && isPointType) {
             geoKm = haversineKm(focusLat, focusLon, it.entry.lat, it.entry.lon);
             if (this.eyeView) {
               if (geoKm > 1000 || dd < 8) vis = false;
@@ -12305,8 +12570,69 @@ export class EarthEngine {
         showCausticRays: this.layers.secondSunCusp,
         domeHeight: this.domeHeight,
         domeConvexity: this.domeConvexity,
+        firmamentShape: this.firmamentShape,
+        waterIor: this.firmamentWaterIor,
+        shellThickness: this.firmamentShellThickness,
         selectedLandId: this.selectedKobayashiLandId,
       });
+
+      // Update Keplerian Wandering Stars (Mercury, Venus, Mars, Jupiter, Saturn) inside Aqueous Firmament
+      const gObsW = this.obsGeo();
+      const showWanderers =
+        this.layers.wanderingStars &&
+        showKobayashi &&
+        !this.localGroundState.active;
+      this.wanderingStarsSystem.update({
+        visible: showWanderers,
+        simTimeMs: this.simT,
+        timeSec,
+        domeHeight: this.domeHeight,
+        domeConvexity: this.domeConvexity,
+        shellThickness: this.firmamentShellThickness,
+        firmamentShape: this.firmamentShape,
+        obsLat: gObsW.lat,
+        obsLon: gObsW.lon,
+      });
+      const showWandererBadges =
+        showWanderers &&
+        (orbitCamDist >= 2450 ||
+          this.layers.constellations ||
+          this.layers.secondSunCusp ||
+          showTfe ||
+          this.stripDaylightForStars ||
+          this.eyeView);
+      if (showWandererBadges) {
+        this.disk.updateMatrixWorld();
+        for (const wEntry of this.wanderingStarsSystem.entries) {
+          const el = this.wandererLabelEls.get(wEntry.id);
+          if (!el) continue;
+          const wt = wEntry.telemetry;
+          const nextText = wt.isRetrograde ? `${wt.symbol} ${wt.name} ℞` : `${wt.symbol} ${wt.name}`;
+          if (el.textContent !== nextText) el.textContent = nextText;
+          this._v3.copy(wEntry.worldPos).applyMatrix4(this.disk.matrixWorld);
+          const worldP = this._v3b.copy(this._v3);
+          this._v3.project(this.camera);
+          const vis =
+            this._v3.z < 1 &&
+            Math.abs(this._v3.x) < 1.03 &&
+            Math.abs(this._v3.y) < 1.03;
+          const dd = vis ? this.camera.position.distanceTo(worldP) : 0;
+          const sc = vis ? Math.max(0.7, Math.min(0.95, Math.pow(1800 / Math.max(dd, 500), 0.25))) : 0.85;
+          this.syncLabelDom(
+            el,
+            vis,
+            (this._v3.x * 0.5 + 0.5) * winW,
+            (-this._v3.y * 0.5 + 0.5) * winH,
+            'translate(-50%,-155%)',
+            sc,
+            '18'
+          );
+        }
+      } else {
+        for (const el of this.wandererLabelEls.values()) {
+          this.syncLabelDom(el, false, 0, 0, 'translate(-50%,-155%)', 0.85, '');
+        }
+      }
 
       // Update 3D Antarctica Research Station Pins & Clickable Badges
       const showAntPins =
@@ -12319,7 +12645,16 @@ export class EarthEngine {
       if (showAntPins) {
         this.disk.updateMatrixWorld();
         const showBadges = !this.eyeView;
-        for (const entry of this.antarcticaPinEntries) {
+        const detailZoomT = THREE.MathUtils.clamp((1150 - orbitCamDist) / 700, 0, 1);
+        const antCount = this.antarcticaPinEntries.length;
+        const hudMinY = 102;
+        const hudMaxY = winH - 58;
+        if (this._antOrder.length !== antCount) {
+          this._antOrder.length = antCount;
+          for (let i = 0; i < antCount; i++) this._antOrder[i] = i;
+        }
+        for (let idx = 0; idx < antCount; idx++) {
+          const entry = this.antarcticaPinEntries[idx];
           const st = entry.station;
           const ss = ((90 - st.lat) / 180) * DISK_RAD;
           const elevU = Math.max(0, this.hAt(st.lon, st.lat)) * this.uniforms.uHS.value;
@@ -12329,39 +12664,101 @@ export class EarthEngine {
           entry.holder.quaternion.setFromUnitVectors(this._up, nrm);
 
           const isSel = this.selectedAntarcticaStationId === st.id;
-          const pinScale = isSel ? 1.45 + 0.14 * Math.sin(timeSec * 3.8) : 0.92;
+          const pinScale = isSel
+            ? 1.38 + 0.1 * Math.sin(timeSec * 3.8)
+            : 0.88 + detailZoomT * 0.22;
+          const flagScale = isSel ? 1.18 : 0.68 + detailZoomT * 0.36;
           entry.holder.scale.setScalar(pinScale);
+          entry.flagPivot.scale.setScalar(flagScale);
+
+          entry.holder.updateMatrixWorld();
+          this.invMatrix.copy(entry.holder.matrixWorld).invert();
+          this._v3.copy(this.camera.position).applyMatrix4(this.invMatrix);
+          const breeze = 0.2 + 0.07 * Math.sin(timeSec * 2.6 + idx * 0.85);
+          entry.flagPivot.rotation.y = Math.atan2(this._v3.x, this._v3.z) + breeze;
+
           (entry.ring.material as THREE.MeshBasicMaterial).opacity = isSel ? 0.95 : 0.55;
 
+          if (entry.lastSel !== isSel) {
+            entry.lastSel = isSel;
+            entry.el.style.borderWidth = isSel ? '2px' : '1px';
+            entry.el.style.boxShadow = isSel ? `0 0 12px ${st.countryColor}` : '';
+          }
+
           if (!showBadges) {
-            this.syncLabelDom(entry.el, false, 0, 0, 'translate(-50%,-130%)', 1, '');
+            this._antProjVis[idx] = 0;
             continue;
           }
-          this._v3.copy(entry.pos).addScaledVector(nrm, 18 * pinScale).applyMatrix4(this.disk.matrixWorld);
+          this._v3.copy(entry.pos).addScaledVector(nrm, 20 * pinScale).applyMatrix4(this.disk.matrixWorld);
           const worldPos = this._v3b.copy(this._v3);
           this._v3.project(this.camera);
-          let vis = this._v3.z < 1 && Math.abs(this._v3.x) < 1.04 && Math.abs(this._v3.y) < 1.04;
+          const tx = (this._v3.x * 0.5 + 0.5) * winW;
+          const ty = (-this._v3.y * 0.5 + 0.5) * winH;
+          let vis =
+            this._v3.z < 1 &&
+            Math.abs(this._v3.x) < 1.04 &&
+            Math.abs(this._v3.y) < 1.04 &&
+            ty >= hudMinY &&
+            ty <= hudMaxY;
           if (this.gm > 0.5 && vis) {
             const nr = this._v3d.copy(worldPos).normalize();
             const toCam = this._v3c.copy(this.camera.position).sub(worldPos);
             if (nr.dot(toCam) <= 0) vis = false;
           }
-          const dd = vis ? this.camera.position.distanceTo(worldPos) : 0;
+          const dd = vis ? this.camera.position.distanceTo(worldPos) : 99999;
           const sc = isSel
             ? 0.96
             : vis
               ? Math.max(0.62, Math.min(0.92, Math.pow(420 / Math.max(dd, 160), 0.45)))
               : 1;
-          entry.el.style.borderWidth = isSel ? '2px' : '1px';
-          entry.el.style.boxShadow = isSel ? `0 0 12px ${st.countryColor}` : '';
+          this._antProjVis[idx] = vis ? 1 : 0;
+          this._antProjX[idx] = tx;
+          this._antProjY[idx] = ty;
+          this._antProjD[idx] = dd;
+          this._antProjSc[idx] = sc;
+        }
+        this._antOrder.sort((a, b) => {
+          const stA = this.antarcticaPinEntries[a].station.id;
+          const stB = this.antarcticaPinEntries[b].station.id;
+          const pA = stA === this.selectedAntarcticaStationId ? -2 : stA === 'union-glacier' ? -1 : 0;
+          const pB = stB === this.selectedAntarcticaStationId ? -2 : stB === 'union-glacier' ? -1 : 0;
+          if (pA !== pB) return pA - pB;
+          return this._antProjD[a] - this._antProjD[b];
+        });
+        let accCount = 0;
+        const minDx = 88 - detailZoomT * 44;
+        const minDy = 23 - detailZoomT * 8;
+        for (let oi = 0; oi < antCount; oi++) {
+          const idx = this._antOrder[oi];
+          const entry = this.antarcticaPinEntries[idx];
+          const isSel = this.selectedAntarcticaStationId === entry.station.id;
+          let vis = this._antProjVis[idx] === 1;
+          const tx = this._antProjX[idx];
+          const ty = this._antProjY[idx];
+          if (vis && !isSel) {
+            for (let ai = 0; ai < accCount; ai++) {
+              if (
+                Math.abs(tx - this._antAcceptedX[ai]) < minDx &&
+                Math.abs(ty - this._antAcceptedY[ai]) < minDy
+              ) {
+                vis = false;
+                break;
+              }
+            }
+          }
+          if (vis && accCount < 64) {
+            this._antAcceptedX[accCount] = tx;
+            this._antAcceptedY[accCount] = ty;
+            accCount++;
+          }
           this.syncLabelDom(
             entry.el,
             vis,
-            (this._v3.x * 0.5 + 0.5) * winW,
-            (-this._v3.y * 0.5 + 0.5) * winH,
+            tx,
+            ty,
             'translate(-50%,-130%)',
-            sc,
-            isSel ? '109000' : String(Math.round(1.06e5 - dd))
+            this._antProjSc[idx],
+            isSel ? '109000' : String(Math.round(1.06e5 - this._antProjD[idx]))
           );
         }
       } else {
@@ -12369,7 +12766,12 @@ export class EarthEngine {
           this.syncLabelDom(entry.el, false, 0, 0, 'translate(-50%,-130%)', 1, '');
         }
       }
-      const projKobaLabel = (localPos: THREE.Vector3, el: HTMLDivElement, showCond: boolean) => {
+      const projKobaLabel = (
+        localPos: THREE.Vector3,
+        el: HTMLDivElement,
+        showCond: boolean,
+        zOrder = '16'
+      ) => {
         if (!showCond) {
           this.syncLabelDom(el, false, 0, 0, 'translate(-50%,-50%)', 0.9, '');
           return;
@@ -12377,56 +12779,90 @@ export class EarthEngine {
         this.disk.updateMatrixWorld();
         this._v3.copy(localPos).applyMatrix4(this.disk.matrixWorld);
         this._v3.project(this.camera);
-        const vis = this._v3.z < 1 && Math.abs(this._v3.x) < 1.03 && Math.abs(this._v3.y) < 1.03;
+        const tx = (this._v3.x * 0.5 + 0.5) * winW;
+        const ty = (-this._v3.y * 0.5 + 0.5) * winH;
+        const vis =
+          this._v3.z < 1 &&
+          Math.abs(this._v3.x) < 1.03 &&
+          Math.abs(this._v3.y) < 1.03 &&
+          ty >= 102 &&
+          ty <= winH - 58;
         this.syncLabelDom(
           el,
           vis,
-          (this._v3.x * 0.5 + 0.5) * window.innerWidth,
-          (-this._v3.y * 0.5 + 0.5) * window.innerHeight,
+          tx,
+          ty,
           'translate(-50%,-120%)',
-          0.9,
-          '16'
+          0.92,
+          zOrder
         );
       };
       const showKobaBadges = showKobayashi && !this.eyeView;
-      projKobaLabel(this.kobayashiSystem.anchors.n1Ring, this.kobaN1LabelEl, showKobaBadges);
+      const showKobaDetailAnchors = showKobaBadges && orbitCamDist <= 2450;
+      const showKobaHotspotBadge =
+        showKobayashi && (this.layers.secondSunCusp || showTfe);
+      if (showKobaHotspotBadge) {
+        const hotA = this.kobayashiSystem.anchors.hotspot;
+        const hotSight = computeFlatDiskSightline(
+          gObsW.lat,
+          gObsW.lon,
+          hotA.x,
+          Math.max(26, hotA.y - 46),
+          hotA.z
+        );
+        const hotAzRound = Math.round(hotSight.azDeg);
+        const hotCard = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round((((hotSight.azDeg % 360) + 360) % 360) / 45) % 8];
+        const nextHotLabel = `✦ Apparent 2nd Sun · Dome Caustic (${hotAzRound}° ${hotCard} · ${hotSight.elevDeg >= 0 ? '+' : ''}${hotSight.elevDeg.toFixed(1)}°)`;
+        if (this.kobaHotspotLabelEl.textContent !== nextHotLabel) {
+          this.kobaHotspotLabelEl.textContent = nextHotLabel;
+        }
+      }
+      projKobaLabel(this.kobayashiSystem.anchors.n1Ring, this.kobaN1LabelEl, showKobaDetailAnchors);
       projKobaLabel(this.kobayashiSystem.anchors.landsCluster, this.kobaLandsLabelEl, showKobaBadges);
-      projKobaLabel(this.kobayashiSystem.anchors.hotspot, this.kobaHotspotLabelEl, showKobayashi);
-      projKobaLabel(this.kobayashiSystem.anchors.outerWall, this.kobaOuterRingLabelEl, showKobaBadges);
+      projKobaLabel(this.kobayashiSystem.anchors.hotspot, this.kobaHotspotLabelEl, showKobaHotspotBadge, '18');
+      projKobaLabel(this.kobayashiSystem.anchors.outerWall, this.kobaOuterRingLabelEl, showKobaDetailAnchors);
 
       this.kobayashiPinsGroup.visible = showKobayashi && !this.localGroundState.active;
       if (this.kobayashiPinsGroup.visible) {
         this.disk.updateMatrixWorld();
+        const showPinLabelsByZoom = orbitCamDist <= 2150;
         for (const kEntry of this.kobayashiPinEntries) {
           const isSel = this.selectedKobayashiLandId === kEntry.land.id;
           const pinScale = isSel ? 1.48 + 0.14 * Math.sin(timeSec * 3.8) : 0.92;
           kEntry.holder.scale.setScalar(pinScale);
           (kEntry.ring.material as THREE.MeshBasicMaterial).opacity = isSel ? 0.96 : 0.56;
 
-          if (!showKobaBadges) {
+          if (!showKobaBadges || (!isSel && !showPinLabelsByZoom)) {
             this.syncLabelDom(kEntry.el, false, 0, 0, 'translate(-50%,-125%)', 1, '');
             continue;
           }
           this._v3.set(kEntry.pos.x, kEntry.pos.y + 28 * pinScale, kEntry.pos.z).applyMatrix4(this.disk.matrixWorld);
           const worldP = this._v3b.copy(this._v3);
           this._v3.project(this.camera);
+          const ktx = (this._v3.x * 0.5 + 0.5) * winW;
+          const kty = (-this._v3.y * 0.5 + 0.5) * winH;
           const vis =
             this._v3.z < 1 &&
             Math.abs(this._v3.x) < 1.03 &&
-            Math.abs(this._v3.y) < 1.03;
+            Math.abs(this._v3.y) < 1.03 &&
+            kty >= 102 &&
+            kty <= winH - 58;
           const dd = vis ? this.camera.position.distanceTo(worldP) : 0;
           const sc = isSel
             ? 0.96
             : vis
               ? Math.max(0.58, Math.min(0.88, Math.pow(950 / Math.max(dd, 340), 0.42)))
               : 0.85;
-          kEntry.el.style.borderWidth = isSel ? '2px' : '1px';
-          kEntry.el.style.boxShadow = isSel ? `0 0 12px ${kEntry.land.accentHex}` : '';
+          if (kEntry.lastSel !== isSel) {
+            kEntry.lastSel = isSel;
+            kEntry.el.style.borderWidth = isSel ? '2px' : '1px';
+            kEntry.el.style.boxShadow = isSel ? `0 0 12px ${kEntry.land.accentHex}` : '';
+          }
           this.syncLabelDom(
             kEntry.el,
             vis,
-            (this._v3.x * 0.5 + 0.5) * winW,
-            (-this._v3.y * 0.5 + 0.5) * winH,
+            ktx,
+            kty,
             'translate(-50%,-125%)',
             sc,
             isSel ? '109500' : String(Math.round(9.8e4 - dd * 2))
@@ -12515,7 +12951,7 @@ export class EarthEngine {
         this.skyUniforms.uOpacity.value = Math.min(skyOp, 0.14);
         this.sceneFog.density *= 0.25;
       } else if (this.layers.constellations) {
-        this.skyUniforms.uOpacity.value = Math.min(skyOp, dayFactor < 0.72 ? 0.55 : skyOp);
+        this.skyUniforms.uOpacity.value = Math.min(skyOp, dayFactor < 0.72 ? 0.36 : 0.62);
       }
 
       const showStarsOverlay = this.layers.constellations || this.stripDaylightForStars;
@@ -12536,10 +12972,23 @@ export class EarthEngine {
             : Math.max(orbitalStarBoost, THREE.MathUtils.clamp((0.78 - dayFactor) / 0.55, 0, 0.95));
       }
 
+      if (this.farG.visible) {
+        this.farCam.position.copy(this.camera.position);
+        this.farCam.quaternion.copy(this.camera.quaternion);
+        this.farCam.fov = this.camera.fov;
+        this.farCam.aspect = this.camera.aspect;
+        this.farCam.updateProjectionMatrix();
+      }
+
       // Project constellation labels when Constellation Sky layer or daylight-stripped star reveal is enabled
       if (showStarsOverlay && this.farG.visible && !underside) {
         this.constellationSystem.group.updateMatrixWorld();
         for (const anchor of this.constellationSystem.anchors) {
+          const isFeaturedCon =
+            anchor.id === 'cru' ||
+            anchor.id === 'ori' ||
+            anchor.id === 'uma' ||
+            anchor.id === 'umi';
           let el = this.constellationLabelEls.get(anchor.id);
           if (!el) {
             el = document.createElement('div');
@@ -12548,16 +12997,23 @@ export class EarthEngine {
               anchor.hemisphere === 'north'
                 ? '#7dd3fc'
                 : anchor.hemisphere === 'south'
-                  ? '#fcd34d'
+                  ? '#fde047'
                   : '#6ee7b7';
             el.style.borderColor =
               anchor.hemisphere === 'north'
-                ? 'rgba(56,189,248,0.4)'
+                ? isFeaturedCon
+                  ? 'rgba(125,211,252,0.75)'
+                  : 'rgba(56,189,248,0.4)'
                 : anchor.hemisphere === 'south'
-                  ? 'rgba(245,158,11,0.4)'
-                  : 'rgba(52,211,153,0.4)';
-            el.style.background = 'rgba(4,9,22,0.68)';
-            el.style.fontSize = '10px';
+                  ? isFeaturedCon
+                    ? 'rgba(253,224,71,0.82)'
+                    : 'rgba(245,158,11,0.4)'
+                  : isFeaturedCon
+                    ? 'rgba(110,231,183,0.78)'
+                    : 'rgba(52,211,153,0.4)';
+            el.style.background = isFeaturedCon ? 'rgba(4,9,22,0.82)' : 'rgba(4,9,22,0.68)';
+            el.style.fontSize = isFeaturedCon ? '11px' : '10px';
+            el.style.fontWeight = isFeaturedCon ? '700' : '500';
             el.style.pointerEvents = 'none';
             el.textContent = anchor.shortLabel;
             this.labelLayer.appendChild(el);
@@ -12573,8 +13029,8 @@ export class EarthEngine {
             (this._v3.x * 0.5 + 0.5) * window.innerWidth,
             (-this._v3.y * 0.5 + 0.5) * window.innerHeight,
             'translate(-50%,-50%)',
-            0.88,
-            '12'
+            isFeaturedCon ? 0.96 : 0.85,
+            isFeaturedCon ? '14' : '12'
           );
         }
       } else {
@@ -12585,19 +13041,16 @@ export class EarthEngine {
 
       // Gently boost orbital Sun Track visibility at 30,000+ km
       const trackOrbitBoost = THREE.MathUtils.smoothstep(curCamDist, 900, 2200);
-      this.trackG.children.forEach((ch, idx) => {
-        if (ch instanceof THREE.Line && idx < 3) {
+      const trackChildren = this.trackG.children;
+      for (let idx = 0; idx < 3 && idx < trackChildren.length; idx++) {
+        const ch = trackChildren[idx];
+        if (ch instanceof THREE.Line) {
           (ch.material as THREE.LineBasicMaterial).opacity = 0.35 + 0.22 * trackOrbitBoost;
         }
-      });
+      }
 
       this.renderer.clear();
       if (this.farG.visible) {
-        this.farCam.position.copy(this.camera.position);
-        this.farCam.quaternion.copy(this.camera.quaternion);
-        this.farCam.fov = this.camera.fov;
-        this.farCam.aspect = this.camera.aspect;
-        this.farCam.updateProjectionMatrix();
         this.renderer.render(this.farScene, this.farCam);
         this.renderer.clearDepth();
       }
@@ -12897,11 +13350,21 @@ export class EarthEngine {
       stripDaylightForStars: this.stripDaylightForStars,
       domeHeight: this.domeHeight,
       domeConvexity: this.domeConvexity,
+      firmamentShape: this.firmamentShape,
+      firmamentWaterIor: this.firmamentWaterIor,
+      firmamentShellThickness: this.firmamentShellThickness,
       domeHotspotBounceCount:
         this.kobayashiSystem.getLastTraceStats()?.multiBounceRays ?? 0,
+      domeTirBounceCount:
+        this.kobayashiSystem.getLastTraceStats()?.tirBounceCount ?? 0,
+      domeCriticalAngleDeg:
+        this.kobayashiSystem.getLastTraceStats()?.criticalAngleDeg ?? 48.6,
+      domeAvgFresnelPct:
+        this.kobayashiSystem.getLastTraceStats()?.avgFresnelPct ?? 0,
       domeCausticRadiusKm: Math.round(
         ((this.kobayashiSystem.getLastTraceStats()?.focusRadiusUnits ?? 1490) * M_PER_UNIT) / 1000
       ),
+      wanderingStars: this.wanderingStarsSystem.entries.map((e) => ({ ...e.telemetry })),
       cityPair: {
         stops: this.cityPairStops.map((s) => ({ ...s })),
         from: this.cityPairStops[0] ? { ...this.cityPairStops[0] } : null,
@@ -12966,6 +13429,11 @@ export class EarthEngine {
     }
     this.constellationLabelEls.clear();
     this.constellationSystem.dispose();
+    for (const el of this.wandererLabelEls.values()) {
+      el.remove();
+    }
+    this.wandererLabelEls.clear();
+    this.wanderingStarsSystem.dispose();
     this.cuspLabelEl.remove();
     this.kobaN1LabelEl.remove();
     this.kobaLandsLabelEl.remove();
@@ -12996,6 +13464,7 @@ export class EarthEngine {
       });
     }
     this.antarcticaPinEntries = [];
+    disposeCountryFlagCache(this.antarcticaFlagCache);
     this.cernLabelEl.remove();
     this.npcHintEl.remove();
     for (const km of this.anaKeyMeta) {

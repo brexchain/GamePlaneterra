@@ -80,10 +80,15 @@ import {
   warpSpeedFromRatio,
 } from '../engine/astronomy';
 import {
+  FirmamentShapeMode,
   MAX_DOME_CONVEXITY,
   MAX_DOME_HEIGHT,
+  MAX_SHELL_THICKNESS,
+  MAX_WATER_IOR,
   MIN_DOME_CONVEXITY,
   MIN_DOME_HEIGHT,
+  MIN_SHELL_THICKNESS,
+  MIN_WATER_IOR,
 } from '../engine/domeRaytracer';
 import { CARTOGRAPHY_KNOWLEDGE, HISTORICAL_MAPS } from '../engine/historicalMaps';
 import { ISS_TRAIL_COLORS } from '../engine/issOrbit';
@@ -254,7 +259,13 @@ interface ControlDrawerProps {
   onSetAutoMeshLod: (enabled: boolean) => void;
   onSetWireframeColor: (hex: string) => void;
   onSetLayer: <K extends keyof LayerToggles>(key: K, val: LayerToggles[K]) => void;
-  onSetDomeParams?: (opts: { height?: number; convexity?: number }) => void;
+  onSetDomeParams?: (opts: {
+    height?: number;
+    convexity?: number;
+    shape?: FirmamentShapeMode;
+    waterIor?: number;
+    shellThickness?: number;
+  }) => void;
   onToggleFlip: () => void;
   onToggleGlobe: () => void;
   onGlobeBodyView: (which: 'moon' | 'sun') => void;
@@ -1090,6 +1101,7 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                   ['sunTrack', 'Sun Analemma'],
                   ['moonTrack', 'Moon Analemma'],
                   ['constellations', 'Constellations (N & S)'],
+                  ['wanderingStars', 'Wandering Stars (5)'],
                   ['secondSunCusp', '2nd Sun Cusp'],
                   ['kobayashiOuter', 'Kobayashi 32 Lands'],
                   ['antarcticaPins', 'Antarctica Stations'],
@@ -1112,15 +1124,41 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
               <div className="pt-2 border-t border-slate-700/40 space-y-2">
                 <div className="flex items-center justify-between text-[10px]">
                   <span className="font-semibold text-cyan-200 uppercase tracking-wider">
-                    Dome Curvature &amp; Multi-Bounce
+                    Aqueous Firmament &amp; TIR Optics
                   </span>
                   <span className="font-mono text-cyan-300">
-                    r≈{Math.round(snap.domeCausticRadiusKm).toLocaleString('en-US')} km · {snap.domeHotspotBounceCount}× bounce
+                    r≈{Math.round(snap.domeCausticRadiusKm).toLocaleString('en-US')} km · {snap.domeHotspotBounceCount}B / {snap.domeTirBounceCount} TIR
                   </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1">
+                  <button
+                    type="button"
+                    aria-pressed={snap.firmamentShape === 'waterSphere'}
+                    onClick={() => onSetDomeParams({ shape: 'waterSphere' })}
+                    className={`py-1 px-2 rounded border text-[10px] font-semibold cursor-pointer ${
+                      snap.firmamentShape === 'waterSphere'
+                        ? 'bg-cyan-500 text-slate-950 border-cyan-300'
+                        : 'bg-slate-900/70 text-slate-300 border-slate-700/60'
+                    }`}
+                  >
+                    Full Water Sphere
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={snap.firmamentShape === 'upperCap'}
+                    onClick={() => onSetDomeParams({ shape: 'upperCap' })}
+                    className={`py-1 px-2 rounded border text-[10px] font-semibold cursor-pointer ${
+                      snap.firmamentShape === 'upperCap'
+                        ? 'bg-amber-500 text-slate-950 border-amber-300'
+                        : 'bg-slate-900/70 text-slate-300 border-slate-700/60'
+                    }`}
+                  >
+                    Upper Cap Dome
+                  </button>
                 </div>
                 <label className="block space-y-0.5">
                   <div className="flex items-center justify-between text-[10px] text-slate-300">
-                    <span>Dome Apex Height (H)</span>
+                    <span>Firmament Height (H)</span>
                     <span className="font-mono text-amber-200">{Math.round(snap.domeHeight)} u</span>
                   </div>
                   <input
@@ -1135,7 +1173,7 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                 </label>
                 <label className="block space-y-0.5">
                   <div className="flex items-center justify-between text-[10px] text-slate-300">
-                    <span>Dome Convexity Exponent (p)</span>
+                    <span>Sphere Convexity (p)</span>
                     <span className="font-mono text-amber-200">p = {snap.domeConvexity.toFixed(2)}</span>
                   </div>
                   <input
@@ -1146,6 +1184,38 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                     value={snap.domeConvexity}
                     onChange={(e) => onSetDomeParams({ convexity: Number(e.target.value) })}
                     className="w-full accent-amber-400 cursor-pointer"
+                  />
+                </label>
+                <label className="block space-y-0.5">
+                  <div className="flex items-center justify-between text-[10px] text-slate-300">
+                    <span>Water Index (n_w) · θc {snap.domeCriticalAngleDeg.toFixed(1)}°</span>
+                    <span className="font-mono text-cyan-300">
+                      {snap.firmamentWaterIor.toFixed(3)} · R {snap.domeAvgFresnelPct.toFixed(0)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={MIN_WATER_IOR}
+                    max={MAX_WATER_IOR}
+                    step={0.005}
+                    value={snap.firmamentWaterIor}
+                    onChange={(e) => onSetDomeParams({ waterIor: Number(e.target.value) })}
+                    className="w-full accent-cyan-400 cursor-pointer"
+                  />
+                </label>
+                <label className="block space-y-0.5">
+                  <div className="flex items-center justify-between text-[10px] text-slate-300">
+                    <span>Water Shell Thickness</span>
+                    <span className="font-mono text-teal-200">{Math.round(snap.firmamentShellThickness)} u</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={MIN_SHELL_THICKNESS}
+                    max={MAX_SHELL_THICKNESS}
+                    step={10}
+                    value={snap.firmamentShellThickness}
+                    onChange={(e) => onSetDomeParams({ shellThickness: Number(e.target.value) })}
+                    className="w-full accent-teal-400 cursor-pointer"
                   />
                 </label>
               </div>
@@ -1945,6 +2015,7 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                   ['navRig', 'Compass nav rig'],
                   ['coffeeCup', 'Cup caustic'],
                   ['secondSunCusp', '2nd Sun cusp'],
+                  ['wanderingStars', 'Wandering Stars (5)'],
                   ['kobayashiOuter', 'Kobayashi 32 Lands'],
                   ['antarcticaPins', 'Antarctica Stations'],
                   ['faceted', 'Faceted mesh'],
@@ -4657,6 +4728,7 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                   ['navRig', 'Compass nav rig'],
                   ['coffeeCup', 'Cup caustic'],
                   ['secondSunCusp', '2nd Sun cusp'],
+                  ['wanderingStars', 'Wandering Stars (5)'],
                   ['kobayashiOuter', 'Kobayashi 32 Lands'],
                   ['antarcticaPins', 'Antarctica Stations'],
                   ['polarEclipseBeam', 'Sun–Pole–Moon beam'],

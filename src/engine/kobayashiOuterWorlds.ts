@@ -13,11 +13,16 @@ import { HSUN, RAD_DEG } from './astronomy';
 import {
   DEFAULT_DOME_CONVEXITY,
   DEFAULT_DOME_HEIGHT,
+  DEFAULT_FIRMAMENT_SHAPE,
+  DEFAULT_FIRMAMENT_SHELL_THICKNESS,
+  DEFAULT_FIRMAMENT_WATER_IOR,
   DOME_MAX_DOME_HITS,
   DOME_MAX_SEGMENTS,
   DOME_TOTAL_RAYS,
   DomeTraceVisualResult,
   domeHeightAtRadius,
+  FirmamentShapeMode,
+  projectDirToFirmamentSurface,
   traceDomeMultiBounceVisuals,
 } from './domeRaytracer';
 
@@ -31,6 +36,9 @@ export interface KobayashiUpdateParams {
   showCausticRays: boolean;
   domeHeight?: number;
   domeConvexity?: number;
+  firmamentShape?: FirmamentShapeMode;
+  waterIor?: number;
+  shellThickness?: number;
   selectedLandId?: number | null;
 }
 
@@ -134,20 +142,41 @@ function evaluateLandElevation(
   dirZ: number,
   rn: number
 ): number {
-  if (rn >= 0.999) return -3.2;
+  if (rn >= 0.999) return -2.2;
   const nVal = fbmIsland(dirX * rn * 2.9 + 3.1, dirZ * rn * 2.9 + 1.7, land.seed);
-  const fine = fbmIsland(dirX * rn * 6.4 - 1.3, dirZ * rn * 6.4 + 4.9, land.seed + 91.7);
-  const ridge = 1.0 - Math.abs(nVal * 2.0 - 1.0);
-  const stepped = Math.floor(nVal * 5.0) * 0.045 + nVal * 0.52;
-  const dome = Math.pow(Math.max(0, 1.0 - rn * rn), 1.08);
-  const coastalLip = rn > 0.78 ? Math.max(0, (0.94 - rn) / 0.16) * 1.8 : 1.0;
+  const fine = fbmIsland(dirX * rn * 6.8 - 1.3, dirZ * rn * 6.8 + 4.9, land.seed + 91.7);
+  const ridge = Math.pow(1.0 - Math.abs(nVal * 2.0 - 1.0), 1.35);
+  const fjordCut = Math.abs(Math.sin(Math.atan2(dirZ, dirX) * 4.0 + land.seed * 0.6)) * smoothstepJS(0.45, 0.92, rn);
+  const stepped = Math.floor(nVal * 5.0) * 0.048 + nVal * 0.54;
+  const dome = Math.pow(Math.max(0, 1.0 - rn * rn), 0.92);
+  const coastalDrop = rn > 0.84 ? Math.max(0, (0.94 - rn) / 0.1) : 1.0;
+
+  let biomeShape = 1.0;
+  if (land.biome === 'volcanic') {
+    const calderaBowl = rn < 0.24 ? -0.34 * (1.0 - rn / 0.24) : 0.22 * Math.exp(-Math.pow((rn - 0.34) / 0.16, 2));
+    biomeShape = 1.05 + calderaBowl + 0.18 * ridge;
+  } else if (land.biome === 'ochre') {
+    const mesa = Math.min(1.0, Math.floor((1.0 - rn) * 4.5) / 4.0 + 0.38);
+    biomeShape = 0.86 + 0.28 * mesa;
+  } else if (land.biome === 'alpine') {
+    biomeShape = 0.95 + 0.38 * ridge;
+  } else if (land.biome === 'emerald') {
+    biomeShape = 0.92 - 0.16 * fjordCut + 0.14 * fine;
+  }
+
   const rawH =
     dome *
-      (land.peakHeight * (0.44 + 0.52 * stepped + 0.12 * fine) +
-        land.peakHeight * 0.32 * ridge) *
-      coastalLip -
-    1.6;
+      biomeShape *
+      (land.peakHeight * (0.48 + 0.52 * stepped + 0.14 * fine) +
+        land.peakHeight * 0.34 * ridge) *
+      coastalDrop -
+    0.45;
   return rawH;
+}
+
+function smoothstepJS(e0: number, e1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+  return t * t * (3 - 2 * t);
 }
 
 const BIOME_PALETTES: Record<
@@ -156,44 +185,51 @@ const BIOME_PALETTES: Record<
     shore: [number, number, number];
     low: [number, number, number];
     mid: [number, number, number];
+    rock: [number, number, number];
     crest: [number, number, number];
   }
 > = {
   emerald: {
-    shore: [0.32, 0.78, 0.84],
-    low: [0.16, 0.48, 0.34],
-    mid: [0.34, 0.58, 0.36],
-    crest: [0.92, 0.97, 0.99],
+    shore: [0.36, 0.39, 0.31],
+    low: [0.13, 0.43, 0.20],
+    mid: [0.36, 0.56, 0.26],
+    rock: [0.49, 0.47, 0.42],
+    crest: [0.92, 0.95, 0.98],
   },
   ochre: {
-    shore: [0.42, 0.76, 0.84],
-    low: [0.64, 0.44, 0.22],
-    mid: [0.84, 0.62, 0.31],
-    crest: [0.98, 0.95, 0.88],
+    shore: [0.44, 0.38, 0.28],
+    low: [0.58, 0.46, 0.24],
+    mid: [0.76, 0.54, 0.28],
+    rock: [0.58, 0.36, 0.25],
+    crest: [0.94, 0.91, 0.85],
   },
   volcanic: {
-    shore: [0.38, 0.74, 0.85],
-    low: [0.32, 0.24, 0.26],
-    mid: [0.66, 0.33, 0.27],
-    crest: [0.94, 0.89, 0.86],
+    shore: [0.22, 0.23, 0.25],
+    low: [0.26, 0.35, 0.24],
+    mid: [0.48, 0.34, 0.26],
+    rock: [0.35, 0.29, 0.28],
+    crest: [0.89, 0.87, 0.86],
   },
   alpine: {
-    shore: [0.44, 0.82, 0.92],
-    low: [0.3, 0.39, 0.48],
-    mid: [0.56, 0.66, 0.75],
-    crest: [0.98, 0.99, 1.0],
+    shore: [0.31, 0.35, 0.32],
+    low: [0.19, 0.45, 0.25],
+    mid: [0.46, 0.50, 0.34],
+    rock: [0.47, 0.48, 0.51],
+    crest: [0.95, 0.97, 0.99],
   },
   tundra: {
-    shore: [0.36, 0.78, 0.86],
-    low: [0.42, 0.4, 0.34],
-    mid: [0.58, 0.52, 0.44],
-    crest: [0.92, 0.94, 0.98],
+    shore: [0.32, 0.34, 0.33],
+    low: [0.33, 0.41, 0.27],
+    mid: [0.52, 0.46, 0.32],
+    rock: [0.46, 0.42, 0.39],
+    crest: [0.91, 0.94, 0.97],
   },
   glacier: {
-    shore: [0.46, 0.88, 0.98],
-    low: [0.36, 0.68, 0.86],
-    mid: [0.64, 0.86, 0.97],
-    crest: [0.97, 0.99, 1.0],
+    shore: [0.25, 0.31, 0.36],
+    low: [0.24, 0.42, 0.34],
+    mid: [0.46, 0.51, 0.48],
+    rock: [0.54, 0.58, 0.63],
+    crest: [0.95, 0.97, 1.0],
   },
 };
 
@@ -211,8 +247,8 @@ function buildMergedOuterLands(lands: ReadonlyArray<KobayashiLandDef>): {
   shoreGeo: THREE.BufferGeometry;
   peakMap: Map<number, THREE.Vector3>;
 } {
-  const radRings = 16;
-  const angSegs = 48;
+  const radRings = 20;
+  const angSegs = 56;
   const vertsPerLand = (radRings + 1) * angSegs;
   const trisPerLand = radRings * angSegs * 2;
   const totalVerts = lands.length * vertsPerLand;
@@ -245,7 +281,7 @@ function buildMergedOuterLands(lands: ReadonlyArray<KobayashiLandDef>): {
     const ring0Zs = new Float32Array(angSegs);
 
     for (let rIdx = 0; rIdx <= radRings; rIdx++) {
-      const rn = rIdx / radRings; // 0 = summit spine, 1 = outer skirt below glacial ice
+      const rn = rIdx / radRings; // 0 = summit spine, 1 = outer skirt below flat y = 0 ice level
       for (let aIdx = 0; aIdx < angSegs; aIdx++) {
         const theta = (aIdx / angSegs) * Math.PI * 2;
         const dirX = Math.cos(theta);
@@ -269,7 +305,7 @@ function buildMergedOuterLands(lands: ReadonlyArray<KobayashiLandDef>): {
         }
 
         const wy =
-          rIdx === radRings ? -3.4 : evaluateLandElevation(land, dirX, dirZ, rn);
+          rIdx === radRings ? -2.2 : evaluateLandElevation(land, dirX, dirZ, rn);
 
         if (wy > maxH) {
           maxH = wy;
@@ -277,7 +313,7 @@ function buildMergedOuterLands(lands: ReadonlyArray<KobayashiLandDef>): {
           peakY = wy;
           peakZ = wz;
         }
-        // Record shoreline perimeter ring right at sea-ice level (rn ~ 0.875)
+        // Record shoreline perimeter ring right at water / glacial-ice plane level (y = 0)
         if (rIdx === radRings - 2) {
           ring0Xs[aIdx] = wx;
           ring0Zs[aIdx] = wz;
@@ -288,23 +324,23 @@ function buildMergedOuterLands(lands: ReadonlyArray<KobayashiLandDef>): {
         positions[pIdx + 1] = wy;
         positions[pIdx + 2] = wz;
 
-        const nVal = fbmIsland(dirX * rn * 2.9 + 3.1, dirZ * rn * 2.9 + 1.7, land.seed);
-        const hNorm = Math.max(0, Math.min(1, (wy + 0.8) / Math.max(12, land.peakHeight * 0.88)));
+        const nVal = fbmIsland(dirX * rn * 3.2 + 3.1, dirZ * rn * 3.2 + 1.7, land.seed);
+        const hNorm = Math.max(0, Math.min(1, wy / Math.max(12, land.peakHeight * 0.92)));
 
         let rgb: [number, number, number];
-        if (rn >= 0.84) {
-          // Luminous ice-lead coastal shelf rim separating every island cleanly from dark indigo sea
-          const coastT = Math.max(0, Math.min(1, (rn - 0.84) / 0.16));
-          rgb = lerp3(pal.low, pal.shore, 0.55 + 0.45 * (1 - coastT * 0.4));
-        } else if (hNorm < 0.36) {
-          rgb = lerp3(pal.low, pal.mid, hNorm / 0.36);
-        } else if (hNorm < 0.72) {
-          rgb = lerp3(pal.mid, pal.crest, (hNorm - 0.36) / 0.45);
+        if (wy <= 1.1 || rn >= 0.86) {
+          // Dark rocky basalt / shingle coastline apron so every island pops clearly off the white y = 0 ice sheet
+          const shoreBlend = smoothstepJS(0.0, 2.2, Math.max(0, wy));
+          rgb = lerp3(pal.shore, pal.low, shoreBlend * 0.85);
+        } else if (hNorm < 0.34) {
+          rgb = lerp3(pal.low, pal.mid, hNorm / 0.34);
+        } else if (hNorm < 0.68) {
+          rgb = lerp3(pal.mid, pal.rock, (hNorm - 0.34) / 0.34);
         } else {
-          rgb = lerp3(pal.mid, pal.crest, 0.6 + 0.4 * ((hNorm - 0.72) / 0.28));
+          rgb = lerp3(pal.rock, pal.crest, (hNorm - 0.68) / 0.32);
         }
 
-        const microTone = 0.88 + 0.2 * nVal;
+        const microTone = 0.84 + 0.28 * nVal;
         colors[pIdx] = Math.min(1, rgb[0] * microTone);
         colors[pIdx + 1] = Math.min(1, rgb[1] * microTone);
         colors[pIdx + 2] = Math.min(1, rgb[2] * microTone);
@@ -316,10 +352,10 @@ function buildMergedOuterLands(lands: ReadonlyArray<KobayashiLandDef>): {
     for (let aIdx = 0; aIdx < angSegs; aIdx++) {
       const nextA = (aIdx + 1) % angSegs;
       shorePositions[shorePtr++] = ring0Xs[aIdx];
-      shorePositions[shorePtr++] = 0.65;
+      shorePositions[shorePtr++] = 0.35;
       shorePositions[shorePtr++] = ring0Zs[aIdx];
       shorePositions[shorePtr++] = ring0Xs[nextA];
-      shorePositions[shorePtr++] = 0.65;
+      shorePositions[shorePtr++] = 0.35;
       shorePositions[shorePtr++] = ring0Zs[nextA];
     }
 
@@ -386,7 +422,7 @@ export function createKobayashiOuterWorldsSystem(): KobayashiOuterWorldsSystem {
     return m;
   };
 
-  // 1. Arctic Midnight Slate-Indigo Glacial Ice Sheet (r = 1002..2322) with clear shore-contrast frost
+  // 1. Crisp White Polar Glacier Ice Sheet at Level 0 (matching inner water / flat plane of inertia)
   const iceUniforms = {
     uRealSunPos: { value: new THREE.Vector3(0, HSUN, 500) },
     uHotspotPos: { value: new THREE.Vector3(0, 48, -KOBAYASHI_OUTER_HOTSPOT_R) },
@@ -396,7 +432,7 @@ export function createKobayashiOuterWorldsSystem(): KobayashiOuterWorldsSystem {
   };
 
   const iceGeo = trackGeo(
-    new THREE.RingGeometry(KOBAYASHI_INNER_ICE_R - 2, KOBAYASHI_OUTER_RING_R + 4, 192, 24)
+    new THREE.RingGeometry(KOBAYASHI_INNER_ICE_R - 1.5, KOBAYASHI_OUTER_RING_R + 4, 160, 12)
   );
   iceGeo.rotateX(-Math.PI / 2);
 
@@ -434,55 +470,48 @@ export function createKobayashiOuterWorldsSystem(): KobayashiOuterWorldsSystem {
           );
         }
 
-        float fbm(vec2 p) {
-          float s = 0.0;
-          float a = 0.5;
-          for (int i = 0; i < 4; i++) {
-            s += a * noise2(p);
-            p *= 2.07;
-            a *= 0.5;
-          }
-          return s;
+        float fbmFast(vec2 p) {
+          return 0.62 * noise2(p) + 0.38 * noise2(p * 2.13 + vec2(3.7, -1.9));
         }
 
         void main() {
           vec2 xz = vWorldLocal.xz;
           float r = length(xz);
 
-          float n1 = fbm(xz * 0.0085);
-          float n2 = fbm(xz * 0.032 + vec2(4.1, -2.7));
-          float ridge = 1.0 - abs(noise2(xz * 0.022 + vec2(n1 * 1.4)) * 2.0 - 1.0);
-          float fracture = smoothstep(0.74, 0.95, ridge);
+          float n1 = fbmFast(xz * 0.0085);
+          float n2 = fbmFast(xz * 0.032 + vec2(4.1, -2.7));
+          float ridge = 1.0 - abs(noise2(xz * 0.022 + vec2(n1 * 1.1)) * 2.0 - 1.0);
+          float fracture = smoothstep(0.76, 0.96, ridge);
 
-          vec3 deepIce = vec3(0.036, 0.072, 0.145);
-          vec3 frostShelf = vec3(0.072, 0.138, 0.245);
-          vec3 ridgeFrost = vec3(0.18, 0.31, 0.47);
+          vec3 frostShelf = vec3(0.77, 0.86, 0.95);
+          vec3 pureSnow = vec3(0.93, 0.96, 0.99);
+          vec3 crevasseBlue = vec3(0.54, 0.72, 0.88);
 
-          vec3 baseCol = mix(deepIce, frostShelf, smoothstep(0.24, 0.78, n1 * 0.72 + n2 * 0.28));
-          baseCol = mix(baseCol, ridgeFrost, fracture * 0.56);
+          vec3 baseCol = mix(frostShelf, pureSnow, smoothstep(0.22, 0.80, n1 * 0.70 + n2 * 0.30));
+          baseCol = mix(baseCol, crevasseBlue, fracture * 0.42);
 
-          float innerShelf = 1.0 - smoothstep(${KOBAYASHI_INNER_ICE_R.toFixed(1)}, ${(KOBAYASHI_INNER_ICE_R + 100).toFixed(1)}, r);
-          baseCol = mix(baseCol, vec3(0.16, 0.30, 0.44), innerShelf * 0.45);
+          float innerShelf = 1.0 - smoothstep(${KOBAYASHI_INNER_ICE_R.toFixed(1)}, ${(KOBAYASHI_INNER_ICE_R + 75).toFixed(1)}, r);
+          baseCol = mix(baseCol, vec3(0.68, 0.84, 0.95), innerShelf * 0.35);
 
-          float outerRimGlow = smoothstep(${(KOBAYASHI_OUTER_RING_R - 130).toFixed(1)}, ${KOBAYASHI_OUTER_RING_R.toFixed(1)}, r);
-          baseCol = mix(baseCol, vec3(0.14, 0.25, 0.38), outerRimGlow * 0.38);
+          float outerRimGlow = smoothstep(${(KOBAYASHI_OUTER_RING_R - 110).toFixed(1)}, ${KOBAYASHI_OUTER_RING_R.toFixed(1)}, r);
+          baseCol = mix(baseCol, vec3(0.72, 0.82, 0.92), outerRimGlow * 0.25);
 
           float dSun = length(xz - uRealSunPos.xz);
-          float realSunGrazing = exp(-dSun * 0.00145) * (1.0 - smoothstep(1050.0, 1720.0, r) * 0.72);
+          float realSunGrazing = exp(-dSun * 0.00145) * (1.0 - smoothstep(1050.0, 1720.0, r) * 0.68);
 
           float dHot = length(xz - uHotspotPos.xz);
-          float coldHotspot = exp(-(dHot * dHot) / (2.0 * 310.0 * 310.0));
-          float innerCausticRing = exp(-pow((dHot - 95.0) / 36.0, 2.0)) * 0.42;
+          float coldHotspot = exp(-(dHot * dHot) / (2.0 * 300.0 * 300.0));
+          float innerCausticRing = exp(-pow((dHot - 95.0) / 36.0, 2.0)) * 0.32;
           float dCusp = length(xz - uCuspPos.xz);
-          float cuspColdWash = exp(-dCusp * 0.00155) * 0.26;
+          float cuspColdWash = exp(-dCusp * 0.00155) * 0.16;
 
-          float ambient = mix(0.98, 0.65, uDayNight);
-          vec3 litCol = baseCol * (ambient + realSunGrazing * 0.45 * uDayNight);
-          litCol += vec3(0.24, 0.80, 0.98) * (coldHotspot * 0.62 + innerCausticRing + cuspColdWash) * mix(0.45, 1.0, uDayNight);
+          float ambient = mix(0.96, 0.74, uDayNight);
+          vec3 litCol = baseCol * (ambient + realSunGrazing * 0.24 * uDayNight);
+          litCol = mix(litCol, vec3(0.56, 0.90, 1.00), clamp((coldHotspot * 0.34 + innerCausticRing * 0.5 + cuspColdWash * 0.4), 0.0, 0.55) * mix(0.45, 1.0, uDayNight));
 
-          float n1Track = exp(-pow((r - ${KOBAYASHI_N1_RING_R.toFixed(1)}) / 7.0, 2.0));
-          float n2Track = exp(-pow((r - ${KOBAYASHI_N2_RING_R.toFixed(1)}) / 7.0, 2.0));
-          litCol += vec3(0.48, 0.38, 0.88) * (n1Track + n2Track) * 0.28;
+          float n1Track = exp(-pow((r - ${KOBAYASHI_N1_RING_R.toFixed(1)}) / 5.5, 2.0));
+          float n2Track = exp(-pow((r - ${KOBAYASHI_N2_RING_R.toFixed(1)}) / 5.5, 2.0));
+          litCol = mix(litCol, vec3(0.32, 0.36, 0.68), (n1Track + n2Track) * 0.22);
 
           gl_FragColor = vec4(litCol, 1.0);
         }
@@ -491,7 +520,7 @@ export function createKobayashiOuterWorldsSystem(): KobayashiOuterWorldsSystem {
   );
 
   const iceMesh = new THREE.Mesh(iceGeo, iceMat);
-  iceMesh.position.y = -1.8;
+  iceMesh.position.y = 0.0;
   group.add(iceMesh);
 
   // 2. Underside Glacial Crust Slab
@@ -581,12 +610,12 @@ export function createKobayashiOuterWorldsSystem(): KobayashiOuterWorldsSystem {
   const landsMesh = new THREE.Mesh(landsGeo, landsMat);
   group.add(landsMesh);
 
-  // Crisp glowing coastal ice-lead shoreline outlines around all 32 islands
+  // Crisp deep-fjord coastal outline separating all 32 terrain-colored islands from the white glacial ice
   const shoreMat = trackMat(
     new THREE.LineBasicMaterial({
-      color: 0x7dd3fc,
+      color: 0x0c4a6e,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.85,
       depthWrite: false,
     })
   );
@@ -602,24 +631,23 @@ export function createKobayashiOuterWorldsSystem(): KobayashiOuterWorldsSystem {
   selRingGeo.rotateX(Math.PI / 2);
   const selRingMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
+      color: 0x0284c7,
       transparent: true,
       opacity: 0.92,
-      blending: THREE.AdditiveBlending,
       depthWrite: false,
     })
   );
   const selRingMesh = new THREE.Mesh(selRingGeo, selRingMat);
-  selRingMesh.position.y = 3.0;
+  selRingMesh.position.y = 1.8;
   selectionGroup.add(selRingMesh);
 
   const selBeamGeo = trackGeo(new THREE.CylinderGeometry(3.2, 11, 115, 20, 1, true));
   selBeamGeo.translate(0, 57.5, 0);
   const selBeamMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: 0xfde047,
+      color: 0xf59e0b,
       transparent: true,
-      opacity: 0.24,
+      opacity: 0.28,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
@@ -628,38 +656,38 @@ export function createKobayashiOuterWorldsSystem(): KobayashiOuterWorldsSystem {
   const selBeamMesh = new THREE.Mesh(selBeamGeo, selBeamMat);
   selectionGroup.add(selBeamMesh);
 
-  // 4. Inner Antarctic Ice Wall Ring
+  // 4. Inner Antarctic Ice Wall Ring grounded at y = 0
   const antarcticWallGeo = trackGeo(
-    new THREE.TorusGeometry(KOBAYASHI_INNER_ICE_R + 3, 7.5, 12, 192)
+    new THREE.TorusGeometry(KOBAYASHI_INNER_ICE_R + 2, 6.0, 12, 192)
   );
   antarcticWallGeo.rotateX(Math.PI / 2);
   const antarcticWallMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x99f6e4,
-      emissive: 0x0d9488,
-      emissiveIntensity: 0.16,
-      roughness: 0.42,
-      metalness: 0.12,
+      color: 0xdbeafe,
+      emissive: 0x0ea5e9,
+      emissiveIntensity: 0.12,
+      roughness: 0.45,
+      metalness: 0.08,
     })
   );
   const antarcticWall = new THREE.Mesh(antarcticWallGeo, antarcticWallMat);
-  antarcticWall.position.y = 3.5;
+  antarcticWall.position.y = 2.0;
   group.add(antarcticWall);
 
-  // 5. Concentric Lavender Outer-World Ring Tracks (N1 Belt & Belt II)
+  // 5. Concentric Indigo Outer-World Ring Tracks (N1 Belt & Belt II) legible over white ice
   const trackMatLav = trackMat(
     new THREE.LineBasicMaterial({
-      color: 0xa78bfa,
+      color: 0x4f46e5,
       transparent: true,
-      opacity: 0.65,
+      opacity: 0.52,
     })
   );
   const n1TrackLine = new THREE.Line(
-    trackGeo(buildCircularLineGeo(KOBAYASHI_N1_RING_R, 1.5, 192)),
+    trackGeo(buildCircularLineGeo(KOBAYASHI_N1_RING_R, 0.45, 192)),
     trackMatLav
   );
   const n2TrackLine = new THREE.Line(
-    trackGeo(buildCircularLineGeo(KOBAYASHI_N2_RING_R, 1.5, 224)),
+    trackGeo(buildCircularLineGeo(KOBAYASHI_N2_RING_R, 0.45, 224)),
     trackMatLav
   );
   group.add(n1TrackLine, n2TrackLine);
@@ -714,28 +742,29 @@ export function createKobayashiOuterWorldsSystem(): KobayashiOuterWorldsSystem {
   tealLowerRim.position.y = -39;
   group.add(tealLowerRim);
 
-  // 7. Live 3D Curved Reflective Dome Mesh + Rib Cage (profile y(r) = H * (1 - (r/R)^p))
-  const domeRadSegs = 28;
+  // 7. Live 3D Full-Sphere Aqueous Firmament Shell (Inner + Outer Water Layer + Meridional Lattice)
+  const domeLatSegs = 40; // Sweeps from -90 deg (Nadir) through 0 deg (Plane of Inertia) to +90 deg (Zenith)
   const domeAngSegs = 72;
-  const domeVertCount = (domeRadSegs + 1) * (domeAngSegs + 1);
+  const domeVertCount = (domeLatSegs + 1) * (domeAngSegs + 1);
   const domePosArr = new Float32Array(domeVertCount * 3);
+  const outerDomePosArr = new Float32Array(domeVertCount * 3);
   const domeUvArr = new Float32Array(domeVertCount * 2);
   const domeIndices: number[] = [];
 
-  for (let ri = 0; ri <= domeRadSegs; ri++) {
-    const rn = ri / domeRadSegs;
+  for (let li = 0; li <= domeLatSegs; li++) {
+    const vn = li / domeLatSegs;
     for (let ai = 0; ai <= domeAngSegs; ai++) {
       const an = ai / domeAngSegs;
-      const idx = ri * (domeAngSegs + 1) + ai;
+      const idx = li * (domeAngSegs + 1) + ai;
       domeUvArr[idx * 2] = an;
-      domeUvArr[idx * 2 + 1] = rn;
+      domeUvArr[idx * 2 + 1] = vn;
     }
   }
-  for (let ri = 0; ri < domeRadSegs; ri++) {
+  for (let li = 0; li < domeLatSegs; li++) {
     for (let ai = 0; ai < domeAngSegs; ai++) {
-      const a = ri * (domeAngSegs + 1) + ai;
+      const a = li * (domeAngSegs + 1) + ai;
       const b = a + 1;
-      const c = (ri + 1) * (domeAngSegs + 1) + ai;
+      const c = (li + 1) * (domeAngSegs + 1) + ai;
       const d = c + 1;
       domeIndices.push(a, c, b, b, c, d);
     }
@@ -747,9 +776,17 @@ export function createKobayashiOuterWorldsSystem(): KobayashiOuterWorldsSystem {
   domeShellGeo.setAttribute('uv', new THREE.BufferAttribute(domeUvArr, 2));
   domeShellGeo.setIndex(domeIndices);
 
+  const outerDomeGeo = trackGeo(new THREE.BufferGeometry());
+  const outerDomePosAttr = new THREE.BufferAttribute(outerDomePosArr, 3);
+  outerDomeGeo.setAttribute('position', outerDomePosAttr);
+  outerDomeGeo.setAttribute('uv', new THREE.BufferAttribute(domeUvArr, 2));
+  outerDomeGeo.setIndex(domeIndices);
+
   const domeShellUniforms = {
     uRealSunPos: { value: new THREE.Vector3(0, HSUN, 500) },
     uHotspotPos: { value: new THREE.Vector3(0, 48, -KOBAYASHI_OUTER_HOTSPOT_R) },
+    uWaterIor: { value: DEFAULT_FIRMAMENT_WATER_IOR },
+    uTime: { value: 0 },
   };
   const domeShellMat = trackMat(
     new THREE.ShaderMaterial({
@@ -773,23 +810,43 @@ export function createKobayashiOuterWorldsSystem(): KobayashiOuterWorldsSystem {
       fragmentShader: `
         uniform vec3 uRealSunPos;
         uniform vec3 uHotspotPos;
+        uniform float uWaterIor;
+        uniform float uTime;
         varying vec3 vNormalView;
         varying vec3 vViewDir;
         varying vec3 vLocalPos;
         void main() {
           float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
-          float fresnel = pow(1.0 - ndv, 2.2);
+          float iorScale = clamp((uWaterIor - 1.0) / 0.333, 0.15, 1.45);
+          float fresnel = pow(1.0 - ndv, 2.15) * (0.65 + 0.55 * iorScale);
           float rNorm = clamp(length(vLocalPos.xz) / ${KOBAYASHI_OUTER_RING_R.toFixed(1)}, 0.0, 1.0);
+          float isLower = 1.0 - smoothstep(-60.0, 60.0, vLocalPos.y);
+
+          // Traveling aqueous optical caustic ripple inside spherical water layer
+          float rippleA = sin(vLocalPos.x * 0.0052 + vLocalPos.y * 0.0041 + uTime * 0.42);
+          float rippleB = cos(vLocalPos.z * 0.0055 - vLocalPos.y * 0.0038 - uTime * 0.34);
+          float waterShimmer = max(0.0, 0.5 + 0.5 * rippleA * rippleB) * iorScale;
 
           float dSun = length(vLocalPos - uRealSunPos);
-          float sunGlint = exp(-dSun * 0.0011) * 0.45;
-          float dHot = length(vLocalPos.xz - uHotspotPos.xz);
-          float coldGlint = exp(-dHot * 0.00095) * 0.38;
+          float sunGlint = exp(-dSun * 0.00105) * 0.46;
+          float dHot = length(vLocalPos - uHotspotPos);
+          float coldGlint = exp(-dHot * 0.00095) * 0.42;
 
-          vec3 baseCol = mix(vec3(0.22, 0.64, 0.96), vec3(0.98, 0.80, 0.36), sunGlint);
-          baseCol += vec3(0.32, 0.92, 1.0) * coldGlint;
+          // Equatorial plane-of-inertia optical lens seam glow at y ~ 0
+          float eqLens = exp(-abs(vLocalPos.y) * 0.0075) * 0.14;
 
-          float alpha = clamp(0.032 + fresnel * 0.19 + rNorm * 0.04 + sunGlint * 0.14 + coldGlint * 0.11, 0.0, 0.36);
+          vec3 upperWater = mix(vec3(0.14, 0.62, 0.96), vec3(0.28, 0.88, 0.98), waterShimmer * 0.45);
+          vec3 lowerWater = vec3(0.08, 0.34, 0.82);
+          vec3 baseCol = mix(upperWater, lowerWater, isLower * 0.72);
+          baseCol = mix(baseCol, vec3(1.0, 0.82, 0.38), sunGlint);
+          baseCol += vec3(0.24, 0.96, 0.88) * (coldGlint + eqLens);
+
+          float baseOpacity = mix(0.028, 0.016, isLower);
+          float alpha = clamp(
+            baseOpacity + fresnel * mix(0.19, 0.11, isLower) + rNorm * 0.025 + sunGlint * 0.15 + coldGlint * 0.13 + eqLens * 0.14 + waterShimmer * 0.018,
+            0.0,
+            0.34
+          );
           gl_FragColor = vec4(baseCol, alpha);
         }
       `,
@@ -801,12 +858,53 @@ export function createKobayashiOuterWorldsSystem(): KobayashiOuterWorldsSystem {
   domeShellMesh.frustumCulled = false;
   group.add(domeShellMesh);
 
-  // Curved Dome Meridian & Latitude Rib Cage
+  const outerDomeShellMat = trackMat(
+    new THREE.ShaderMaterial({
+      uniforms: domeShellUniforms,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.FrontSide,
+      blending: THREE.AdditiveBlending,
+      vertexShader: `
+        varying vec3 vNormalView;
+        varying vec3 vViewDir;
+        varying vec3 vLocalPos;
+        void main() {
+          vLocalPos = position;
+          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+          vNormalView = normalize(normalMatrix * normal);
+          vViewDir = normalize(-mvPos.xyz);
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `,
+      fragmentShader: `
+        uniform float uWaterIor;
+        varying vec3 vNormalView;
+        varying vec3 vViewDir;
+        varying vec3 vLocalPos;
+        void main() {
+          float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
+          float rim = pow(1.0 - ndv, 3.0);
+          float iorScale = clamp((uWaterIor - 1.0) / 0.333, 0.0, 1.4);
+          float isLower = 1.0 - smoothstep(-80.0, 80.0, vLocalPos.y);
+          vec3 col = mix(vec3(0.32, 0.90, 1.0), vec3(0.16, 0.50, 0.92), isLower);
+          float alpha = clamp(rim * 0.22 * iorScale, 0.0, 0.26);
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+    })
+  );
+  const outerDomeShellMesh = new THREE.Mesh(outerDomeGeo, outerDomeShellMat);
+  outerDomeShellMesh.renderOrder = 4;
+  outerDomeShellMesh.frustumCulled = false;
+  group.add(outerDomeShellMesh);
+
+  // Curved Spherical Firmament Meridian & Latitude Rib Cage
   const ribMeridians = 12;
-  const ribRadSteps = 32;
-  const ribRings = 5;
+  const ribLatSteps = 44;
+  const ribRings = 9;
   const ribRingSegs = 72;
-  const ribSegCount = ribMeridians * ribRadSteps + ribRings * ribRingSegs;
+  const ribSegCount = ribMeridians * ribLatSteps + ribRings * ribRingSegs;
   const domeRibPosArr = new Float32Array(ribSegCount * 6);
   const domeRibGeo = trackGeo(new THREE.BufferGeometry());
   const domeRibAttr = new THREE.BufferAttribute(domeRibPosArr, 3);
@@ -815,7 +913,7 @@ export function createKobayashiOuterWorldsSystem(): KobayashiOuterWorldsSystem {
     new THREE.LineBasicMaterial({
       color: 0x67e8f9,
       transparent: true,
-      opacity: 0.2,
+      opacity: 0.19,
       depthWrite: false,
     })
   );
@@ -823,61 +921,102 @@ export function createKobayashiOuterWorldsSystem(): KobayashiOuterWorldsSystem {
   domeRibLines.frustumCulled = false;
   group.add(domeRibLines);
 
-  let lastBuiltDomeH = -1;
-  let lastBuiltDomeP = -1;
-  const rebuildDomeGeometry = (heightH: number, convexityP: number) => {
-    lastBuiltDomeH = heightH;
-    lastBuiltDomeP = convexityP;
+  let lastBuiltKey = '';
+  const rebuildDomeGeometry = (
+    heightH: number,
+    convexityP: number,
+    shape: FirmamentShapeMode,
+    shellThickness: number
+  ) => {
+    lastBuiltKey = `${shape}_${Math.round(heightH)}_${convexityP.toFixed(2)}_${Math.round(shellThickness)}`;
+    const minPhi = shape === 'waterSphere' ? -Math.PI * 0.5 : 0;
+    const maxPhi = Math.PI * 0.5;
+    const rOut = KOBAYASHI_OUTER_RING_R + shellThickness;
+    const hOut = heightH + shellThickness;
 
-    for (let ri = 0; ri <= domeRadSegs; ri++) {
-      const r = (ri / domeRadSegs) * KOBAYASHI_OUTER_RING_R;
-      const y = domeHeightAtRadius(r, heightH, convexityP, KOBAYASHI_OUTER_RING_R);
+    const evalPt = (phi: number, cosTh: number, sinTh: number, rVal: number, hVal: number): [number, number, number] => {
+      if (shape === 'waterSphere') {
+        const cPhi = Math.cos(phi);
+        const sPhi = Math.sin(phi);
+        return projectDirToFirmamentSurface(
+          cPhi * cosTh,
+          sPhi,
+          cPhi * sinTh,
+          hVal,
+          convexityP,
+          rVal
+        );
+      }
+      const r = Math.cos(phi) * rVal;
+      const y = domeHeightAtRadius(r, hVal, convexityP, rVal, 'upperCap');
+      return [cosTh * r, y, sinTh * r];
+    };
+
+    for (let li = 0; li <= domeLatSegs; li++) {
+      const phi = minPhi + (li / domeLatSegs) * (maxPhi - minPhi);
       for (let ai = 0; ai <= domeAngSegs; ai++) {
         const th = (ai / domeAngSegs) * Math.PI * 2;
-        const pIdx = (ri * (domeAngSegs + 1) + ai) * 3;
-        domePosArr[pIdx] = Math.cos(th) * r;
-        domePosArr[pIdx + 1] = y;
-        domePosArr[pIdx + 2] = Math.sin(th) * r;
+        const ct = Math.cos(th);
+        const st = Math.sin(th);
+        const pIdx = (li * (domeAngSegs + 1) + ai) * 3;
+        const [ix, iy, iz] = evalPt(phi, ct, st, KOBAYASHI_OUTER_RING_R, heightH);
+        domePosArr[pIdx] = ix;
+        domePosArr[pIdx + 1] = iy;
+        domePosArr[pIdx + 2] = iz;
+
+        const [ox, oy, oz] = evalPt(phi, ct, st, rOut, hOut);
+        outerDomePosArr[pIdx] = ox;
+        outerDomePosArr[pIdx + 1] = oy;
+        outerDomePosArr[pIdx + 2] = oz;
       }
     }
     domePosAttr.needsUpdate = true;
     domeShellGeo.computeVertexNormals();
+    outerDomePosAttr.needsUpdate = true;
+    outerDomeGeo.computeVertexNormals();
 
     let ptr = 0;
     for (let mi = 0; mi < ribMeridians; mi++) {
       const th = (mi / ribMeridians) * Math.PI * 2;
       const ct = Math.cos(th);
       const st = Math.sin(th);
-      for (let rs = 0; rs < ribRadSteps; rs++) {
-        const r0 = (rs / ribRadSteps) * KOBAYASHI_OUTER_RING_R;
-        const r1 = ((rs + 1) / ribRadSteps) * KOBAYASHI_OUTER_RING_R;
-        const y0 = domeHeightAtRadius(r0, heightH, convexityP, KOBAYASHI_OUTER_RING_R);
-        const y1 = domeHeightAtRadius(r1, heightH, convexityP, KOBAYASHI_OUTER_RING_R);
-        domeRibPosArr[ptr++] = ct * r0;
+      for (let ls = 0; ls < ribLatSteps; ls++) {
+        const p0 = minPhi + (ls / ribLatSteps) * (maxPhi - minPhi);
+        const p1 = minPhi + ((ls + 1) / ribLatSteps) * (maxPhi - minPhi);
+        const [x0, y0, z0] = evalPt(p0, ct, st, KOBAYASHI_OUTER_RING_R, heightH);
+        const [x1, y1, z1] = evalPt(p1, ct, st, KOBAYASHI_OUTER_RING_R, heightH);
+        domeRibPosArr[ptr++] = x0;
         domeRibPosArr[ptr++] = y0;
-        domeRibPosArr[ptr++] = st * r0;
-        domeRibPosArr[ptr++] = ct * r1;
+        domeRibPosArr[ptr++] = z0;
+        domeRibPosArr[ptr++] = x1;
         domeRibPosArr[ptr++] = y1;
-        domeRibPosArr[ptr++] = st * r1;
+        domeRibPosArr[ptr++] = z1;
       }
     }
     for (let lr = 1; lr <= ribRings; lr++) {
-      const r = (lr / (ribRings + 1)) * KOBAYASHI_OUTER_RING_R;
-      const y = domeHeightAtRadius(r, heightH, convexityP, KOBAYASHI_OUTER_RING_R);
+      const frac = lr / (ribRings + 1);
+      const phi = minPhi + frac * (maxPhi - minPhi);
       for (let s = 0; s < ribRingSegs; s++) {
         const t0 = (s / ribRingSegs) * Math.PI * 2;
         const t1 = ((s + 1) / ribRingSegs) * Math.PI * 2;
-        domeRibPosArr[ptr++] = Math.cos(t0) * r;
-        domeRibPosArr[ptr++] = y;
-        domeRibPosArr[ptr++] = Math.sin(t0) * r;
-        domeRibPosArr[ptr++] = Math.cos(t1) * r;
-        domeRibPosArr[ptr++] = y;
-        domeRibPosArr[ptr++] = Math.sin(t1) * r;
+        const [x0, y0, z0] = evalPt(phi, Math.cos(t0), Math.sin(t0), KOBAYASHI_OUTER_RING_R, heightH);
+        const [x1, y1, z1] = evalPt(phi, Math.cos(t1), Math.sin(t1), KOBAYASHI_OUTER_RING_R, heightH);
+        domeRibPosArr[ptr++] = x0;
+        domeRibPosArr[ptr++] = y0;
+        domeRibPosArr[ptr++] = z0;
+        domeRibPosArr[ptr++] = x1;
+        domeRibPosArr[ptr++] = y1;
+        domeRibPosArr[ptr++] = z1;
       }
     }
     domeRibAttr.needsUpdate = true;
   };
-  rebuildDomeGeometry(DEFAULT_DOME_HEIGHT, DEFAULT_DOME_CONVEXITY);
+  rebuildDomeGeometry(
+    DEFAULT_DOME_HEIGHT,
+    DEFAULT_DOME_CONVEXITY,
+    DEFAULT_FIRMAMENT_SHAPE,
+    DEFAULT_FIRMAMENT_SHELL_THICKNESS
+  );
 
   // 8. Outer 2nd-Sun Cold Optical Hotspot
   const hotspotGroup = new THREE.Group();
@@ -1040,7 +1179,7 @@ export function createKobayashiOuterWorldsSystem(): KobayashiOuterWorldsSystem {
     z: number
   ): { land: KobayashiLandDef | null; elev: number } => {
     let bestLand: KobayashiLandDef | null = null;
-    let bestH = -1.8; // Base glacial ice sheet level
+    let bestH = 0.0; // Base flat plane-of-inertia glacial ice sheet level (y = 0)
     for (let i = 0; i < KOBAYASHI_OUTER_LANDS.length; i++) {
       const land = KOBAYASHI_OUTER_LANDS[i];
       const dx = x - land.wx;
@@ -1096,19 +1235,22 @@ export function createKobayashiOuterWorldsSystem(): KobayashiOuterWorldsSystem {
       showCausticRays,
       domeHeight = DEFAULT_DOME_HEIGHT,
       domeConvexity = DEFAULT_DOME_CONVEXITY,
+      firmamentShape = DEFAULT_FIRMAMENT_SHAPE,
+      waterIor = DEFAULT_FIRMAMENT_WATER_IOR,
+      shellThickness = DEFAULT_FIRMAMENT_SHELL_THICKNESS,
       selectedLandId = null,
     }) => {
       group.visible = visible;
       if (!visible) return;
 
-      if (
-        Math.abs(domeHeight - lastBuiltDomeH) > 0.5 ||
-        Math.abs(domeConvexity - lastBuiltDomeP) > 0.005
-      ) {
-        rebuildDomeGeometry(domeHeight, domeConvexity);
+      const geomKey = `${firmamentShape}_${Math.round(domeHeight)}_${domeConvexity.toFixed(2)}_${Math.round(shellThickness)}`;
+      if (geomKey !== lastBuiltKey) {
+        rebuildDomeGeometry(domeHeight, domeConvexity, firmamentShape, shellThickness);
       }
 
-      const traceKey = `${Math.round(sunLocalPos.x * 2)}_${Math.round(sunLocalPos.z * 2)}_${Math.round(domeHeight)}_${Math.round(domeConvexity * 100)}`;
+      outerDomeShellMesh.visible = waterIor > 1.02;
+
+      const traceKey = `${firmamentShape}_${Math.round(sunLocalPos.x * 2)}_${Math.round(sunLocalPos.z * 2)}_${Math.round(domeHeight)}_${Math.round(domeConvexity * 100)}_${Math.round(waterIor * 1000)}_${Math.round(shellThickness)}`;
       if (traceKey !== lastTraceKey) {
         lastTraceKey = traceKey;
         lastTraceStats = traceDomeMultiBounceVisuals(
@@ -1122,7 +1264,10 @@ export function createKobayashiOuterWorldsSystem(): KobayashiOuterWorldsSystem {
           domeHitPositions,
           domeHitColors,
           groundHitPositions,
-          KOBAYASHI_OUTER_RING_R
+          KOBAYASHI_OUTER_RING_R,
+          firmamentShape,
+          waterIor,
+          shellThickness
         );
         causticRayGeo.setDrawRange(0, lastTraceStats.segmentCount * 2);
         causticRayPosAttr.needsUpdate = true;
@@ -1159,8 +1304,10 @@ export function createKobayashiOuterWorldsSystem(): KobayashiOuterWorldsSystem {
 
       domeShellUniforms.uRealSunPos.value.copy(sunLocalPos);
       domeShellUniforms.uHotspotPos.value.set(hotX, hotY, hotZ);
+      domeShellUniforms.uWaterIor.value = waterIor;
+      domeShellUniforms.uTime.value = timeSec;
 
-      anchors.hotspot.set(hotX, hotY + 28, hotZ);
+      anchors.hotspot.set(hotX, hotY + 46, hotZ);
       anchors.n1Ring.set(perpX * KOBAYASHI_N1_RING_R, 18, perpZ * KOBAYASHI_N1_RING_R);
       anchors.landsCluster.set(
         -perpX * KOBAYASHI_N2_RING_R * 0.94,

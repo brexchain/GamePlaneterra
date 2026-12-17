@@ -82,10 +82,15 @@ import {
   warpSpeedFromRatio,
 } from '../engine/astronomy';
 import {
+  FirmamentShapeMode,
   MAX_DOME_CONVEXITY,
   MAX_DOME_HEIGHT,
+  MAX_SHELL_THICKNESS,
+  MAX_WATER_IOR,
   MIN_DOME_CONVEXITY,
   MIN_DOME_HEIGHT,
+  MIN_SHELL_THICKNESS,
+  MIN_WATER_IOR,
 } from '../engine/domeRaytracer';
 import { CARTOGRAPHY_KNOWLEDGE, HISTORICAL_MAPS } from '../engine/historicalMaps';
 import {
@@ -216,7 +221,14 @@ interface IosBottomDockProps {
   onViewConstellationHemisphere: (hemi: 'north' | 'south') => void;
   onOpenTfeUnion?: () => void;
   onJumpTfeCheckpoint?: (utcHour: 0 | 6 | 12 | 18, solsticeDec21?: boolean) => void;
-  onSetDomeParams?: (opts: { height?: number; convexity?: number }) => void;
+  onSetDomeParams?: (opts: {
+    height?: number;
+    convexity?: number;
+    shape?: FirmamentShapeMode;
+    waterIor?: number;
+    shellThickness?: number;
+  }) => void;
+  onFocusWanderingStar?: (id: string) => void;
   onToggleStripDaylight?: (enabled: boolean) => void;
   skySubTabSignal?: { subTab: SkySubTab; nonce: number } | null;
   onFocusAntarcticaOverview?: (enablePins?: boolean) => void;
@@ -332,6 +344,7 @@ const LABEL_OPTIC_SWITCHES: Array<[keyof LayerToggles, string]> = [
   ['geoLabels', 'Regions'],
   ['sunTrack', 'Sun Track'],
   ['constellations', 'Constellations'],
+  ['wanderingStars', 'Wandering Stars'],
   ['coffeeCup', 'Coffee Cup'],
   ['kobayashiOuter', 'Kobayashi 32 Lands'],
   ['antarcticaPins', 'Antarctica Stations'],
@@ -450,6 +463,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
   onOpenTfeUnion,
   onJumpTfeCheckpoint,
   onSetDomeParams,
+  onFocusWanderingStar,
   onToggleStripDaylight,
   skySubTabSignal,
   onFocusAntarcticaOverview,
@@ -3452,48 +3466,87 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                   </div>
                 )}
 
-                {/* SUB-TAB 4: 2ND SUN RAYTRACER, DOME SLIDERS & TFE UNION GLACIER 24H SUN */}
+                {/* SUB-TAB 4: 2ND SUN RAYTRACER, AQUEOUS SPHERE SLIDERS & WANDERING STARS */}
                 {skySubTab === 'tfe' && (
                   <div className="space-y-2">
-                    <div className="grid grid-cols-2 gap-1.5">
+                    <div className="grid grid-cols-3 gap-1">
                       <button
                         type="button"
                         aria-pressed={snap.layers.secondSunCusp}
                         onClick={() => onToggleSecondSun(!snap.layers.secondSunCusp)}
-                        className={`py-1.5 px-2 rounded-lg border text-[10.5px] font-semibold cursor-pointer ${
+                        className={`py-1.5 px-1.5 rounded-lg border text-[10px] font-semibold cursor-pointer truncate ${
                           snap.layers.secondSunCusp
                             ? 'bg-yellow-400/25 text-yellow-100 border-yellow-300/75'
                             : 'bg-slate-800/85 text-slate-200 border-slate-600/60'
                         }`}
                       >
-                        {snap.layers.secondSunCusp ? '☀ 2nd Sun & Rays On' : '☀ 2nd Sun & Rays Off'}
+                        {snap.layers.secondSunCusp ? '☀ Rays On' : '☀ Rays Off'}
                       </button>
 
                       <button
                         type="button"
                         aria-pressed={snap.layers.kobayashiOuter}
                         onClick={() => onSetLayer('kobayashiOuter', !snap.layers.kobayashiOuter)}
-                        className={`py-1.5 px-2 rounded-lg border text-[10.5px] font-semibold cursor-pointer ${
+                        className={`py-1.5 px-1.5 rounded-lg border text-[10px] font-semibold cursor-pointer truncate ${
                           snap.layers.kobayashiOuter
                             ? 'bg-cyan-500/25 text-cyan-100 border-cyan-400/75'
                             : 'bg-slate-800/85 text-slate-200 border-slate-600/60'
                         }`}
                       >
-                        {snap.layers.kobayashiOuter ? 'Kobayashi Lands On' : 'Kobayashi Off'}
+                        {snap.layers.kobayashiOuter ? 'Sphere On' : 'Sphere Off'}
+                      </button>
+
+                      <button
+                        type="button"
+                        aria-pressed={snap.layers.wanderingStars}
+                        onClick={() => onSetLayer('wanderingStars', !snap.layers.wanderingStars)}
+                        className={`py-1.5 px-1.5 rounded-lg border text-[10px] font-semibold cursor-pointer truncate ${
+                          snap.layers.wanderingStars
+                            ? 'bg-indigo-500/30 text-indigo-100 border-indigo-400/75'
+                            : 'bg-slate-800/85 text-slate-200 border-slate-600/60'
+                        }`}
+                      >
+                        {snap.layers.wanderingStars ? '☿ Planets On' : '☿ Planets Off'}
                       </button>
                     </div>
 
                     {onSetDomeParams && (
                       <div className="p-2 rounded-lg bg-slate-900/80 border border-slate-700/60 space-y-2">
                         <div className="flex items-center justify-between text-[10px] font-mono-tabular text-slate-300">
-                          <span>Reflective Dome Geometry</span>
+                          <span>Aqueous Firmament Optics</span>
                           <span className="text-cyan-300">
-                            {snap.domeHotspotBounceCount} rays · R {snap.domeCausticRadiusKm.toLocaleString('en-US')} km
+                            {snap.domeHotspotBounceCount}B · {snap.domeTirBounceCount} TIR · {snap.domeCausticRadiusKm.toLocaleString('en-US')} km
                           </span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-1">
+                          <button
+                            type="button"
+                            aria-pressed={snap.firmamentShape === 'waterSphere'}
+                            onClick={() => onSetDomeParams({ shape: 'waterSphere' })}
+                            className={`py-1 px-1.5 rounded border text-[10px] font-semibold cursor-pointer ${
+                              snap.firmamentShape === 'waterSphere'
+                                ? 'bg-cyan-500 text-slate-950 border-cyan-300'
+                                : 'bg-slate-800/90 text-slate-300 border-slate-700/60'
+                            }`}
+                          >
+                            Full Water Sphere
+                          </button>
+                          <button
+                            type="button"
+                            aria-pressed={snap.firmamentShape === 'upperCap'}
+                            onClick={() => onSetDomeParams({ shape: 'upperCap' })}
+                            className={`py-1 px-1.5 rounded border text-[10px] font-semibold cursor-pointer ${
+                              snap.firmamentShape === 'upperCap'
+                                ? 'bg-amber-500 text-slate-950 border-amber-300'
+                                : 'bg-slate-800/90 text-slate-300 border-slate-700/60'
+                            }`}
+                          >
+                            Upper Cap Dome
+                          </button>
                         </div>
                         <div>
                           <div className="flex justify-between text-[10px] text-slate-300">
-                            <span>Dome Height H</span>
+                            <span>Firmament Height H</span>
                             <span className="font-mono-tabular text-amber-300">{snap.domeHeight.toFixed(0)}</span>
                           </div>
                           <input
@@ -3522,6 +3575,70 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                             onChange={(e) => onSetDomeParams({ convexity: Number(e.target.value) })}
                             className="w-full h-1.5 accent-cyan-400 cursor-pointer"
                           />
+                        </div>
+                        <div>
+                          <div className="flex justify-between text-[10px] text-slate-300">
+                            <span>Water IOR (n_w) · θc {snap.domeCriticalAngleDeg.toFixed(1)}°</span>
+                            <span className="font-mono-tabular text-cyan-300">
+                              {snap.firmamentWaterIor.toFixed(3)} · R {snap.domeAvgFresnelPct.toFixed(0)}%
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            aria-label="Firmament water IOR"
+                            min={MIN_WATER_IOR}
+                            max={MAX_WATER_IOR}
+                            step={0.005}
+                            value={snap.firmamentWaterIor}
+                            onChange={(e) => onSetDomeParams({ waterIor: Number(e.target.value) })}
+                            className="w-full h-1.5 accent-cyan-400 cursor-pointer"
+                          />
+                        </div>
+                        <div>
+                          <div className="flex justify-between text-[10px] text-slate-300">
+                            <span>Water Shell Thickness</span>
+                            <span className="font-mono-tabular text-teal-300">{Math.round(snap.firmamentShellThickness)} u</span>
+                          </div>
+                          <input
+                            type="range"
+                            aria-label="Water shell thickness"
+                            min={MIN_SHELL_THICKNESS}
+                            max={MAX_SHELL_THICKNESS}
+                            step={10}
+                            value={snap.firmamentShellThickness}
+                            onChange={(e) => onSetDomeParams({ shellThickness: Number(e.target.value) })}
+                            className="w-full h-1.5 accent-teal-400 cursor-pointer"
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {snap.wanderingStars.length > 0 && (
+                      <div className="p-2 rounded-lg bg-slate-900/80 border border-indigo-400/35 space-y-1.5">
+                        <div className="flex items-center justify-between text-[10px]">
+                          <span className="font-semibold text-indigo-200">
+                            Wandering Stars in Firmament Shell
+                          </span>
+                          <span className="font-mono-tabular text-slate-400">Click to focus</span>
+                        </div>
+                        <div className="grid grid-cols-5 gap-1">
+                          {snap.wanderingStars.map((w) => (
+                            <button
+                              key={w.id}
+                              type="button"
+                              title={`${w.name} · Dec ${w.decDeg.toFixed(1)}° · Elong ${Math.round(w.elongDeg)}°${w.isRetrograde ? ' · Retrograde' : ''}`}
+                              onClick={() => onFocusWanderingStar?.(w.id)}
+                              className="py-1 px-1 rounded bg-slate-800/90 hover:border-cyan-400 border border-slate-700/70 text-center cursor-pointer"
+                            >
+                              <div className="text-[11px] font-bold text-slate-100 leading-none">
+                                {w.symbol}
+                                {w.isRetrograde && (
+                                  <span className="text-amber-300 text-[9px] ml-0.5">℞</span>
+                                )}
+                              </div>
+                              <div className="text-[8.5px] text-slate-300 truncate mt-0.5">{w.name}</div>
+                            </button>
+                          ))}
                         </div>
                       </div>
                     )}

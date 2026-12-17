@@ -26,6 +26,7 @@ interface CompassAndLegendProps {
   onSetCameraRoll: (rollDeg: number) => void;
   onToggleFlip: () => void;
   onSetFlipAxis: (axis: FlipAxis) => void;
+  onSetExaggeration?: (v: number) => void;
 }
 
 const IR_PALETTE = [
@@ -84,6 +85,7 @@ export const CompassAndLegend: React.FC<CompassAndLegendProps> = ({
   onSetCameraRoll,
   onToggleFlip,
   onSetFlipAxis,
+  onSetExaggeration,
 }) => {
   const cupCanvasRef = useRef<HTMLCanvasElement>(null);
   const [cupMinimized, setCupMinimized] = useState(false);
@@ -754,6 +756,44 @@ export const CompassAndLegend: React.FC<CompassAndLegendProps> = ({
                     </button>
                   </div>
                 </div>
+
+                {/* Vertical Exaggeration Slider loaded directly in NAV · ATTITUDE */}
+                {onSetExaggeration && (
+                  <div className="col-span-2 mt-0.5 pt-1.5 border-t border-slate-700/55 space-y-1">
+                    <div className="flex items-center justify-between text-[10px]">
+                      <span className="font-semibold text-slate-300">Vertical Exaggeration</span>
+                      <span className="font-mono tabular-nums font-bold text-amber-300">
+                        {snap.exaggeration}×
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Vertical Exaggeration"
+                      min={10}
+                      max={500}
+                      step={1}
+                      value={snap.exaggeration}
+                      onChange={(e) => onSetExaggeration(Number(e.target.value))}
+                      className="w-full h-1.5 accent-amber-400 cursor-pointer"
+                    />
+                    <div className="grid grid-cols-4 gap-1">
+                      {[25, 101, 250, 500].map((v) => (
+                        <button
+                          key={v}
+                          type="button"
+                          onClick={() => onSetExaggeration(v)}
+                          className={`py-0.5 rounded text-[9.5px] font-mono tabular-nums border cursor-pointer transition-colors ${
+                            Math.abs(snap.exaggeration - v) <= 5
+                              ? 'bg-amber-500/25 border-amber-400 text-amber-200 font-bold'
+                              : 'bg-slate-900/75 hover:bg-slate-800 border-slate-700/70 text-slate-300'
+                          }`}
+                        >
+                          {v}×
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Expandable Gyroscope Tilt, Horizon & Roll Options Drawer */}

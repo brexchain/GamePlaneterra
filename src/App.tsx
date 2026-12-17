@@ -28,7 +28,13 @@ import {
   NPC_MOON_AGL_M,
   NPC_SUN_AGL_M,
 } from './engine/astronomy';
-import { DEFAULT_DOME_CONVEXITY, DEFAULT_DOME_HEIGHT } from './engine/domeRaytracer';
+import {
+  DEFAULT_DOME_CONVEXITY,
+  DEFAULT_DOME_HEIGHT,
+  DEFAULT_FIRMAMENT_SHAPE,
+  DEFAULT_FIRMAMENT_SHELL_THICKNESS,
+  DEFAULT_FIRMAMENT_WATER_IOR,
+} from './engine/domeRaytracer';
 import {
   ContextMenuState,
   EngineSnapshot,
@@ -74,8 +80,8 @@ const INITIAL_SNAPSHOT: EngineSnapshot = {
   wireframeColor: DEFAULT_WIREFRAME_COLOR,
   bandStep: 500,
   agl: 0,
-  meshDetail: 1024,
-  autoMeshLod: true,
+  meshDetail: 512,
+  autoMeshLod: false,
   polarityDir: 1,
   sunLat: 0,
   sunLon: -34,
@@ -155,8 +161,15 @@ const INITIAL_SNAPSHOT: EngineSnapshot = {
   stripDaylightForStars: false,
   domeHeight: DEFAULT_DOME_HEIGHT,
   domeConvexity: DEFAULT_DOME_CONVEXITY,
+  firmamentShape: DEFAULT_FIRMAMENT_SHAPE,
+  firmamentWaterIor: DEFAULT_FIRMAMENT_WATER_IOR,
+  firmamentShellThickness: DEFAULT_FIRMAMENT_SHELL_THICKNESS,
   domeHotspotBounceCount: 0,
-  domeCausticRadiusKm: 29823,
+  domeTirBounceCount: 0,
+  domeCriticalAngleDeg: 48.6,
+  domeAvgFresnelPct: 0,
+  domeCausticRadiusKm: 40867,
+  wanderingStars: [],
   cityPair: {
     stops: [],
     from: null,
@@ -191,7 +204,7 @@ const INITIAL_SNAPSHOT: EngineSnapshot = {
     peakLabels: true,
     cityLabels: true,
     trenchLabels: true,
-    lidarLabels: true,
+    lidarLabels: false,
     geoLabels: true,
     autoCullZoomLabels: true,
     magLines: false,
@@ -212,10 +225,11 @@ const INITIAL_SNAPSHOT: EngineSnapshot = {
     sunTrack: true,
     moonTrack: false,
     constellations: false,
+    wanderingStars: true,
     coffeeCup: false,
     secondSunCusp: false,
     kobayashiOuter: true,
-    antarcticaPins: false,
+    antarcticaPins: true,
     polarEclipseBeam: false,
     altitudeSlice: true,
     faceted: false,
@@ -1242,6 +1256,7 @@ export default function App() {
           engineRef.current?.jumpTfeCheckpoint(utcHour, solsticeDec21)
         }
         onSetDomeParams={(opts) => engineRef.current?.setDomeParams(opts)}
+        onFocusWanderingStar={(id) => engineRef.current?.focusWanderingStar(id)}
         onToggleStripDaylight={(en) => engineRef.current?.setStripDaylightForStars(en)}
         skySubTabSignal={skySubTabSignal}
         onFocusAntarcticaOverview={(enablePins = true) =>
@@ -1495,6 +1510,7 @@ export default function App() {
             }}
             onToggleStripDaylight={(en) => engineRef.current?.setStripDaylightForStars(en)}
             onSetDomeParams={(opts) => engineRef.current?.setDomeParams(opts)}
+            onFocusWanderingStar={(id) => engineRef.current?.focusWanderingStar(id)}
             onToggleGlobe={() => engineRef.current?.toggleGlobe()}
             onSetPlaying={(play) => engineRef.current?.setSpeed(play ? '3600' : '0')}
           />
@@ -1644,6 +1660,7 @@ export default function App() {
         onViewConstellationHemisphere={(h) => engineRef.current?.viewConstellationHemisphere(h)}
         onOpenTfeUnion={() => engineRef.current?.setTfeUnionMode(true)}
         onOpenSkySubTab={handleOpenSkySubTab}
+        onSetDomeParams={(opts) => engineRef.current?.setDomeParams(opts)}
         onJumpTfeCheckpoint={(utcHour, solsticeDec21) =>
           engineRef.current?.jumpTfeCheckpoint(utcHour, solsticeDec21)
         }

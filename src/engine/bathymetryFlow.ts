@@ -187,7 +187,8 @@ export interface BathymetryFlowSystem {
 }
 
 export function createBathymetryFlowSystem(
-  initialSampleAltM: (lon: number, lat: number) => number
+  initialSampleAltM: (lon: number, lat: number) => number,
+  skipInitialBuild = false
 ): BathymetryFlowSystem {
   const uniforms = {
     uTime: { value: 0 },
@@ -573,7 +574,9 @@ export function createBathymetryFlowSystem(
     lines.geometry = nextLineGeo;
   };
 
-  buildBundle(initialSampleAltM);
+  if (!skipInitialBuild) {
+    buildBundle(initialSampleAltM);
+  }
 
   return {
     dots,

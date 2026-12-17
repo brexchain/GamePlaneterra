@@ -1,4 +1,4 @@
-import { DISK_RAD } from '../engine/astronomy';
+const DISK_RAD = 1000;
 
 export const KOBAYASHI_INNER_ICE_R = 1004;
 export const KOBAYASHI_N1_RING_R = 1480;

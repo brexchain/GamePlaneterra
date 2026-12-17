@@ -1,3 +1,6 @@
+import type { WanderingStarTelemetry } from '../engine/astronomy';
+import type { FirmamentShapeMode } from '../engine/domeRaytracer';
+
 export type PlaceCategory =
   | 'Europe'
   | 'Asia'
@@ -452,6 +455,7 @@ export interface LayerToggles {
   sunTrack: boolean;
   moonTrack: boolean;
   constellations: boolean;
+  wanderingStars: boolean;
   coffeeCup: boolean;
   secondSunCusp: boolean;
   kobayashiOuter: boolean;
@@ -685,8 +689,15 @@ export interface EngineSnapshot {
   stripDaylightForStars: boolean;
   domeHeight: number;
   domeConvexity: number;
+  firmamentShape: FirmamentShapeMode;
+  firmamentWaterIor: number;
+  firmamentShellThickness: number;
   domeHotspotBounceCount: number;
+  domeTirBounceCount: number;
+  domeCriticalAngleDeg: number;
+  domeAvgFresnelPct: number;
   domeCausticRadiusKm: number;
+  wanderingStars: WanderingStarTelemetry[];
   cityPair: CityPairSnapshot;
   layers: LayerToggles;
   ruler: RulerState;

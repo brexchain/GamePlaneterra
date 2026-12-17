@@ -2,6 +2,10 @@ import * as THREE from 'three';
 import {
   DEFAULT_DOME_CONVEXITY,
   DEFAULT_DOME_HEIGHT,
+  DEFAULT_FIRMAMENT_SHAPE,
+  DEFAULT_FIRMAMENT_SHELL_THICKNESS,
+  DEFAULT_FIRMAMENT_WATER_IOR,
+  FirmamentShapeMode,
   solveDomeCausticFocus,
 } from './domeRaytracer';
 
@@ -623,6 +627,9 @@ export interface TfeUnionTelemetry {
   domeCausticRadiusKm: number;
   domeDominantBounce: number;
   domeMultiBounceRays: number;
+  domeTirBounceCount: number;
+  domeCriticalAngleDeg: number;
+  domeAvgFresnelPct: number;
   obsShadowAz: number;
   realShadowAz: number;
   secondSunShadowAz: number;
@@ -638,7 +645,10 @@ export function computeTfeUnionTelemetry(
   simTimeMs: number,
   a = astro(simTimeMs),
   domeHeight = DEFAULT_DOME_HEIGHT,
-  domeConvexity = DEFAULT_DOME_CONVEXITY
+  domeConvexity = DEFAULT_DOME_CONVEXITY,
+  firmamentShape: FirmamentShapeMode = DEFAULT_FIRMAMENT_SHAPE,
+  waterIor = DEFAULT_FIRMAMENT_WATER_IOR,
+  shellThickness = DEFAULT_FIRMAMENT_SHELL_THICKNESS
 ): TfeUnionTelemetry {
   const obsSun = azAlt(UNION_GLACIER_LAT, UNION_GLACIER_LON, a.sLat, a.sLon);
   const sun3d = gpos(a.sLon, a.sLat, HSUN);
@@ -669,7 +679,11 @@ export function computeTfeUnionTelemetry(
     sun3d.y,
     sun3d.z,
     domeHeight,
-    domeConvexity
+    domeConvexity,
+    undefined,
+    firmamentShape,
+    waterIor,
+    shellThickness
   );
   const outerHotX = domeFocus.hotX;
   const outerHotY = Math.min(260, Math.max(26, domeFocus.hotY));
@@ -720,6 +734,9 @@ export function computeTfeUnionTelemetry(
     domeCausticRadiusKm,
     domeDominantBounce: domeFocus.dominantBounce,
     domeMultiBounceRays: domeFocus.multiBounceRays,
+    domeTirBounceCount: domeFocus.tirBounceCount,
+    domeCriticalAngleDeg: domeFocus.criticalAngleDeg,
+    domeAvgFresnelPct: domeFocus.avgFresnelPct,
     obsShadowAz,
     realShadowAz,
     secondSunShadowAz,
@@ -730,6 +747,282 @@ export function computeTfeUnionTelemetry(
     cuspLocalY,
     cuspLocalZ,
   };
+}
+
+export type WanderingStarId = 'mercury' | 'venus' | 'mars' | 'jupiter' | 'saturn';
+
+export interface WanderingStarTelemetry {
+  id: WanderingStarId;
+  symbol: string;
+  name: string;
+  colorHex: number;
+  raHours: number;
+  decDeg: number;
+  eclLonDeg: number;
+  eclLatDeg: number;
+  elongDeg: number;
+  isRetrograde: boolean;
+  hasRing: boolean;
+  sizeScale: number;
+  subLonDeg: number;
+  obsAzDeg: number;
+  obsAltDeg: number;
+}
+
+interface KeplerElem {
+  a: number;
+  aDot: number;
+  e: number;
+  eDot: number;
+  I: number;
+  IDot: number;
+  L: number;
+  LDot: number;
+  wBar: number;
+  wBarDot: number;
+  O: number;
+  ODot: number;
+}
+
+// JPL Table 1 J2000 Keplerian elements (1800 AD - 2050 AD)
+const KEPLER_EARTH: KeplerElem = {
+  a: 1.00000261,
+  aDot: 0.00000562,
+  e: 0.01671123,
+  eDot: -0.00004392,
+  I: -0.00001531,
+  IDot: -0.01294668,
+  L: 100.46457166,
+  LDot: 35999.37244981,
+  wBar: 102.93768193,
+  wBarDot: 0.32327364,
+  O: 0.0,
+  ODot: 0.0,
+};
+
+const WANDERER_SPECS: ReadonlyArray<{
+  id: WanderingStarId;
+  symbol: string;
+  name: string;
+  colorHex: number;
+  hasRing: boolean;
+  sizeScale: number;
+  elem: KeplerElem;
+}> = [
+  {
+    id: 'mercury',
+    symbol: '☿',
+    name: 'Mercury',
+    colorHex: 0xd6d3d1,
+    hasRing: false,
+    sizeScale: 0.78,
+    elem: {
+      a: 0.38709927,
+      aDot: 0.00000037,
+      e: 0.20563593,
+      eDot: 0.00001906,
+      I: 7.00497902,
+      IDot: -0.00594749,
+      L: 252.2503235,
+      LDot: 149472.67411175,
+      wBar: 77.45779628,
+      wBarDot: 0.16047689,
+      O: 48.33076593,
+      ODot: -0.12534081,
+    },
+  },
+  {
+    id: 'venus',
+    symbol: '♀',
+    name: 'Venus',
+    colorHex: 0xfef08a,
+    hasRing: false,
+    sizeScale: 1.15,
+    elem: {
+      a: 0.72333566,
+      aDot: 0.0000039,
+      e: 0.00677672,
+      eDot: -0.00004107,
+      I: 3.39467605,
+      IDot: -0.0007889,
+      L: 181.9790995,
+      LDot: 58517.81538729,
+      wBar: 131.60246718,
+      wBarDot: 0.00268329,
+      O: 76.67984255,
+      ODot: -0.27769418,
+    },
+  },
+  {
+    id: 'mars',
+    symbol: '♂',
+    name: 'Mars',
+    colorHex: 0xf97316,
+    hasRing: false,
+    sizeScale: 1.0,
+    elem: {
+      a: 1.52371034,
+      aDot: 0.00001847,
+      e: 0.0933941,
+      eDot: 0.00007882,
+      I: 1.84969142,
+      IDot: -0.00813131,
+      L: -4.55343205,
+      LDot: 19140.30268499,
+      wBar: -23.94362959,
+      wBarDot: 0.44441088,
+      O: 49.55953891,
+      ODot: -0.29257343,
+    },
+  },
+  {
+    id: 'jupiter',
+    symbol: '♃',
+    name: 'Jupiter',
+    colorHex: 0xfde68a,
+    hasRing: false,
+    sizeScale: 1.32,
+    elem: {
+      a: 5.202887,
+      aDot: -0.00011607,
+      e: 0.04838624,
+      eDot: -0.00013253,
+      I: 1.30439695,
+      IDot: -0.00183714,
+      L: 34.39644051,
+      LDot: 3034.74612775,
+      wBar: 14.72847983,
+      wBarDot: 0.21252668,
+      O: 100.47390909,
+      ODot: 0.20469106,
+    },
+  },
+  {
+    id: 'saturn',
+    symbol: '♄',
+    name: 'Saturn',
+    colorHex: 0xfcd34d,
+    hasRing: true,
+    sizeScale: 1.24,
+    elem: {
+      a: 9.53667594,
+      aDot: -0.0012506,
+      e: 0.05386179,
+      eDot: -0.00050991,
+      I: 2.48599187,
+      IDot: 0.00193609,
+      L: 49.95424423,
+      LDot: 1222.49362201,
+      wBar: 92.59887831,
+      wBarDot: -0.41897216,
+      O: 113.66242448,
+      ODot: -0.28867794,
+    },
+  },
+];
+
+function helioEclipticXYZ(el: KeplerElem, T: number): [number, number, number] {
+  const a = el.a + el.aDot * T;
+  const e = el.e + el.eDot * T;
+  const I = (el.I + el.IDot * T) * RAD_DEG;
+  const L = el.L + el.LDot * T;
+  const wBar = el.wBar + el.wBarDot * T;
+  const O = (el.O + el.ODot * T) * RAD_DEG;
+  const w = (wBar * RAD_DEG) - O;
+  const M = (((L - wBar) % 360) + 360) % 360;
+  const mRad = M * RAD_DEG;
+
+  let E = mRad + e * Math.sin(mRad);
+  for (let iter = 0; iter < 5; iter++) {
+    const f = E - e * Math.sin(E) - mRad;
+    const fp = 1 - e * Math.cos(E);
+    E -= f / (fp || 1);
+  }
+
+  const xp = a * (Math.cos(E) - e);
+  const yp = a * Math.sqrt(Math.max(0, 1 - e * e)) * Math.sin(E);
+
+  const cosO = Math.cos(O);
+  const sinO = Math.sin(O);
+  const cosW = Math.cos(w);
+  const sinW = Math.sin(w);
+  const cosI = Math.cos(I);
+  const sinI = Math.sin(I);
+
+  const x =
+    (cosO * cosW - sinO * sinW * cosI) * xp +
+    (-cosO * sinW - sinO * cosW * cosI) * yp;
+  const y =
+    (sinO * cosW + cosO * sinW * cosI) * xp +
+    (-sinO * sinW + cosO * cosW * cosI) * yp;
+  const z = sinW * sinI * xp + cosW * sinI * yp;
+
+  return [x, y, z];
+}
+
+function geoEclipticLonLat(el: KeplerElem, tMs: number): { lonDeg: number; latDeg: number } {
+  const T = (tMs - Date.UTC(2000, 0, 1, 12)) / (36525 * 864e5);
+  const [px, py, pz] = helioEclipticXYZ(el, T);
+  const [ex, ey, ez] = helioEclipticXYZ(KEPLER_EARTH, T);
+  const gx = px - ex;
+  const gy = py - ey;
+  const gz = pz - ez;
+  const r = Math.hypot(gx, gy, gz) || 1;
+  const lonDeg = ((Math.atan2(gy, gx) / RAD_DEG) + 360) % 360;
+  const latDeg = Math.asin(Math.max(-1, Math.min(1, gz / r))) / RAD_DEG;
+  return { lonDeg, latDeg };
+}
+
+export function computeWanderingStars(
+  simTimeMs: number,
+  obsLat = 15,
+  obsLon = -24
+): WanderingStarTelemetry[] {
+  const d = (simTimeMs - Date.UTC(2000, 0, 1, 12)) / 864e5;
+  const gmstDeg = 280.46061837 + 360.98564736629 * d;
+  const eps = (23.439 - 4e-7 * d) * RAD_DEG;
+
+  const g = (357.528 + 0.9856003 * d) * RAD_DEG;
+  const sunEclLon = (((280.46 + 0.9856474 * d + 1.915 * Math.sin(g) + 0.02 * Math.sin(2 * g)) % 360) + 360) % 360;
+
+  return WANDERER_SPECS.map((spec) => {
+    const cur = geoEclipticLonLat(spec.elem, simTimeMs);
+    const prev = geoEclipticLonLat(spec.elem, simTimeMs - 432e5);
+    const next = geoEclipticLonLat(spec.elem, simTimeMs + 432e5);
+    const dLon = (((next.lonDeg - prev.lonDeg + 540) % 360) - 180);
+    const isRetrograde = dLon < -0.005;
+
+    const lam = cur.lonDeg * RAD_DEG;
+    const bet = cur.latDeg * RAD_DEG;
+    const xe = Math.cos(bet) * Math.cos(lam);
+    const ye = Math.cos(bet) * Math.sin(lam) * Math.cos(eps) - Math.sin(bet) * Math.sin(eps);
+    const ze = Math.cos(bet) * Math.sin(lam) * Math.sin(eps) + Math.sin(bet) * Math.cos(eps);
+
+    const raDeg = ((Math.atan2(ye, xe) / RAD_DEG) + 360) % 360;
+    const raHours = raDeg / 15;
+    const decDeg = Math.asin(Math.max(-1, Math.min(1, ze))) / RAD_DEG;
+    const subLonDeg = normLon(raDeg - gmstDeg);
+    const obsView = azAlt(obsLat, obsLon, decDeg, subLonDeg);
+    const elongDeg = Math.abs((((cur.lonDeg - sunEclLon + 540) % 360) - 180));
+
+    return {
+      id: spec.id,
+      symbol: spec.symbol,
+      name: spec.name,
+      colorHex: spec.colorHex,
+      raHours,
+      decDeg,
+      eclLonDeg: cur.lonDeg,
+      eclLatDeg: cur.latDeg,
+      elongDeg,
+      isRetrograde,
+      hasRing: spec.hasRing,
+      sizeScale: spec.sizeScale,
+      subLonDeg,
+      obsAzDeg: obsView.az,
+      obsAltDeg: obsView.alt,
+    };
+  });
 }
 
 

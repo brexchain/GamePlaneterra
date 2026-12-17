@@ -32,8 +32,8 @@ export const CONSTELLATIONS: ConstellationDef[] = [
   // ================= NORTHERN CELESTIAL HEMISPHERE =================
   {
     id: 'umi',
-    name: 'Ursa Minor',
-    shortLabel: '✦ Ursa Minor (Polaris)',
+    name: 'Ursa Minor (Little Dipper)',
+    shortLabel: '✦ Little Dipper · Ursa Minor (Polaris)',
     hemisphere: 'north',
     centerRaHours: 15.0,
     centerDecDeg: 78.0,
@@ -58,8 +58,8 @@ export const CONSTELLATIONS: ConstellationDef[] = [
   },
   {
     id: 'uma',
-    name: 'Ursa Major',
-    shortLabel: '✦ Ursa Major (Big Dipper)',
+    name: 'Ursa Major (Big Dipper)',
+    shortLabel: '✦ Big Dipper · Ursa Major',
     hemisphere: 'north',
     centerRaHours: 12.1,
     centerDecDeg: 56.0,
@@ -257,15 +257,16 @@ export const CONSTELLATIONS: ConstellationDef[] = [
   {
     id: 'cru',
     name: 'Crux (Southern Cross)',
-    shortLabel: '✦ Crux (Southern Cross)',
+    shortLabel: '✦ Southern Cross (Crux)',
     hemisphere: 'south',
     centerRaHours: 12.45,
     centerDecDeg: -60.0,
     stars: [
-      { id: 'cru-acrux', name: 'Acrux', raHours: 12.443, decDeg: -63.099, mag: 0.77, color: 0xcce4ff },
+      { id: 'cru-acrux', name: 'Acrux', raHours: 12.443, decDeg: -63.099, mag: 0.77, color: 0xd8ecff },
       { id: 'cru-gacrux', name: 'Gacrux', raHours: 12.519, decDeg: -57.113, mag: 1.59, color: 0xffb37a },
-      { id: 'cru-mimosa', name: 'Mimosa', raHours: 12.795, decDeg: -59.689, mag: 1.25, color: 0xcbe4ff },
-      { id: 'cru-imai', raHours: 12.252, decDeg: -58.749, mag: 2.79, color: 0xd0e6ff },
+      { id: 'cru-mimosa', name: 'Mimosa', raHours: 12.795, decDeg: -59.689, mag: 1.25, color: 0xd8ecff },
+      { id: 'cru-imai', name: 'Imai', raHours: 12.252, decDeg: -58.749, mag: 2.79, color: 0xdceeff },
+      { id: 'cru-ginan', name: 'Ginan', raHours: 12.356, decDeg: -60.401, mag: 3.59, color: 0xffcf99 },
     ],
     lines: [
       ['cru-acrux', 'cru-gacrux'],
@@ -486,21 +487,28 @@ function createStarDiscTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+const FEATURED_CONSTELLATION_IDS = new Set(['cru', 'ori', 'uma', 'umi']);
+
 export function createConstellationSystem(radius = 1.46e7): ConstellationSystem {
   const group = new THREE.Group();
   const anchors: ConstellationAnchor[] = [];
 
   const starMap = new Map<string, THREE.Vector3>();
+  const featuredPositions: number[] = [];
+  const featuredColors: number[] = [];
   const brightPositions: number[] = [];
   const brightColors: number[] = [];
   const dimPositions: number[] = [];
   const dimColors: number[] = [];
   const linePositions: number[] = [];
   const lineColors: number[] = [];
+  const featuredLinePositions: number[] = [];
+  const featuredLineColors: number[] = [];
 
   const tmpColor = new THREE.Color();
 
   for (const con of CONSTELLATIONS) {
+    const isFeatured = FEATURED_CONSTELLATION_IDS.has(con.id);
     const cPos = raDecToVec3(con.centerRaHours, con.centerDecDeg, radius);
     anchors.push({
       id: con.id,
@@ -514,6 +522,10 @@ export function createConstellationSystem(radius = 1.46e7): ConstellationSystem 
       const p = raDecToVec3(s.raHours, s.decDeg, radius);
       starMap.set(s.id, p);
       tmpColor.setHex(s.color);
+      if (isFeatured) {
+        featuredPositions.push(p.x, p.y, p.z);
+        featuredColors.push(tmpColor.r, tmpColor.g, tmpColor.b);
+      }
       const isBright = s.mag <= 2.2;
       if (isBright) {
         brightPositions.push(p.x, p.y, p.z);
@@ -524,31 +536,53 @@ export function createConstellationSystem(radius = 1.46e7): ConstellationSystem 
       }
     }
 
-    // Color-code stick lines subtly: cyan-sky for North, gold-amber for Equatorial, violet-teal for South
-    const lineHex =
-      con.hemisphere === 'north'
+    // Color-code stick lines: luminous cyan for North, bright mint for Equatorial, warm amber-gold for South
+    const lineHex = isFeatured
+      ? con.hemisphere === 'north'
+        ? 0x7dd3fc
+        : con.hemisphere === 'south'
+          ? 0xfde047
+          : 0x6ee7b7
+      : con.hemisphere === 'north'
         ? 0x38bdf8
         : con.hemisphere === 'south'
           ? 0xf59e0b
           : 0x34d399;
     tmpColor.setHex(lineHex);
 
+    const targetLinePos = isFeatured ? featuredLinePositions : linePositions;
+    const targetLineCol = isFeatured ? featuredLineColors : lineColors;
     for (const [aId, bId] of con.lines) {
       const pa = starMap.get(aId);
       const pb = starMap.get(bId);
       if (!pa || !pb) continue;
-      linePositions.push(pa.x, pa.y, pa.z, pb.x, pb.y, pb.z);
-      lineColors.push(tmpColor.r, tmpColor.g, tmpColor.b, tmpColor.r, tmpColor.g, tmpColor.b);
+      targetLinePos.push(pa.x, pa.y, pa.z, pb.x, pb.y, pb.z);
+      targetLineCol.push(tmpColor.r, tmpColor.g, tmpColor.b, tmpColor.r, tmpColor.g, tmpColor.b);
     }
   }
 
   const starDiscTex = createStarDiscTexture();
 
+  const featuredGeo = new THREE.BufferGeometry();
+  featuredGeo.setAttribute('position', new THREE.Float32BufferAttribute(featuredPositions, 3));
+  featuredGeo.setAttribute('color', new THREE.Float32BufferAttribute(featuredColors, 3));
+  const featuredMat = new THREE.PointsMaterial({
+    size: 13.5,
+    sizeAttenuation: false,
+    map: starDiscTex,
+    vertexColors: true,
+    transparent: true,
+    opacity: 1.0,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const featuredStars = new THREE.Points(featuredGeo, featuredMat);
+
   const brightGeo = new THREE.BufferGeometry();
   brightGeo.setAttribute('position', new THREE.Float32BufferAttribute(brightPositions, 3));
   brightGeo.setAttribute('color', new THREE.Float32BufferAttribute(brightColors, 3));
   const brightMat = new THREE.PointsMaterial({
-    size: 7.5,
+    size: 9.0,
     sizeAttenuation: false,
     map: starDiscTex,
     vertexColors: true,
@@ -563,7 +597,7 @@ export function createConstellationSystem(radius = 1.46e7): ConstellationSystem 
   dimGeo.setAttribute('position', new THREE.Float32BufferAttribute(dimPositions, 3));
   dimGeo.setAttribute('color', new THREE.Float32BufferAttribute(dimColors, 3));
   const dimMat = new THREE.PointsMaterial({
-    size: 4.5,
+    size: 5.5,
     sizeAttenuation: false,
     map: starDiscTex,
     vertexColors: true,
@@ -580,12 +614,23 @@ export function createConstellationSystem(radius = 1.46e7): ConstellationSystem 
   const lineMat = new THREE.LineBasicMaterial({
     vertexColors: true,
     transparent: true,
-    opacity: 0.56,
+    opacity: 0.62,
     depthWrite: false,
   });
   const linesMesh = new THREE.LineSegments(lineGeo, lineMat);
 
-  group.add(linesMesh, dimStars, brightStars);
+  const featuredLineGeo = new THREE.BufferGeometry();
+  featuredLineGeo.setAttribute('position', new THREE.Float32BufferAttribute(featuredLinePositions, 3));
+  featuredLineGeo.setAttribute('color', new THREE.Float32BufferAttribute(featuredLineColors, 3));
+  const featuredLineMat = new THREE.LineBasicMaterial({
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.94,
+    depthWrite: false,
+  });
+  const featuredLinesMesh = new THREE.LineSegments(featuredLineGeo, featuredLineMat);
+
+  group.add(linesMesh, featuredLinesMesh, dimStars, brightStars, featuredStars);
   group.visible = false;
 
   return {
@@ -600,12 +645,16 @@ export function createConstellationSystem(radius = 1.46e7): ConstellationSystem 
       group.visible = vis;
     },
     dispose() {
+      featuredGeo.dispose();
+      featuredMat.dispose();
       brightGeo.dispose();
       brightMat.dispose();
       dimGeo.dispose();
       dimMat.dispose();
       lineGeo.dispose();
       lineMat.dispose();
+      featuredLineGeo.dispose();
+      featuredLineMat.dispose();
       starDiscTex.dispose();
     },
   };

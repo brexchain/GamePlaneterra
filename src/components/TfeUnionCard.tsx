@@ -15,10 +15,15 @@ import {
 } from 'lucide-react';
 import { computeTfeUnionTelemetry } from '../engine/astronomy';
 import {
+  FirmamentShapeMode,
   MAX_DOME_CONVEXITY,
   MAX_DOME_HEIGHT,
+  MAX_SHELL_THICKNESS,
+  MAX_WATER_IOR,
   MIN_DOME_CONVEXITY,
   MIN_DOME_HEIGHT,
+  MIN_SHELL_THICKNESS,
+  MIN_WATER_IOR,
 } from '../engine/domeRaytracer';
 import { useDraggablePanel } from '../hooks/useDraggablePanel';
 import { EngineSnapshot } from '../types/earth';
@@ -32,7 +37,14 @@ interface TfeUnionCardProps {
   onToggleSecondSun: (enabled: boolean) => void;
   onToggleKobayashiOuter?: (enabled: boolean) => void;
   onToggleStripDaylight: (enabled: boolean) => void;
-  onSetDomeParams?: (opts: { height?: number; convexity?: number }) => void;
+  onSetDomeParams?: (opts: {
+    height?: number;
+    convexity?: number;
+    shape?: FirmamentShapeMode;
+    waterIor?: number;
+    shellThickness?: number;
+  }) => void;
+  onFocusWanderingStar?: (id: string) => void;
   onToggleGlobe: () => void;
   onSetPlaying: (playing: boolean) => void;
 }
@@ -75,6 +87,7 @@ export const TfeUnionCard: React.FC<TfeUnionCardProps> = ({
   onToggleKobayashiOuter,
   onToggleStripDaylight,
   onSetDomeParams,
+  onFocusWanderingStar,
   onToggleGlobe,
   onSetPlaying,
 }) => {
@@ -86,7 +99,10 @@ export const TfeUnionCard: React.FC<TfeUnionCardProps> = ({
     snap.simTimeMs,
     undefined,
     snap.domeHeight,
-    snap.domeConvexity
+    snap.domeConvexity,
+    snap.firmamentShape,
+    snap.firmamentWaterIor,
+    snap.firmamentShellThickness
   );
   const utcDate = new Date(snap.simTimeMs);
   const activeHour = utcDate.getUTCHours();
@@ -486,21 +502,53 @@ export const TfeUnionCard: React.FC<TfeUnionCardProps> = ({
             </div>
           </div>
 
-          {/* Live 3D Curved Reflective Dome Sliders (H & p) */}
+          {/* Live 3D Aqueous Firmament Optics & Multi-Bounce Sliders */}
           {onSetDomeParams && (
             <div className="rounded-lg bg-slate-900/90 border border-sky-400/40 p-2 space-y-1.5">
               <div className="flex items-center justify-between gap-1 text-[10px] font-semibold text-sky-300 uppercase tracking-wide">
                 <span className="inline-flex items-center gap-1">
                   <SlidersHorizontal className="w-3 h-3" />
-                  Dome Optics · Multi-Bounce Raytracer
+                  Aqueous Firmament · Optics
                 </span>
                 <span className="text-[9.5px] font-mono-tabular text-amber-300">
-                  {telem.domeMultiBounceRays} multi-bounce rays
+                  {telem.domeMultiBounceRays}B · {telem.domeTirBounceCount} TIR
                 </span>
+              </div>
+              <div className="grid grid-cols-2 gap-1">
+                <button
+                  type="button"
+                  aria-pressed={snap.firmamentShape === 'waterSphere'}
+                  onClick={(e) => {
+                    onSetDomeParams({ shape: 'waterSphere' });
+                    blurOnDone(e);
+                  }}
+                  className={`py-1 px-1.5 rounded border text-[10px] font-semibold cursor-pointer transition-colors ${
+                    snap.firmamentShape === 'waterSphere'
+                      ? 'bg-cyan-500 text-slate-950 border-cyan-300'
+                      : 'bg-slate-800/85 text-slate-300 border-slate-700/60 hover:border-cyan-400/60'
+                  }`}
+                >
+                  Full Water Sphere
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={snap.firmamentShape === 'upperCap'}
+                  onClick={(e) => {
+                    onSetDomeParams({ shape: 'upperCap' });
+                    blurOnDone(e);
+                  }}
+                  className={`py-1 px-1.5 rounded border text-[10px] font-semibold cursor-pointer transition-colors ${
+                    snap.firmamentShape === 'upperCap'
+                      ? 'bg-amber-500 text-slate-950 border-amber-300'
+                      : 'bg-slate-800/85 text-slate-300 border-slate-700/60 hover:border-amber-400/60'
+                  }`}
+                >
+                  Upper Cap Dome
+                </button>
               </div>
               <div>
                 <div className="flex justify-between text-[10px] text-slate-300 mb-0.5">
-                  <span>Dome Apex Height (H)</span>
+                  <span>Firmament Height (H)</span>
                   <span className="font-mono-tabular text-sky-300">{Math.round(snap.domeHeight)} u</span>
                 </div>
                 <input
@@ -517,7 +565,7 @@ export const TfeUnionCard: React.FC<TfeUnionCardProps> = ({
               </div>
               <div>
                 <div className="flex justify-between text-[10px] text-slate-300 mb-0.5">
-                  <span>Dome Convexity Exponent (p)</span>
+                  <span>Sphere Convexity (p)</span>
                   <span className="font-mono-tabular text-amber-300">{snap.domeConvexity.toFixed(2)}</span>
                 </div>
                 <input
@@ -531,6 +579,71 @@ export const TfeUnionCard: React.FC<TfeUnionCardProps> = ({
                   onPointerUp={blurOnDone}
                   className="w-full h-1.5 accent-amber-400 cursor-pointer"
                 />
+              </div>
+              <div>
+                <div className="flex justify-between text-[10px] text-slate-300 mb-0.5">
+                  <span>Water Index (n<sub>w</sub>) · θ<sub>c</sub> {telem.domeCriticalAngleDeg.toFixed(1)}°</span>
+                  <span className="font-mono-tabular text-cyan-300">
+                    {snap.firmamentWaterIor.toFixed(3)} · R {telem.domeAvgFresnelPct.toFixed(0)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Firmament water IOR slider"
+                  min={MIN_WATER_IOR}
+                  max={MAX_WATER_IOR}
+                  step={0.005}
+                  value={snap.firmamentWaterIor}
+                  onChange={(e) => onSetDomeParams({ waterIor: Number(e.target.value) })}
+                  onPointerUp={blurOnDone}
+                  className="w-full h-1.5 accent-cyan-400 cursor-pointer"
+                />
+              </div>
+              <div>
+                <div className="flex justify-between text-[10px] text-slate-300 mb-0.5">
+                  <span>Water Shell Thickness</span>
+                  <span className="font-mono-tabular text-teal-300">{Math.round(snap.firmamentShellThickness)} u</span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Firmament water shell thickness slider"
+                  min={MIN_SHELL_THICKNESS}
+                  max={MAX_SHELL_THICKNESS}
+                  step={10}
+                  value={snap.firmamentShellThickness}
+                  onChange={(e) => onSetDomeParams({ shellThickness: Number(e.target.value) })}
+                  onPointerUp={blurOnDone}
+                  className="w-full h-1.5 accent-teal-400 cursor-pointer"
+                />
+              </div>
+            </div>
+          )}
+
+          {snap.wanderingStars.length > 0 && (
+            <div className="rounded-lg bg-slate-900/90 border border-indigo-400/35 p-2 space-y-1">
+              <div className="flex items-center justify-between text-[9.5px] font-semibold uppercase tracking-wide text-indigo-300">
+                <span>Wandering Stars Inside Shell</span>
+                <span className="font-mono-tabular text-slate-400">JPL J2000</span>
+              </div>
+              <div className="grid grid-cols-5 gap-1">
+                {snap.wanderingStars.map((w) => (
+                  <button
+                    key={w.id}
+                    type="button"
+                    title={`${w.name} · Az ${Math.round(w.obsAzDeg)}° Alt ${w.obsAltDeg.toFixed(1)}° · Elong ${Math.round(w.elongDeg)}°${w.isRetrograde ? ' (Retrograde)' : ''}`}
+                    onClick={(e) => {
+                      onFocusWanderingStar?.(w.id);
+                      blurOnDone(e);
+                    }}
+                    className="py-1 px-1 rounded bg-slate-800/90 hover:border-cyan-400 border border-slate-700/70 text-center cursor-pointer transition-colors"
+                  >
+                    <div className="text-[11px] font-bold text-slate-100 leading-none">
+                      {w.symbol}
+                      {w.isRetrograde && <span className="text-amber-300 text-[9px] ml-0.5">℞</span>}
+                    </div>
+                    <div className="text-[8.5px] text-slate-400 truncate mt-0.5">{w.name}</div>
+                  </button>
+                ))}
               </div>
             </div>
           )}
