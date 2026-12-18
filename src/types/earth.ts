@@ -709,6 +709,7 @@ export interface EngineSnapshot {
   disasters: DisasterSnapshot;
   localGround: LocalGroundSnapshot;
   race: RaceSnapshot;
+  freeFlight: FreeFlightSnapshot;
 }
 
 export interface CityPairEndpoint {
@@ -747,3 +748,144 @@ export interface CityPairSnapshot {
   drawOnMapMode: boolean;
   flight: CityPairFlightState;
 }
+
+export type FreeFlightAircraftId =
+  | 'cessna'
+  | 'airliner'
+  | 'fighter'
+  | 'helicopter'
+  | 'shuttle';
+
+export type FreeFlightCameraMode = 'chase' | 'cockpit' | 'belly';
+
+export type FreeFlightQuestCategory =
+  | 'polar'
+  | 'peaks'
+  | 'australia'
+  | 'pyramids'
+  | 'archaeology'
+  | 'cities'
+  | 'continents';
+
+export type FreeFlightBadgeId =
+  | 'polar-pilot'
+  | 'skyline-climber'
+  | 'outback-flyer'
+  | 'ancient-detective'
+  | 'world-explorer'
+  | 'speed-demon'
+  | 'space-cadet'
+  | 'slow-sightseer'
+  | 'master-aviator';
+
+export interface FreeFlightAircraftSpec {
+  id: FreeFlightAircraftId;
+  name: string;
+  shortLabel: string;
+  tagline: string;
+  accentHex: string;
+  minSpeedKmh: number;
+  cruiseSpeedKmh: number;
+  maxSpeedKmh: number;
+  boostSpeedKmh: number;
+  turnRateDegS: number;
+  climbRateMs: number;
+  minAltM: number;
+  maxAltM: number;
+  defaultAltM: number;
+  hoverCapable: boolean;
+  chaseDist: number;
+  chaseHeight: number;
+  audioBaseHz: number;
+}
+
+export interface FreeFlightQuestLandmark {
+  id: string;
+  name: string;
+  shortName: string;
+  region: string;
+  continent: string;
+  category: FreeFlightQuestCategory;
+  lat: number;
+  lon: number;
+  elevationLabel: string;
+  captureRadiusKm: number;
+  xpReward: number;
+  badgeId: FreeFlightBadgeId;
+  facts: string[];
+  recommendedAircraft: FreeFlightAircraftId;
+  starterHub?: boolean;
+}
+
+export interface FreeFlightBadgeDef {
+  id: FreeFlightBadgeId;
+  name: string;
+  description: string;
+  accentHex: string;
+  iconKey:
+    | 'snowflake'
+    | 'mountain'
+    | 'sun'
+    | 'landmark'
+    | 'globe'
+    | 'zap'
+    | 'rocket'
+    | 'eye'
+    | 'award';
+}
+
+export interface FreeFlightProgress {
+  xp: number;
+  discoveredIds: string[];
+  unlockedBadgeIds: FreeFlightBadgeId[];
+  usedAircraftIds: FreeFlightAircraftId[];
+  usedBellyCam: boolean;
+  maxSpeedKmh: number;
+  maxAltKm: number;
+  activeQuestId: string;
+  selectedAircraftId: FreeFlightAircraftId;
+  muted: boolean;
+}
+
+export interface FreeFlightSnapshot {
+  active: boolean;
+  paused: boolean;
+  aircraftId: FreeFlightAircraftId;
+  cameraMode: FreeFlightCameraMode;
+  curLat: number;
+  curLon: number;
+  headingDeg: number;
+  bankDeg: number;
+  pitchDeg: number;
+  altM: number;
+  groundAltM: number;
+  aglM: number;
+  speedKmh: number;
+  speedScale: number;
+  throttle: number;
+  boosting: boolean;
+  muted: boolean;
+  showBorders: boolean;
+  showRivers: boolean;
+  showCityBars: boolean;
+  showGeoLabels: boolean;
+  activeQuestId: string;
+  targetName: string;
+  targetLat: number;
+  targetLon: number;
+  targetDistanceKm: number;
+  targetBearingDeg: number;
+  discoveredCount: number;
+  totalQuests: number;
+  xp: number;
+  unlockedBadgeCount: number;
+  totalBadges: number;
+  lastDiscovery: {
+    landmarkId: string;
+    nonce: number;
+    isNew: boolean;
+    xpGained: number;
+    newlyUnlockedBadges: FreeFlightBadgeId[];
+  } | null;
+}
+

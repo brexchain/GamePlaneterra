@@ -19,6 +19,7 @@ import {
   KobayashiLandDef,
 } from '../data/kobayashiLands';
 import { SUBSEA_CABLES } from '../data/subseaCables';
+import { GeoInfoCardData } from '../data/worldGeography';
 import { WORLD_RECORD_YACHTS } from '../data/yachts';
 import {
   CernMagneticMode,
@@ -30,6 +31,8 @@ import {
   EngineSnapshot,
   EyeAltitudePreset,
   FlipAxis,
+  FreeFlightAircraftId,
+  FreeFlightCameraMode,
   HistoricalMapId,
   LayerToggles,
   LocalFeaturePoint,
@@ -48,6 +51,8 @@ import {
   TerrainMode,
   WasdTarget,
 } from '../types/earth';
+import { createFreeFlightSystem, FreeFlightSystem } from './freeFlightSystem';
+import { createGeoOverlay3D, GeoOverlay3D } from './geoOverlay3D';
 import { fetchNasaLidarTileScan } from './nasaLidarScan';
 import { LOCAL_STAGE_SPAN, LocalGroundStage } from './localStage';
 import {
@@ -768,6 +773,14 @@ export class EarthEngine {
   private virtualRaceSteer = 0;
   private virtualRaceThrottle = 0;
   private virtualRaceBoost = false;
+  private freeFlightSystem: FreeFlightSystem;
+  private geoOverlay3D: GeoOverlay3D | null = null;
+  private minimapHasDem = false;
+  private onSelectGeoInfo: ((info: GeoInfoCardData) => void) | null = null;
+  private virtualFlightSteer = 0;
+  private virtualFlightPitch = 0;
+  private virtualFlightThrottleDelta = 0;
+  private virtualFlightBoost = false;
   private cableSystem: SubseaCableSystem;
   private issSystem: IssSystem;
   private diversionGroup: THREE.Group;
@@ -925,7 +938,7 @@ export class EarthEngine {
 
   // State
   private loaded = false;
-  private loadingText = 'Loading global elevation + bathymetry tiles…';
+  private loadingText = '';
   private errorText: string | null = null;
   private mode: TerrainMode = 'terrain';
   private magneticPreset: MagneticPresetId = 'kobayashiOuterRing';
@@ -1005,7 +1018,7 @@ export class EarthEngine {
     historyMap: false,
     aurora: false,
     legend: true,
-    seasonalSnow: true,
+    seasonalSnow: false,
     sunTrack: true,
     moonTrack: false,
     constellations: false,
@@ -1018,7 +1031,7 @@ export class EarthEngine {
     altitudeSlice: true,
     faceted: false,
     wireframe: true,
-    navRig: true,
+    navRig: false,
   };
   private analemmaTiltUnlocked = false;
   private autoMeshLod = false;
@@ -1101,7 +1114,8 @@ export class EarthEngine {
       antialias: !this.isSoftwareGl,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    const maxPr = Math.min(window.innerWidth, window.innerHeight) < 640 ? 1.5 : 2;
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, maxPr));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.setClearColor(0x03050a, 1);
     this.renderer.autoClear = false;
@@ -1236,7 +1250,7 @@ export class EarthEngine {
       uObsUv: { value: new THREE.Vector2(0.5, 0.5) },
       uBand: { value: 500 },
       uFacet: { value: 0 },
-      uSnow: { value: 1 },
+      uSnow: { value: 0 },
       uDecLag: { value: 0 },
       uFlatOcean: { value: 0 },
       uHistTex: { value: this.historyFallbackTex },
@@ -1987,6 +2001,13 @@ export class EarthEngine {
     // Gamified ~1-Minute World Geography Race System (Antarctica Circle, Telecom Cables, Yacht Current, ISS Orbit)
     this.raceSystem = createRaceSystem();
     this.disk.add(this.raceSystem.group);
+
+    // GTAiroplane 6 free-roam flight simulator across the Plane of Inertia
+    this.freeFlightSystem = createFreeFlightSystem(() => this.emitSnapshot());
+    this.disk.add(this.freeFlightSystem.group);
+
+    // Educational 3D Geography Overlay is created lazily on first GTAiroplane 6 launch
+    // so TopoJSON parsing and ~100 DOM label nodes never delay initial load.
 
     this.cernLabelEl = document.createElement('div');
     this.cernLabelEl.className = 'map-label mag';
@@ -3222,7 +3243,52 @@ export class EarthEngine {
         this.setCityPairFlightPaused(!this.cityPairFlightPaused);
         return;
       }
+      if (this.freeFlightSystem.isActive()) {
+        if (
+          e.code === 'ArrowUp' ||
+          e.code === 'ArrowDown' ||
+          e.code === 'ArrowLeft' ||
+          e.code === 'ArrowRight' ||
+          e.code === 'Space'
+        ) {
+          e.preventDefault();
+        }
+        if (!e.repeat) {
+          if (e.code === 'KeyP') {
+            this.toggleFreeFlightPause();
+            return;
+          }
+          if (e.code === 'KeyC') {
+            this.freeFlightSystem.cycleCameraMode();
+            return;
+          }
+          if (e.code === 'Digit1') {
+            this.setFreeFlightAircraft('cessna');
+            return;
+          }
+          if (e.code === 'Digit2') {
+            this.setFreeFlightAircraft('airliner');
+            return;
+          }
+          if (e.code === 'Digit3') {
+            this.setFreeFlightAircraft('fighter');
+            return;
+          }
+          if (e.code === 'Digit4') {
+            this.setFreeFlightAircraft('helicopter');
+            return;
+          }
+          if (e.code === 'Digit5') {
+            this.setFreeFlightAircraft('shuttle');
+            return;
+          }
+        }
+      }
       if (e.code === 'Escape') {
+        if (this.freeFlightSystem.isActive()) {
+          this.stopFreeFlight();
+          return;
+        }
         if (this.ride) this.stopRide();
         if (this.cityPairFlightActive) {
           this.stopCityPairFlight();
@@ -3255,7 +3321,8 @@ export class EarthEngine {
     };
 
     const onResize = () => {
-      const pr = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2);
+      const maxPr = Math.min(window.innerWidth, window.innerHeight) < 640 ? 1.5 : 2;
+      const pr = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, maxPr);
       this.renderer.setPixelRatio(pr);
       this.magSystem.uniforms.uPixelRatio.value = pr;
       this.magSystem.uniforms.uResolution.value.set(window.innerWidth, window.innerHeight);
@@ -3387,22 +3454,24 @@ export class EarthEngine {
     return Math.atan2(-dirX, dirZ);
   }
 
+  private ensureGeoOverlay3D(): GeoOverlay3D {
+    if (!this.geoOverlay3D) {
+      this.geoOverlay3D = createGeoOverlay3D(this.labelLayer, (info) => {
+        this.onSelectGeoInfo?.(info);
+      });
+      this.disk.add(this.geoOverlay3D.group);
+    }
+    return this.geoOverlay3D;
+  }
+
   private async bootstrap() {
     try {
-      await this.fetchMerc();
-      if (this.disposed) return;
-
-      this.loadingText = 'Building 3D terrain mesh…';
-      this.emitSnapshot();
-      await new Promise<void>((res) => requestAnimationFrame(() => res()));
-      if (this.disposed) return;
-
-      this.buildTerrain(512);
+      // 1) Immediately show an interactive 3D world (Sun, Moon, Stars, Kobayashi Ring,
+      //    Antarctica pins, camera controls & Steuerungskreis) before waiting on network or IndexedDB.
       this.layers.weatherClouds = false;
       this.weatherSystem.setVisible(false);
       this.setMode('terrain');
       this.setExaggeration(101);
-      // Start on load at live current time (1x) framing the actual current Sun position
       this.simT = Date.now();
       this.speed = 1;
       this.speedMag = 1;
@@ -3435,8 +3504,6 @@ export class EarthEngine {
       this.setObserver(sunLonNow, obsLatNow, null, 'Live Subsolar Point');
       this.activePresetLabel = 'Kobayashi Map (Jan 1907) · 32 Outer Lands';
 
-      // Default load framing: live current time with Sun centered in foreground,
-      // Altitude ~10,770 km, Pitch -27°, Target ~16.56° N (Heading ~0° N looking North across Sun/Analemma)
       const viewAspect = Math.max(
         0.55,
         (window.innerWidth || 1280) / Math.max(1, window.innerHeight || 720)
@@ -3463,36 +3530,64 @@ export class EarthEngine {
       this.controls.target.copy(tgtPt);
       this.controls.update();
 
+      // Lightweight 96x96 preview mesh (~2ms) so users can orbit, zoom & tap menus immediately
+      this.buildTerrain(96, true);
       this.updateAnalemma();
 
-      this.loadingText = 'Preparing 3D scene…';
+      // Unlock UI and start rendering right away — never trap mobile users behind a black screen!
+      this.loaded = true;
+      this.loadingText = 'Loading elevation…';
+      this.lastAutoLodMs = performance.now();
+      this.emitSnapshot();
+      this.startLoop();
+
+      // Yield a paint frame before hitting IndexedDB / network
+      await new Promise<void>((res) => requestAnimationFrame(() => res()));
+      if (this.disposed) return;
+
+      // 2) Load global DEM (cached IndexedDB first, or stream tiles non-blockingly)
+      const failedTiles = await this.fetchMerc();
+      if (this.disposed) return;
+
+      this.loadingText = 'Refining 3D terrain…';
       this.emitSnapshot();
       await new Promise<void>((res) => requestAnimationFrame(() => res()));
       if (this.disposed) return;
 
-      if (!this.isSoftwareGl) {
-        this.renderer.compile(this.scene, this.camera);
-      }
-      this.loaded = true;
+      const isMobile = (window.innerWidth || 1280) < 768;
+      const initialDetail = this.isSoftwareGl ? 512 : isMobile ? 384 : 512;
+      this.buildTerrain(initialDetail, isMobile);
+      this.applyObserver();
       this.lastAutoLodMs = performance.now();
+      this.loadingText =
+        failedTiles > 0 ? `Elevation ready (${failedTiles} tiles offline)` : '';
       this.emitSnapshot();
-      this.startLoop();
+      if (failedTiles > 0) {
+        window.setTimeout(() => {
+          if (!this.disposed && this.loadingText.startsWith('Elevation ready')) {
+            this.loadingText = '';
+            this.emitSnapshot();
+          }
+        }, 3500);
+      }
     } catch (err) {
       if (this.disposed) return;
+      // Even if something unexpected fails, keep the interactive preview alive
+      this.loaded = true;
+      this.loadingText = '';
       this.errorText = err instanceof Error ? err.message : 'Could not load global elevation tiles.';
       this.emitSnapshot();
     }
   }
 
-  private async fetchMerc() {
+  private async fetchMerc(): Promise<number> {
     const cached = await loadGlobalDemCache();
+    if (this.disposed) return 0;
     if (cached && cached.merc.length === MERC_W * MERC_W) {
       this.merc = cached.merc;
       this.avN = cached.avN;
       this.avS = cached.avS;
-      this.loadingText = 'Loaded cached offline Earth elevation…';
-      this.emitSnapshot();
-      return;
+      return 0;
     }
 
     const cv = document.createElement('canvas');
@@ -3504,19 +3599,26 @@ export class EarthEngine {
     ];
     const q: Array<[number, number]> = [];
     let done = 0;
+    let failedTiles = 0;
     const n = 2 ** TILE_Z;
     const totalTiles = n * n;
+    const center = (n - 1) * 0.5;
     for (let x = 0; x < n; x++) {
       for (let y = 0; y < n; y++) q.push([x, y]);
     }
+    // Pop center-most tiles first (North Pole & core continents appear first)
+    q.sort((a, b) => {
+      const da = Math.hypot(a[0] - center, a[1] - center);
+      const db = Math.hypot(b[0] - center, b[1] - center);
+      return db - da;
+    });
     let lastProgressEmitMs = 0;
 
     const fetchTile = async (x: number, y: number) => {
-      let lastErr: unknown;
-      for (let a = 0; a < 4; a++) {
+      for (let a = 0; a < 2; a++) {
         if (this.disposed) return;
         const controller = new AbortController();
-        const timer = window.setTimeout(() => controller.abort(), 10000);
+        const timer = window.setTimeout(() => controller.abort(), 6000);
         try {
           const r = await fetch(`${hosts[a % 2]}/terrarium/${TILE_Z}/${x}/${y}.png`, {
             mode: 'cors',
@@ -3534,25 +3636,36 @@ export class EarthEngine {
           cx.drawImage(bmp, x * 256, y * 256);
           bmp.close();
           done++;
-          this.loadingText = `Loading global elevation + bathymetry tiles… ${done}/${totalTiles}`;
           const nowMs = performance.now();
-          if (done === totalTiles || nowMs - lastProgressEmitMs >= 160) {
+          if (done === totalTiles || nowMs - lastProgressEmitMs >= 260) {
             lastProgressEmitMs = nowMs;
+            this.loadingText = `Loading elevation… ${done}/${totalTiles}`;
             this.emitSnapshot();
           }
           return;
-        } catch (e) {
-          lastErr = e;
-          await new Promise((res) => setTimeout(res, 300 * (a + 1)));
+        } catch {
+          if (a === 0) {
+            await new Promise((res) => setTimeout(res, 220));
+          }
         } finally {
           window.clearTimeout(timer);
         }
       }
-      throw new Error(`Tile ${TILE_Z}/${x}/${y} failed: ${String(lastErr)}`);
+      // Graceful per-tile sea-level fallback so one flaky tile never locks the app
+      failedTiles++;
+      done++;
+      const nowMs = performance.now();
+      if (done === totalTiles || nowMs - lastProgressEmitMs >= 260) {
+        lastProgressEmitMs = nowMs;
+        this.loadingText = `Loading elevation… ${done}/${totalTiles}`;
+        this.emitSnapshot();
+      }
     };
 
+    const isMobile = (window.innerWidth || 1280) < 768;
+    const concurrency = isMobile ? 6 : 10;
     await Promise.all(
-      Array.from({ length: 12 }, async () => {
+      Array.from({ length: concurrency }, async () => {
         let t: [number, number] | undefined;
         while ((t = q.pop())) {
           if (this.disposed) return;
@@ -3560,17 +3673,19 @@ export class EarthEngine {
         }
       })
     );
-    if (this.disposed) return;
+    if (this.disposed) return failedTiles;
 
-    this.loadingText = 'Decoding elevation heightfield…';
+    this.loadingText = 'Decoding elevation…';
     this.emitSnapshot();
     await new Promise<void>((res) => requestAnimationFrame(() => res()));
-    if (this.disposed) return;
+    if (this.disposed) return failedTiles;
 
     const px = cx.getImageData(0, 0, MERC_W, MERC_W).data;
     const out = new Float32Array(MERC_W * MERC_W);
     for (let i = 0; i < out.length; i++) {
-      out[i] = px[i * 4] * 256 + px[i * 4 + 1] + px[i * 4 + 2] / 256 - 32768;
+      // Unfilled canvas pixels (failed tile fallback) default to sea level (0m)
+      const alpha = px[i * 4 + 3];
+      out[i] = alpha === 0 ? 0 : px[i * 4] * 256 + px[i * 4 + 1] + px[i * 4 + 2] / 256 - 32768;
     }
     this.merc = out;
 
@@ -3582,12 +3697,15 @@ export class EarthEngine {
     this.avN = polarAvg(83);
     this.avS = polarAvg(-83);
 
-    // Defer IndexedDB write so structured cloning never competes with first-frame startup
-    window.setTimeout(() => {
-      if (!this.disposed) {
-        void saveGlobalDemCache(out, this.avN, this.avS);
-      }
-    }, 1500);
+    // Only cache in IndexedDB when almost all tiles succeeded
+    if (failedTiles <= 2) {
+      window.setTimeout(() => {
+        if (!this.disposed) {
+          void saveGlobalDemCache(out, this.avN, this.avS);
+        }
+      }, 1500);
+    }
+    return failedTiles;
   }
 
   private mSample(lon: number, lat: number): number {
@@ -3727,8 +3845,8 @@ export class EarthEngine {
     return { lat: 90 - 180 * r, lon: Math.atan2(x, -y) / RAD_DEG };
   }
 
-  public buildTerrain(detail: number) {
-    const safeDetail = Math.max(512, detail);
+  public buildTerrain(detail: number, allowLowDetail = false) {
+    const safeDetail = allowLowDetail ? Math.max(64, detail) : Math.max(512, detail);
     this.buildHeights(safeDetail);
     if (this.mesh && this.wire) {
       this.disk.remove(this.mesh, this.wire);
@@ -3786,8 +3904,9 @@ export class EarthEngine {
       this.disk.add(m);
     }
     this.wire.visible = this.layers.wireframe;
-    if (!this.minimapCanvas) {
+    if (!this.minimapCanvas || (!this.minimapHasDem && Boolean(this.merc))) {
       this.buildMinimapCanvas();
+      this.minimapHasDem = Boolean(this.merc);
     }
     this.invalidateHistoryTextures();
     this.syncHistoryOverlay();
@@ -6045,6 +6164,184 @@ export class EarthEngine {
     this.emitSnapshot();
   }
 
+  public startFreeFlight(opts?: {
+    lat?: number;
+    lon?: number;
+    headingDeg?: number;
+    aircraftId?: FreeFlightAircraftId;
+    questId?: string;
+  }) {
+    if (this.localGroundState.active) this.exitLocalGroundExplorer();
+    if (this.raceSystem.isActive()) this.stopRace();
+    if (this.eyeView) {
+      this.eyeView = false;
+      this.eyeZoom = 0;
+      this.npcHintEl.style.display = 'none';
+    }
+    if (this.flightSystem.getStateSnapshot((lon, lat) => this.hAt(lon, lat)).cockpitView) {
+      this.flightSystem.setCockpitView(false);
+    }
+    if (this.yachtSystem.getStateSnapshot().bowView) {
+      this.yachtSystem.setBowView(false);
+    }
+    if (this.issSystem.getSnapshot(this.simT).cockpitView) {
+      this.issSystem.setCockpitView(false);
+    }
+    if (this.gTarget) this.toggleGlobe(false);
+    this.animateFlipTo(0);
+    this.stopRide();
+    this.goal = null;
+    this.controls.enabled = false;
+    if (opts?.questId) {
+      this.freeFlightSystem.launchNearQuest(opts.questId);
+    } else {
+      const geo = this.obsGeo();
+      this.freeFlightSystem.start({
+        lat: opts?.lat ?? geo.lat,
+        lon: opts?.lon ?? geo.lon,
+        headingDeg: opts?.headingDeg,
+        aircraftId: opts?.aircraftId,
+      });
+    }
+    this.activePresetLabel = 'GTAiroplane 6 · Free Flight';
+    const geoOverlay = this.ensureGeoOverlay3D();
+    geoOverlay.refreshTerrainHeights((lon, lat) => this.hAt(lon, lat), this.uniforms.uHS.value);
+    const ffSnap = this.freeFlightSystem.getSnapshot();
+    geoOverlay.setOptions({
+      showBorders: ffSnap.showBorders,
+      showRivers: ffSnap.showRivers,
+      showCityBars: ffSnap.showCityBars,
+      showGeoLabels: ffSnap.showGeoLabels,
+    });
+    geoOverlay.setVisible(true);
+    this.emitSnapshot();
+  }
+
+  public stopFreeFlight() {
+    if (!this.freeFlightSystem.isActive()) return;
+    const snap = this.freeFlightSystem.getSnapshot();
+    this.freeFlightSystem.stop();
+    this.geoOverlay3D?.setVisible(false);
+    this.virtualFlightSteer = 0;
+    this.virtualFlightPitch = 0;
+    this.virtualFlightThrottleDelta = 0;
+    this.virtualFlightBoost = false;
+    this.camera.up.set(0, 1, 0);
+    this.camera.fov = 50;
+    this.camera.updateProjectionMatrix();
+    this.controls.enabled = true;
+    this.focusCameraOnGeo(snap.curLat, snap.curLon, 340);
+    this.emitSnapshot();
+  }
+
+  public setFreeFlightAircraft(id: FreeFlightAircraftId) {
+    this.freeFlightSystem.setAircraft(id);
+  }
+
+  public setFreeFlightCamera(mode: FreeFlightCameraMode) {
+    this.freeFlightSystem.setCameraMode(mode);
+  }
+
+  public setFreeFlightQuest(questId: string) {
+    this.freeFlightSystem.setQuest(questId);
+  }
+
+  public advanceFreeFlightQuest() {
+    this.freeFlightSystem.advanceNextQuest();
+  }
+
+  public launchFreeFlightAtQuest(questId: string) {
+    this.startFreeFlight({ questId });
+  }
+
+  public setFreeFlightMuted(muted: boolean) {
+    this.freeFlightSystem.setMuted(muted);
+  }
+
+  public setFreeFlightThrottle(t01: number) {
+    this.freeFlightSystem.setThrottle(t01);
+  }
+
+  public setFreeFlightSpeedScale(mult: number) {
+    this.freeFlightSystem.setSpeedScale(mult);
+  }
+
+  public setFreeFlightGeoOptions(opts: {
+    showBorders?: boolean;
+    showRivers?: boolean;
+    showCityBars?: boolean;
+    showGeoLabels?: boolean;
+  }) {
+    this.freeFlightSystem.setGeoOptions(opts);
+    this.geoOverlay3D?.setOptions(opts);
+  }
+
+  public setFreeFlightPaused(paused: boolean) {
+    if (!this.freeFlightSystem.isActive()) return;
+    this.freeFlightSystem.setPaused(paused);
+    if (paused) {
+      this.virtualFlightSteer = 0;
+      this.virtualFlightPitch = 0;
+      this.virtualFlightThrottleDelta = 0;
+      this.virtualFlightBoost = false;
+      this.disk.updateMatrixWorld();
+      const acWorld = this.freeFlightSystem.getAircraftLocalPos(this._v3).applyMatrix4(this.disk.matrixWorld);
+      this.camera.up.set(0, 1, 0);
+      this.camera.fov = 52;
+      this.camera.updateProjectionMatrix();
+      this.controls.enabled = true;
+      this.controls.target.copy(acWorld);
+      this.camera.position.set(acWorld.x, acWorld.y + 260, acWorld.z + 280);
+      this.controls.update();
+    } else {
+      this.controls.enabled = false;
+    }
+    this.emitSnapshot();
+  }
+
+  public toggleFreeFlightPause() {
+    if (!this.freeFlightSystem.isActive()) return;
+    this.setFreeFlightPaused(!this.freeFlightSystem.isPaused());
+  }
+
+  public setOnSelectGeoInfo(cb: ((info: GeoInfoCardData) => void) | null) {
+    this.onSelectGeoInfo = cb;
+  }
+
+  public flyOverGeoPoint(lat: number, lon: number) {
+    if (!this.freeFlightSystem.isActive()) {
+      this.startFreeFlight({ lat, lon });
+      return;
+    }
+    this.controls.enabled = false;
+    this.freeFlightSystem.launchNearPoint(lat, lon);
+    this.emitSnapshot();
+  }
+
+  public setFreeFlightInput(input: {
+    steer?: number;
+    pitch?: number;
+    throttleDelta?: number;
+    boost?: boolean;
+  }) {
+    if (input.steer !== undefined) this.virtualFlightSteer = input.steer;
+    if (input.pitch !== undefined) this.virtualFlightPitch = input.pitch;
+    if (input.throttleDelta !== undefined) this.virtualFlightThrottleDelta = input.throttleDelta;
+    if (input.boost !== undefined) this.virtualFlightBoost = input.boost;
+  }
+
+  public clearFreeFlightDiscovery() {
+    this.freeFlightSystem.clearLastDiscovery();
+  }
+
+  public getFreeFlightProgress() {
+    return this.freeFlightSystem.getProgress();
+  }
+
+  public resetFreeFlightProgress() {
+    this.freeFlightSystem.resetProgress();
+  }
+
   public restartRace() {
     if (!this.raceSystem.isActive()) {
       this.startRace();
@@ -6983,6 +7280,14 @@ export class EarthEngine {
 
     if (this.isSoftwareGl) {
       targetN = 512;
+    } else if ((window.innerWidth || 1280) < 768) {
+      const desired = effDist < 550 ? 512 : 384;
+      if (force || this.N < 384) {
+        targetN = desired;
+      } else if (desired !== this.N) {
+        const ok = (desired === 512 && effDist < 480) || (desired === 384 && effDist >= 720);
+        if (ok) targetN = desired;
+      }
     } else {
       const desired = effDist < 550 ? 768 : 512;
       if (force || this.N < 512) {
@@ -6995,7 +7300,7 @@ export class EarthEngine {
 
     if (targetN !== this.N) {
       this.lastAutoLodMs = now;
-      this.buildTerrain(targetN);
+      this.buildTerrain(targetN, (window.innerWidth || 1280) < 768);
       this.applyObserver();
       this.emitSnapshot();
     } else if (force) {
@@ -10889,7 +11194,76 @@ export class EarthEngine {
       }
       const raceBoosting = raceActive ? this.raceSystem.isBoosting() : false;
 
-      if (flightSnapNow.cockpitView) {
+      if (this.freeFlightSystem.isActive()) {
+        const isPaused = this.freeFlightSystem.isPaused();
+        if (isPaused) {
+          this.freeFlightSystem.step(
+            dt,
+            (lon, lat) => this.hAt(lon, lat),
+            this.uniforms.uHS.value
+          );
+          this.controls.enabled = true;
+          this.disk.updateMatrixWorld();
+          this.geoOverlay3D?.updateLabels(
+            this.camera,
+            this.disk.matrixWorld,
+            this.camera.position,
+            this.container.clientWidth || window.innerWidth,
+            this.container.clientHeight || window.innerHeight,
+            true
+          );
+        } else {
+          const steer =
+            (this.keys.KeyD || this.keys.ArrowRight ? 1 : 0) -
+              (this.keys.KeyA || this.keys.ArrowLeft ? 1 : 0) ||
+            this.virtualFlightSteer;
+          const pitch =
+            (this.keys.KeyE || this.keys.PageUp ? 1 : 0) -
+              (this.keys.KeyQ || this.keys.PageDown ? 1 : 0) ||
+            this.virtualFlightPitch;
+          const throttleDelta =
+            (this.keys.KeyW || this.keys.ArrowUp ? 1 : 0) -
+              (this.keys.KeyS || this.keys.ArrowDown ? 1 : 0) ||
+            this.virtualFlightThrottleDelta;
+          const boost = Boolean(
+            this.keys.Space ||
+              this.keys.ShiftLeft ||
+              this.keys.ShiftRight ||
+              this.virtualFlightBoost
+          );
+          this.freeFlightSystem.setInput({ steer, pitch, throttleDelta, boost });
+          this.freeFlightSystem.step(
+            dt,
+            (lon, lat) => this.hAt(lon, lat),
+            this.uniforms.uHS.value
+          );
+          this.controls.enabled = false;
+          this.disk.updateMatrixWorld();
+          const { fov } = this.freeFlightSystem.getCameraTransform(
+            this._v3,
+            this._v3b,
+            this._v3c
+          );
+          this._v3.applyMatrix4(this.disk.matrixWorld);
+          this._v3b.applyMatrix4(this.disk.matrixWorld);
+          this._v3c.transformDirection(this.disk.matrixWorld).normalize();
+          this.camera.position.copy(this._v3);
+          this.camera.up.copy(this._v3c);
+          this.camera.lookAt(this._v3b);
+          if (Math.abs(this.camera.fov - fov) > 0.2) {
+            this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, fov, 1 - Math.exp(-8 * dt));
+            this.camera.updateProjectionMatrix();
+          }
+          this.geoOverlay3D?.updateLabels(
+            this.camera,
+            this.disk.matrixWorld,
+            this._v3,
+            this.container.clientWidth || window.innerWidth,
+            this.container.clientHeight || window.innerHeight,
+            false
+          );
+        }
+      } else if (flightSnapNow.cockpitView) {
         this.controls.enabled = false;
         this.disk.updateMatrixWorld();
         this.flightSystem.getActiveCockpitTransform(
@@ -13444,6 +13818,7 @@ export class EarthEngine {
       disasters: this.disasterSystem.getSnapshot(),
       localGround: { ...this.localGroundState },
       race: this.raceSystem.getSnapshot(),
+      freeFlight: this.freeFlightSystem.getSnapshot(),
     });
   }
 
@@ -13489,6 +13864,8 @@ export class EarthEngine {
     this.kobaHotspotLabelEl.remove();
     this.kobaOuterRingLabelEl.remove();
     this.kobayashiSystem.dispose();
+    this.freeFlightSystem.dispose();
+    this.geoOverlay3D?.dispose();
     for (const kEntry of this.kobayashiPinEntries) {
       kEntry.el.remove();
       kEntry.holder.traverse((obj) => {

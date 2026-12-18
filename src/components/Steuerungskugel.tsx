@@ -118,6 +118,7 @@ interface SteuerungskugelProps {
   onSetDiskRotationDeg?: (deg: number) => void;
   onRotateStep?: (deg: number) => void;
   onSetWasdTarget?: (target: WasdTarget) => void;
+  onFlightStick?: (steer: number, throttleDelta: number) => void;
   onFocusIssOverview?: (subject: CraftPresetSubject) => void;
   onStartRace?: (trackId: RaceTrackId, subRouteId?: string) => void;
   onFastSwapOrbit?: (trackId: RaceTrackId, subRouteId?: string) => void;
@@ -302,19 +303,46 @@ function drawPlaneOfInertiaMinimap(
   ctx.fill();
   ctx.stroke();
 
-  // Live Player / NPC Lighthouse marker
-  const [ox, oy] = toDiskPx(snap.obsLon, snap.obsLat);
-  ctx.fillStyle = snap.wasdTarget === 'map' ? '#22d3ee' : '#fb7185';
-  ctx.strokeStyle = '#ffffff';
-  ctx.lineWidth = isCompact ? 0.7 : 1.15;
-  ctx.beginPath();
-  const pr = isCompact ? 2.2 : 3.6;
-  ctx.moveTo(ox, oy - pr * 1.15);
-  ctx.lineTo(ox + pr, oy + pr * 0.85);
-  ctx.lineTo(ox - pr, oy + pr * 0.85);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
+  // Active GTAiroplane 6 target quest beacon & player aircraft marker
+  if (snap.freeFlight?.active) {
+    const [qx, qy] = toDiskPx(snap.freeFlight.targetLon, snap.freeFlight.targetLat);
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.9)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(qx, qy, 4.2, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#fbbf24';
+    ctx.beginPath();
+    ctx.arc(qx, qy, 2.0, 0, Math.PI * 2);
+    ctx.fill();
+
+    const [fx, fy] = toDiskPx(snap.freeFlight.curLon, snap.freeFlight.curLat);
+    ctx.fillStyle = '#34d399';
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.0;
+    ctx.beginPath();
+    const fr = 3.2;
+    ctx.moveTo(fx, fy - fr * 1.25);
+    ctx.lineTo(fx + fr, fy + fr * 0.9);
+    ctx.lineTo(fx - fr, fy + fr * 0.9);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else {
+    // Live Player / NPC Lighthouse marker
+    const [ox, oy] = toDiskPx(snap.obsLon, snap.obsLat);
+    ctx.fillStyle = snap.wasdTarget === 'map' ? '#22d3ee' : '#fb7185';
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = isCompact ? 0.7 : 1.15;
+    ctx.beginPath();
+    const pr = isCompact ? 2.2 : 3.6;
+    ctx.moveTo(ox, oy - pr * 1.15);
+    ctx.lineTo(ox + pr, oy + pr * 0.85);
+    ctx.lineTo(ox - pr, oy + pr * 0.85);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
 
   ctx.restore(); // undo disk rotation
 
@@ -384,6 +412,7 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
   onSetDiskRotationDeg,
   onRotateStep,
   onSetWasdTarget,
+  onFlightStick,
   onFocusIssOverview,
   onStartRace,
   onFastSwapOrbit,
@@ -460,9 +489,15 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
         Math.abs(v.z) > 0.015;
 
       if (active) {
-        const effMode: SphereControlMode = minimizedRef.current ? 'move' : modeRef.current;
-        const effSpeed = minimizedRef.current ? 1 : speedRef.current;
-        applyRef.current(v.x, v.y, v.z, effMode, effSpeed, dt);
+        if (snapRef.current.freeFlight?.active && flightStickRef.current) {
+          flightStickRef.current(v.x, -v.y);
+        } else {
+          const effMode: SphereControlMode = minimizedRef.current ? 'move' : modeRef.current;
+          const effSpeed = minimizedRef.current ? 1 : speedRef.current;
+          applyRef.current(v.x, v.y, v.z, effMode, effSpeed, dt);
+        }
+      } else if (snapRef.current.freeFlight?.active && flightStickRef.current) {
+        flightStickRef.current(0, 0);
       }
 
       if (sphereDraggingRef.current || anySliderActive) {
@@ -497,11 +532,15 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
   }, [open]);
 
   const kickLoopRef = useRef<() => void>(() => {});
+  const snapRef = useRef(snap);
+  snapRef.current = snap;
+  const flightStickRef = useRef(onFlightStick);
+  flightStickRef.current = onFlightStick;
 
   const isCompact = variant === 'embedded' || (variant === 'floating' && minimized);
-  const ringBoxPx = isCompact ? 132 : 168;
-  const sphereBoxPx = isCompact ? 94 : 120;
-  const compassR = ringBoxPx / 2 - (isCompact ? 10 : 12);
+  const ringBoxPx = isCompact ? 108 : 168;
+  const sphereBoxPx = isCompact ? 78 : 120;
+  const compassR = ringBoxPx / 2 - (isCompact ? 9 : 12);
 
   // Render live Plane-of-Inertia flat-earth minimap inside the crystal sphere (always active)
   useEffect(() => {
@@ -523,6 +562,7 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
     sphereBoxPx,
     getMinimapCanvas,
     snap.loaded,
+    snap.loadingText,
     snap.camRotDeg,
     snap.sunLon,
     snap.sunLat,
@@ -1413,13 +1453,18 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
   }
 
   if (minimized) {
+    const isFlying = Boolean(snap.freeFlight?.active);
     return (
       <aside
         ref={setPanelRef}
         style={dragStyle}
         aria-label="Compact Plane of Inertia Steuerungskreis"
         onPointerDown={(e) => e.stopPropagation()}
-        className={`fixed bottom-[76px] right-2 sm:right-3 z-20 w-[178px] bg-[#0a101d]/92 border border-cyan-400/45 rounded-2xl shadow-[0_10px_32px_rgba(2,6,23,0.72),0_0_20px_rgba(34,211,238,0.18)] p-2 flex flex-col items-center gap-1.5 text-xs text-slate-100 pointer-events-auto ${
+        className={`kugel-compact-pod fixed bottom-[68px] sm:bottom-[74px] right-2 sm:right-3 z-30 ${
+          isFlying ? 'w-[126px]' : 'w-[146px] sm:w-[160px]'
+        } bg-[#0a101d]/92 border ${
+          isFlying ? 'border-emerald-400/55' : 'border-cyan-400/45'
+        } rounded-2xl shadow-[0_10px_28px_rgba(2,6,23,0.72),0_0_16px_rgba(34,211,238,0.16)] p-1.5 flex flex-col items-center gap-1 text-xs text-slate-100 pointer-events-auto ${
           isDragging ? 'ring-2 ring-cyan-400/80' : ''
         }`}
       >
@@ -1429,43 +1474,45 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
         >
           <span className="inline-flex items-center gap-1 min-w-0">
             <Move className="w-2.5 h-2.5 text-slate-400 shrink-0" />
-            <span className="font-bold text-[10px] text-cyan-200 tracking-wide truncate">
-              NPC · {Math.round(snap.camRotDeg)}°
+            <span className={`font-bold text-[9.5px] tracking-wide truncate ${isFlying ? 'text-emerald-300' : 'text-cyan-200'}`}>
+              {isFlying ? `FLY · ${Math.round(snap.freeFlight.headingDeg)}°` : `NPC · ${Math.round(snap.camRotDeg)}°`}
             </span>
           </span>
-          <div className="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              title="Expand all Steuerungskugel controls"
-              aria-label="Expand all Steuerungskugel controls"
-              onClick={() => {
-                tryHaptic(8);
-                setMinimized(false);
-              }}
-              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/55 text-[9px] font-bold text-cyan-200 cursor-pointer"
-            >
-              <Maximize2 className="w-2.5 h-2.5" />
-              <span>More</span>
-            </button>
-            {onClose && (
+          {!isFlying && (
+            <div className="flex items-center gap-0.5 shrink-0">
               <button
                 type="button"
-                title="Close Steuerungskreis"
-                aria-label="Close Steuerungskreis"
-                onClick={onClose}
-                className="p-0.5 rounded-md bg-rose-600/85 hover:bg-rose-500 border border-rose-400 text-white cursor-pointer"
+                title="Expand all Steuerungskugel controls"
+                aria-label="Expand all Steuerungskugel controls"
+                onClick={() => {
+                  tryHaptic(8);
+                  setMinimized(false);
+                }}
+                className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded-md bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/55 text-[8.5px] font-bold text-cyan-200 cursor-pointer"
               >
-                <X className="w-2.5 h-2.5" />
+                <Maximize2 className="w-2.5 h-2.5" />
+                <span>More</span>
               </button>
-            )}
-          </div>
+              {onClose && (
+                <button
+                  type="button"
+                  title="Close Steuerungskreis"
+                  aria-label="Close Steuerungskreis"
+                  onClick={onClose}
+                  className="p-0.5 rounded-md bg-rose-600/85 hover:bg-rose-500 border border-rose-400 text-white cursor-pointer"
+                >
+                  <X className="w-2.5 h-2.5" />
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
-        {/* Always-active Plane-of-Inertia Minimap Joystick (moves NPC directly) */}
+        {/* Always-active Plane-of-Inertia Minimap Joystick (steers NPC or Aircraft directly) */}
         {joystickDial}
 
-        {/* Fast View Preset Tabs ONLY */}
-        {viewPresetTabs}
+        {/* Fast View Preset Tabs ONLY (hidden while flying to keep cockpit wide open) */}
+        {!isFlying && viewPresetTabs}
       </aside>
     );
   }

@@ -98,21 +98,35 @@ export async function saveGlobalDemCache(
 }
 
 export async function loadGlobalDemCache(): Promise<GlobalDemCacheRecord | null> {
-  const db = await openOfflineDb();
+  const db = await Promise.race([
+    openOfflineDb(),
+    new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 2500)),
+  ]);
   if (!db) return null;
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (val: GlobalDemCacheRecord | null) => {
+      if (settled) return;
+      settled = true;
+      resolve(val);
+    };
+    const timer = window.setTimeout(() => finish(null), 3000);
     try {
-      const tx = db.transaction(STORE_GLOBAL, 'readwrite');
+      const tx = db.transaction(STORE_GLOBAL, 'readonly');
       const store = tx.objectStore(STORE_GLOBAL);
-      store.delete('merc-z4');
       const req = store.get('merc-z3');
       req.onsuccess = () => {
+        window.clearTimeout(timer);
         const res = req.result as GlobalDemCacheRecord | undefined;
-        resolve(res && res.merc instanceof Float32Array ? res : null);
+        finish(res && res.merc instanceof Float32Array ? res : null);
       };
-      req.onerror = () => resolve(null);
+      req.onerror = () => {
+        window.clearTimeout(timer);
+        finish(null);
+      };
     } catch {
-      resolve(null);
+      window.clearTimeout(timer);
+      finish(null);
     }
   });
 }

@@ -180,3 +180,29 @@ html, body, #root {
   border-left-color: #f472b6;
   color: #fbcfe8;
 }
+
+/* Mobile landscape & safe-area ergonomics */
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+.pr-safe {
+  padding-right: max(0.5rem, env(safe-area-inset-right));
+}
+.pl-safe {
+  padding-left: max(0.5rem, env(safe-area-inset-left));
+}
+.pt-safe {
+  padding-top: max(0.35rem, env(safe-area-inset-top));
+}
+
+@media (orientation: landscape) and (max-height: 540px) {
+  .kugel-compact-pod {
+    bottom: max(0.5rem, env(safe-area-inset-bottom)) !important;
+    right: max(0.5rem, env(safe-area-inset-right)) !important;
+    transform-origin: bottom right;
+  }
+  .flight-dock-bar {
+    bottom: max(0.45rem, env(safe-area-inset-bottom)) !important;
+  }
+}
+

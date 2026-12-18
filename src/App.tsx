@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Minimize2 } from 'lucide-react';
+import { Minimize2, Plane } from 'lucide-react';
 import { CernLhcCard } from './components/CernLhcCard';
 import { CityPairFlightHud } from './components/CityPairFlightHud';
 import { CompassAndLegend } from './components/CompassAndLegend';
@@ -8,6 +8,8 @@ import { ContextMenu } from './components/ContextMenu';
 import { ControlDrawer } from './components/ControlDrawer';
 import { DisasterDetailCard } from './components/DisasterDetailCard';
 import { FlightCockpitCard } from './components/FlightCockpitCard';
+import { FreeFlightHud } from './components/FreeFlightHud';
+import { GeoInfoCard } from './components/GeoInfoCard';
 import { ImpressumModal } from './components/ImpressumModal';
 import { BottomNavTab, IosBottomDock, SkySubTab } from './components/IosBottomDock';
 import { IssCockpitCard } from './components/IssCockpitCard';
@@ -16,11 +18,15 @@ import { LocalGroundHud } from './components/LocalGroundHud';
 import { MainInspectionBar } from './components/MainInspectionBar';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { RaceHudOverlay } from './components/RaceHudOverlay';
+import { RotateWideButton } from './components/RotateWideButton';
 import { Steuerungskugel } from './components/Steuerungskugel';
 import { TfeUnionCard } from './components/TfeUnionCard';
 import { VehicleFrameOverlay } from './components/VehicleFrameOverlay';
 import { WeatherPanel } from './components/WeatherPanel';
 import { YachtJourneyCard } from './components/YachtJourneyCard';
+import { FREE_FLIGHT_BADGES, FREE_FLIGHT_QUESTS } from './data/flightCatalog';
+import { GeoInfoCardData } from './data/worldGeography';
+import { createDefaultProgress } from './engine/flightProgress';
 import { getRaceTrackMeta, loadRaceRecords } from './data/raceTracks';
 import { EarthEngine } from './engine/EarthEngine';
 import {
@@ -46,7 +52,7 @@ import {
 
 const INITIAL_SNAPSHOT: EngineSnapshot = {
   loaded: false,
-  loadingText: 'Loading global elevation + bathymetry tiles…',
+  loadingText: '',
   errorText: null,
   mode: 'terrain',
   magneticPreset: 'kobayashiOuterRing',
@@ -221,7 +227,7 @@ const INITIAL_SNAPSHOT: EngineSnapshot = {
     historyMap: false,
     aurora: false,
     legend: true,
-    seasonalSnow: true,
+    seasonalSnow: false,
     sunTrack: true,
     moonTrack: false,
     constellations: false,
@@ -234,7 +240,7 @@ const INITIAL_SNAPSHOT: EngineSnapshot = {
     altitudeSlice: true,
     faceted: false,
     wireframe: true,
-    navRig: true,
+    navRig: false,
   },
   ruler: {
     active: false,
@@ -402,6 +408,41 @@ const INITIAL_SNAPSHOT: EngineSnapshot = {
     opponents: [],
     recordsByTrack: loadRaceRecords(),
   },
+  freeFlight: {
+    active: false,
+    paused: false,
+    aircraftId: 'cessna',
+    cameraMode: 'chase',
+    curLat: -79.77,
+    curLon: -82.87,
+    headingDeg: 0,
+    bankDeg: 0,
+    pitchDeg: 0,
+    altM: 2200,
+    groundAltM: 0,
+    aglM: 2200,
+    speedKmh: 220,
+    speedScale: 1,
+    throttle: 0.65,
+    boosting: false,
+    muted: false,
+    showBorders: true,
+    showRivers: true,
+    showCityBars: true,
+    showGeoLabels: true,
+    activeQuestId: 'union-glacier',
+    targetName: 'Union Glacier',
+    targetLat: -79.77,
+    targetLon: -82.87,
+    targetDistanceKm: 0,
+    targetBearingDeg: 0,
+    discoveredCount: 0,
+    totalQuests: FREE_FLIGHT_QUESTS.length,
+    xp: 0,
+    unlockedBadgeCount: 0,
+    totalBadges: FREE_FLIGHT_BADGES.length,
+    lastDiscovery: null,
+  },
 };
 
 const INITIAL_CONTEXT_MENU: ContextMenuState = {
@@ -436,6 +477,7 @@ export default function App() {
   const [kugelOpen, setKugelOpen] = useState<boolean>(true);
   const [lidarCardOpen, setLidarCardOpen] = useState(true);
   const [contextMenu, setContextMenu] = useState<ContextMenuState>(INITIAL_CONTEXT_MENU);
+  const [selectedGeoInfo, setSelectedGeoInfo] = useState<GeoInfoCardData | null>(null);
   const [cupSun, setCupSun] = useState({ az: 180, alt: 30 });
   const [impressumOpen, setImpressumOpen] = useState(false);
   const [continentPickerOpen, setContinentPickerOpen] = useState(false);
@@ -904,9 +946,11 @@ export default function App() {
       onCupCanvasUpdate: (az, alt) => setCupSun({ az, alt }),
       onLaunchCityPairFlight: () => launchCityPairFlightRef.current(),
     });
+    engine.setOnSelectGeoInfo((info) => setSelectedGeoInfo(info));
     engineRef.current = engine;
 
     return () => {
+      engine.setOnSelectGeoInfo(null);
       engine.dispose();
       engineRef.current = null;
     };
@@ -933,17 +977,23 @@ export default function App() {
         globeMode={snap.globeMode}
       />
 
-      {/* Loading / error overlay */}
-      {(!snap.loaded || snap.errorText) && (
-        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#03050a]/95 px-6 text-center">
-          <div className="text-lg font-semibold text-slate-100">
-            {snap.errorText ? 'Unable to load elevation tiles' : snap.loadingText}
-          </div>
-          {snap.errorText && (
-            <p className="mt-2 max-w-md text-xs text-rose-300">{snap.errorText}</p>
-          )}
+      {/* Non-blocking background loading / error pill (user can look around immediately) */}
+      {snap.errorText ? (
+        <div className="pointer-events-auto fixed top-14 left-1/2 -translate-x-1/2 z-40 rounded-xl bg-rose-950/90 border border-rose-400/60 px-3.5 py-1.5 text-[11px] font-medium text-rose-100 shadow-lg max-w-[90vw] text-center">
+          {snap.errorText}
         </div>
-      )}
+      ) : !snap.loaded ? (
+        <div className="pointer-events-none fixed inset-0 z-40 flex items-center justify-center">
+          <div className="rounded-xl bg-[#050b18]/85 border border-cyan-400/40 px-4 py-2 text-xs font-semibold text-cyan-100 shadow-xl">
+            Starting 3D world…
+          </div>
+        </div>
+      ) : snap.loadingText ? (
+        <div className="pointer-events-none fixed top-[58px] sm:top-[64px] left-1/2 -translate-x-1/2 z-30 inline-flex items-center gap-2 rounded-xl bg-[#061022]/85 border border-cyan-400/40 px-3 py-1 text-[11px] font-medium text-cyan-100 shadow-lg whitespace-nowrap">
+          <span className="w-2 h-2 rounded-full bg-cyan-300 animate-pulse" />
+          <span>{snap.loadingText}</span>
+        </div>
+      ) : null}
 
       {/* All Settings · Earth Disk Controller Drawer */}
       <ControlDrawer
@@ -1094,7 +1144,7 @@ export default function App() {
       />
 
       {/* Compact Top Info Bar: Fullscreen, Globus, Jump, From->To, Weather, Time, NPC Elev & Coords */}
-      {!snap.race.active && !snap.cityPair.flight.active && !isFullscreen && (
+      {!snap.race.active && !snap.cityPair.flight.active && !snap.freeFlight.active && !isFullscreen && (
         <MainInspectionBar
           snap={snap}
           visible={mainBarVisible}
@@ -1153,7 +1203,7 @@ export default function App() {
         )}
 
       {/* iOS-Style Full-Width Bottom Navbar & Expandable Horizontal Control Trays */}
-      {!isFullscreen && !snap.cityPair.flight.active && (
+      {!isFullscreen && !snap.cityPair.flight.active && !snap.freeFlight.active && (
       <IosBottomDock
         visible={bottomNavVisible}
         activeTab={activeBottomTab}
@@ -1355,6 +1405,9 @@ export default function App() {
         onRotateStep={(deg) => engineRef.current?.rotateByDeg(deg)}
         onSetDiskRotationDeg={(deg) => engineRef.current?.setDiskRotationDeg(deg)}
         onSetWasdTarget={(t) => engineRef.current?.setWasdTarget(t)}
+        onFlightStick={(steer, throttleDelta) =>
+          engineRef.current?.setFreeFlightInput({ steer, throttleDelta })
+        }
         onFocusIssOverview={handleFocusIssOverview}
         onStartRace={handleStartRace}
         onFastSwapOrbit={handleFastSwapOrbit}
@@ -1363,6 +1416,67 @@ export default function App() {
           engineRef.current?.setCameraPresetView('top');
         }}
       />
+
+      {/* Quick Launch: GTAiroplane 6 Free Flight + Mobile Widescreen Rotate */}
+      {!snap.freeFlight.active && !snap.race.active && !snap.cityPair.flight.active && !isFullscreen && (
+        <div className="pl-safe fixed bottom-[72px] sm:bottom-[76px] left-2 sm:left-3 z-20 flex items-center gap-1.5 pointer-events-auto">
+          <button
+            type="button"
+            onClick={() => engineRef.current?.startFreeFlight({ questId: 'union-glacier' })}
+            title="Launch GTAiroplane 6 free-roam flight simulator"
+            className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl bg-gradient-to-r from-cyan-500 to-emerald-400 hover:brightness-110 text-slate-950 border border-cyan-100/70 shadow-lg text-xs font-extrabold tracking-tight cursor-pointer"
+          >
+            <Plane className="w-3.5 h-3.5" />
+            <span>GTAiroplane 6</span>
+          </button>
+          <RotateWideButton compact className="sm:hidden" />
+        </div>
+      )}
+
+      {/* GTAiroplane 6 Free-Roam Flight Simulator HUD */}
+      {snap.freeFlight.active && (
+        <FreeFlightHud
+          snap={snap}
+          progress={engineRef.current?.getFreeFlightProgress() ?? createDefaultProgress()}
+          onExitFlight={() => {
+            setSelectedGeoInfo(null);
+            engineRef.current?.stopFreeFlight();
+          }}
+          onTogglePause={() => {
+            if (snap.freeFlight.paused) setSelectedGeoInfo(null);
+            engineRef.current?.toggleFreeFlightPause();
+          }}
+          onSelectAircraft={(id) => engineRef.current?.setFreeFlightAircraft(id)}
+          onSelectCamera={(mode) => engineRef.current?.setFreeFlightCamera(mode)}
+          onSelectQuest={(qId) => engineRef.current?.setFreeFlightQuest(qId)}
+          onLaunchQuest={(qId) => {
+            setSelectedGeoInfo(null);
+            engineRef.current?.launchFreeFlightAtQuest(qId);
+          }}
+          onAdvanceQuest={() => engineRef.current?.advanceFreeFlightQuest()}
+          onClearDiscovery={() => engineRef.current?.clearFreeFlightDiscovery()}
+          onToggleMuted={() =>
+            engineRef.current?.setFreeFlightMuted(!snap.freeFlight.muted)
+          }
+          onSetThrottle={(t01) => engineRef.current?.setFreeFlightThrottle(t01)}
+          onSetSpeedScale={(mult) => engineRef.current?.setFreeFlightSpeedScale(mult)}
+          onSetGeoOptions={(opts) => engineRef.current?.setFreeFlightGeoOptions(opts)}
+          onSetInput={(input) => engineRef.current?.setFreeFlightInput(input)}
+          onResetProgress={() => engineRef.current?.resetFreeFlightProgress()}
+        />
+      )}
+
+      {/* Beginner Geography Info Card (opens when clicking a city, river, peak, or wildlife spot while paused) */}
+      {snap.freeFlight.active && selectedGeoInfo && (
+        <GeoInfoCard
+          info={selectedGeoInfo}
+          onClose={() => setSelectedGeoInfo(null)}
+          onFlyHere={(lat, lon) => {
+            setSelectedGeoInfo(null);
+            engineRef.current?.flyOverGeoPoint(lat, lon);
+          }}
+        />
+      )}
 
       {/* Commercial Long-Haul Flight Corridors & Cockpit View Card */}
       {flightHudOpen && (
@@ -1544,7 +1658,7 @@ export default function App() {
         )}
 
       {/* Compass, Gyroscope, Dynamic Legend & Cup Caustic */}
-      {!snap.race.active && !snap.cityPair.flight.active && !isFullscreen && (
+      {!snap.race.active && !snap.cityPair.flight.active && !snap.freeFlight.active && !isFullscreen && (
         <CompassAndLegend
           snap={snap}
           cupSun={cupSun}
