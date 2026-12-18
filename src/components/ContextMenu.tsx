@@ -803,7 +803,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
             </div>
             <div className="pt-1 border-t border-slate-800 text-[9.5px] text-teal-200/90 leading-snug">
               <strong className="text-teal-100">{KOBAYASHI_MAP_REFERENCE.shortTitle}</strong> —{' '}
-              {KOBAYASHI_MAP_REFERENCE.publication} ({KOBAYASHI_MAP_REFERENCE.year}, {KOBAYASHI_MAP_REFERENCE.origin}).
+              {KOBAYASHI_MAP_REFERENCE.newspapers}.
             </div>
           </div>
 
@@ -1887,9 +1887,9 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                       : 'bg-slate-900/75 border-slate-700/60 text-slate-200 hover:border-amber-400/60'
                   }`}
                 >
-                  <span className="text-[10.5px] truncate">{track.name}</span>
+                  <span className="text-[10.5px] truncate">{track.title}</span>
                   <span className="text-[9.5px] font-mono-tabular text-amber-300 shrink-0">
-                    {isLive ? 'LIVE' : track.targetTimeLabel}
+                    {isLive ? 'LIVE' : track.shortLabel}
                   </span>
                 </button>
               );
@@ -2113,7 +2113,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                   <button
                     key={ws.id}
                     type="button"
-                    title={`${ws.name}: Alt ${ws.altDeg.toFixed(1)}°, Az ${Math.round(ws.azDeg)}°`}
+                    title={`${ws.name}: Alt ${ws.obsAltDeg.toFixed(1)}°, Az ${Math.round(ws.obsAzDeg)}°`}
                     onClick={() => {
                       if (!snap.layers.wanderingStars) onSetLayer('wanderingStars', true);
                       onFocusWanderingStar(ws.id);

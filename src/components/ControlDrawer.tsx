@@ -114,7 +114,6 @@ import { BottomNavTab, SkySubTab } from './IosBottomDock';
 import { LunarEyepiecePanel } from './LunarEyepiecePanel';
 import { NasaLidarScanCard } from './NasaLidarScanCard';
 import { PWAInstallButton } from './PWAInstallButton';
-import { Steuerungskugel } from './Steuerungskugel';
 import { CelestialMotionKind } from './SunTravelBar';
 
 interface ControlDrawerProps {
@@ -1324,48 +1323,30 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
         </div>
       ) : activeTab === 'move' ? (
         <div className="overflow-y-auto drawer-scroll px-3.5 py-3 space-y-3 text-xs">
-          {/* 3D Steuerungskugel + Pop Out Ball */}
-          <div className="p-2.5 rounded-lg bg-slate-900/85 border border-cyan-400/40 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <div className="text-[11px] font-semibold text-cyan-300 uppercase tracking-wider">
-                  3D Steuerungskugel (XYZ Ball)
-                </div>
-                <div className="text-[10px] text-slate-400">
-                  Drag crystal sphere for X/Y + bar for Z depth/AGL
-                </div>
+          {/* Steuerungskreis lives exclusively in the bottom-right corner */}
+          <div className="p-2.5 rounded-lg bg-slate-900/85 border border-cyan-400/40 flex items-center justify-between gap-2">
+            <div>
+              <div className="text-[11px] font-semibold text-cyan-300 uppercase tracking-wider">
+                Steuerungskreis (Bottom-Right)
               </div>
-              <button
-                type="button"
-                onClick={(e) => {
-                  onToggleKugel();
-                  blurOnDone(e);
-                }}
-                className={`px-2 py-1 rounded border text-[10px] font-semibold shrink-0 cursor-pointer ${
-                  kugelOpen
-                    ? 'bg-cyan-500 text-slate-950 border-cyan-300'
-                    : 'bg-slate-800 text-cyan-200 border-cyan-400/50 hover:border-cyan-300'
-                }`}
-              >
-                {kugelOpen ? 'Floating On' : 'Pop Out Ball'}
-              </button>
+              <div className="text-[10px] text-slate-400">
+                Live Plane-of-Inertia minimap joystick stays pinned bottom-right
+              </div>
             </div>
-            <div className="flex justify-center">
-              <Steuerungskugel
-                open={true}
-                variant="embedded"
-                snap={snap}
-                onApplySphere={onApplySphere}
-                onRotateStep={onRotateStep}
-                onSetDiskRotationDeg={onSetDiskRotationDeg}
-                onSetWasdTarget={onSetWasdTarget}
-                onFocusIssOverview={onFocusIssOverview}
-                onResetTop={() => {
-                  onSetDiskRotationDeg(0);
-                  onCameraPresetView('top');
-                }}
-              />
-            </div>
+            <button
+              type="button"
+              onClick={(e) => {
+                onToggleKugel();
+                blurOnDone(e);
+              }}
+              className={`px-2.5 py-1 rounded border text-[10px] font-semibold shrink-0 cursor-pointer ${
+                kugelOpen
+                  ? 'bg-cyan-500 text-slate-950 border-cyan-300'
+                  : 'bg-slate-800 text-cyan-200 border-cyan-400/50 hover:border-cyan-300'
+              }`}
+            >
+              {kugelOpen ? 'Shown' : 'Show Kugel'}
+            </button>
           </div>
 
           {/* WASD Target & D-Pad */}

@@ -114,7 +114,6 @@ import {
 } from '../types/earth';
 import { LighthouseIcon } from './LighthouseIcon';
 import { LunarEyepiecePanel } from './LunarEyepiecePanel';
-import { Steuerungskugel } from './Steuerungskugel';
 import { CelestialMotionKind } from './SunTravelBar';
 
 export type SkySubTab = 'sky' | 'lunar' | 'analemma' | 'tfe';
@@ -4082,43 +4081,29 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
             {/* ==================== TAB 5: MOVE (STEUERUNGSKUGEL XYZ + D-PAD + ALTITUDE + TRANSFORM) ==================== */}
             {activeTab === 'move' && (
               <div className="grid grid-cols-1 gap-2 items-stretch">
-                {/* Col 1: Embedded 3D Steuerungskugel (XYZ Ball) + Floating Widget Toggle */}
-                <div className="flex flex-col justify-between gap-2 bg-slate-900/65 border border-sky-400/35 rounded-xl p-2">
-                  <div className="flex items-center justify-between gap-1.5">
-                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-200">
-                      <Orbit className="w-3.5 h-3.5 text-sky-300" />
-                      3D Steuerungskugel
+                {/* Col 1: Bottom-right corner Steuerungskreis toggle (single instance) */}
+                <div className="flex items-center justify-between gap-2 bg-slate-900/65 border border-cyan-400/35 rounded-xl p-2.5">
+                  <div className="min-w-0">
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-cyan-200">
+                      <Orbit className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                      Steuerungskreis · Plane of Inertia
                     </span>
-                    <button
-                      type="button"
-                      aria-pressed={kugelOpen}
-                      onClick={onToggleKugel}
-                      className={`px-2 py-0.5 rounded-md border text-[10px] font-semibold cursor-pointer transition-colors ${
-                        kugelOpen
-                          ? 'bg-sky-500 text-slate-950 border-sky-300'
-                          : 'bg-slate-800 text-sky-200 border-sky-400/50 hover:border-sky-300'
-                      }`}
-                    >
-                      {kugelOpen ? '✓ Float On' : 'Pop Out Ball'}
-                    </button>
+                    <div className="text-[10px] text-slate-400 truncate">
+                      Live minimap joystick pinned in bottom-right corner
+                    </div>
                   </div>
-
-                  <Steuerungskugel
-                    open={true}
-                    variant="embedded"
-                    snap={snap}
-                    onApplySphere={onApplySphere}
-                    onSetDiskRotationDeg={onSetDiskRotationDeg}
-                    onRotateStep={onRotateStep}
-                    onSetWasdTarget={onSetWasdTarget}
-                    onFocusIssOverview={onFocusIssOverview}
-                    onStartRace={onStartRace}
-                    onFastSwapOrbit={onFastSwapOrbit}
-                    onResetTop={() => {
-                      onSetDiskRotationDeg(0);
-                      onCameraPresetView('top');
-                    }}
-                  />
+                  <button
+                    type="button"
+                    aria-pressed={kugelOpen}
+                    onClick={onToggleKugel}
+                    className={`px-2.5 py-1 rounded-md border text-[10px] font-semibold shrink-0 cursor-pointer transition-colors ${
+                      kugelOpen
+                        ? 'bg-cyan-500 text-slate-950 border-cyan-300'
+                        : 'bg-slate-800 text-cyan-200 border-cyan-400/50 hover:border-cyan-300'
+                    }`}
+                  >
+                    {kugelOpen ? '✓ Shown' : 'Show Kugel'}
+                  </button>
                 </div>
 
                 {/* Col 2: Thumb D-Pad + Target + Keyboard Quick Steps */}

@@ -10,7 +10,7 @@ import {
 } from './domeRaytracer';
 
 export const RAD_DEG = Math.PI / 180;
-export const TILE_Z = 4;
+export const TILE_Z = 3;
 export const MERC_W = 256 * Math.pow(2, TILE_Z);
 export const PLANE_W = 2000;
 export const DISK_RAD = 1000;

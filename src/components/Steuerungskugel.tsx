@@ -1,13 +1,16 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Anchor,
   Bus,
   Cable,
   Compass,
   Flag,
+  Footprints,
   Globe2,
+  Layers,
   Maximize2,
   Minus,
+  Moon,
   Mountain,
   Move,
   Orbit,
@@ -15,9 +18,11 @@ import {
   RefreshCw,
   RotateCcw,
   RotateCw,
+  Sparkles,
   Sun,
   X,
 } from 'lucide-react';
+import { DISK_RAD, lonLatToPlaneXY } from '../engine/astronomy';
 import { useDraggablePanel } from '../hooks/useDraggablePanel';
 import { EngineSnapshot, RaceTrackId, SphereControlMode, WasdTarget } from '../types/earth';
 
@@ -42,10 +47,64 @@ const KUGEL_ORBIT_CYCLE: Array<{
   { trackId: 'continent-circle', subRouteId: 'new-zealand-circle', label: 'NZ' },
 ];
 
+export type KugelViewPresetId = 'walk' | 'plane' | 'moon' | 'sun' | 'edge' | 'sky';
+
+const KUGEL_VIEW_PRESETS: Array<{
+  id: KugelViewPresetId;
+  label: string;
+  title: string;
+  activeClass: string;
+  icon: React.ReactNode;
+}> = [
+  {
+    id: 'walk',
+    label: 'Walk',
+    title: 'Walk at ground level with horizontal horizon tilt',
+    activeClass: 'bg-emerald-500 text-slate-950 border-emerald-300 shadow-[0_0_10px_rgba(16,185,129,0.5)]',
+    icon: <Footprints className="w-3 h-3 shrink-0" />,
+  },
+  {
+    id: 'plane',
+    label: 'Plane',
+    title: 'Flat Plane of Inertia top-down overview',
+    activeClass: 'bg-cyan-500 text-slate-950 border-cyan-300 shadow-[0_0_10px_rgba(34,211,238,0.5)]',
+    icon: <Layers className="w-3 h-3 shrink-0" />,
+  },
+  {
+    id: 'moon',
+    label: 'Moon',
+    title: 'Zoomed-out tilted Moon overview across the plane',
+    activeClass: 'bg-indigo-400 text-slate-950 border-indigo-200 shadow-[0_0_10px_rgba(129,140,248,0.5)]',
+    icon: <Moon className="w-3 h-3 shrink-0" />,
+  },
+  {
+    id: 'sun',
+    label: 'Sun',
+    title: 'Zoomed-out tilted Sun overview across the plane',
+    activeClass: 'bg-amber-400 text-slate-950 border-amber-200 shadow-[0_0_10px_rgba(251,191,36,0.5)]',
+    icon: <Sun className="w-3 h-3 shrink-0" />,
+  },
+  {
+    id: 'edge',
+    label: 'Edge',
+    title: 'Low tilted outer rim & ice wall horizon view',
+    activeClass: 'bg-sky-400 text-slate-950 border-sky-200 shadow-[0_0_10px_rgba(56,189,248,0.5)]',
+    icon: <Mountain className="w-3 h-3 shrink-0" />,
+  },
+  {
+    id: 'sky',
+    label: 'Sky',
+    title: 'Walk & tilt skyward toward firmament, stars & 2nd sun',
+    activeClass: 'bg-purple-400 text-slate-950 border-purple-200 shadow-[0_0_10px_rgba(192,132,252,0.5)]',
+    icon: <Sparkles className="w-3 h-3 shrink-0" />,
+  },
+];
+
 interface SteuerungskugelProps {
   open: boolean;
   snap: EngineSnapshot;
   variant?: 'floating' | 'embedded';
+  getMinimapCanvas?: () => HTMLCanvasElement | null;
   onClose?: () => void;
   onApplySphere: (
     dx: number,
@@ -55,6 +114,7 @@ interface SteuerungskugelProps {
     speedMult: number,
     dtSec: number
   ) => void;
+  onSelectViewPreset?: (preset: KugelViewPresetId) => void;
   onSetDiskRotationDeg?: (deg: number) => void;
   onRotateStep?: (deg: number) => void;
   onSetWasdTarget?: (target: WasdTarget) => void;
@@ -64,56 +124,263 @@ interface SteuerungskugelProps {
   onResetTop?: () => void;
 }
 
-interface Vec3 {
-  x: number;
-  y: number;
-  z: number;
-}
-
-function rotatePoint3D(p: Vec3, yaw: number, pitch: number, roll: number): Vec3 {
-  const cy = Math.cos(yaw);
-  const sy = Math.sin(yaw);
-  const x1 = p.x * cy + p.z * sy;
-  const y1 = p.y;
-  const z1 = -p.x * sy + p.z * cy;
-
-  const cp = Math.cos(pitch);
-  const sp = Math.sin(pitch);
-  const x2 = x1;
-  const y2 = y1 * cp - z1 * sp;
-  const z2 = y1 * sp + z1 * cp;
-
-  const cr = Math.cos(roll);
-  const sr = Math.sin(roll);
-  return {
-    x: x2 * cr - y2 * sr,
-    y: x2 * sr + y2 * cr,
-    z: z2,
-  };
-}
-
-function buildRingPoints(axis: 'x' | 'y' | 'z', offset: number, steps = 36): Vec3[] {
-  const r = Math.sqrt(Math.max(0.01, 1 - offset * offset));
-  const pts: Vec3[] = [];
-  for (let i = 0; i <= steps; i++) {
-    const t = (i / steps) * Math.PI * 2;
-    const a = Math.cos(t) * r;
-    const b = Math.sin(t) * r;
-    if (axis === 'y') pts.push({ x: a, y: offset, z: b });
-    else if (axis === 'x') pts.push({ x: offset, y: a, z: b });
-    else pts.push({ x: a, y: b, z: offset });
-  }
-  return pts;
-}
-
 const COMPASS_TICKS = Array.from({ length: 24 }, (_, i) => i * 15);
+
+function tryHaptic(ms = 8) {
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(ms);
+    }
+  } catch {
+    // Ignore unsupported or blocked haptics
+  }
+}
+
+function drawPlaneOfInertiaMinimap(
+  canvas: HTMLCanvasElement,
+  sizeCss: number,
+  snap: EngineSnapshot,
+  minimapSource: HTMLCanvasElement | null,
+  options: { compact?: boolean; vecX?: number; vecY?: number; speedMult?: number; active?: boolean }
+) {
+  const dpr = Math.min(2, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
+  const pxSize = Math.max(1, Math.round(sizeCss * dpr));
+  if (canvas.width !== pxSize || canvas.height !== pxSize) {
+    canvas.width = pxSize;
+    canvas.height = pxSize;
+  }
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  ctx.save();
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, sizeCss, sizeCss);
+
+  const cx = sizeCss / 2;
+  const cy = sizeCss / 2;
+  const R = sizeCss / 2 - 1;
+  const rotRad = (snap.camRotDeg * Math.PI) / 180;
+  const isCompact = Boolean(options.compact);
+
+  // Clip everything cleanly inside the crystal disk
+  ctx.beginPath();
+  ctx.arc(cx, cy, R, 0, Math.PI * 2);
+  ctx.clip();
+
+  // Deep radial space-ocean background
+  const bg = ctx.createRadialGradient(cx, cy, R * 0.08, cx, cy, R);
+  bg.addColorStop(0, '#0f2847');
+  bg.addColorStop(0.55, '#07142a');
+  bg.addColorStop(1, '#020612');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, sizeCss, sizeCss);
+
+  // Rotate flat disk to match camera orientation (UP = forward on screen)
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(rotRad);
+
+  // Live Earth Disk texture
+  if (minimapSource) {
+    ctx.globalAlpha = isCompact ? 0.9 : 0.88;
+    ctx.drawImage(minimapSource, -R, -R, R * 2, R * 2);
+    ctx.globalAlpha = 1;
+  } else {
+    // Fallback crisp latitude grid before DEM finishes loading
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.22)';
+    ctx.lineWidth = isCompact ? 0.6 : 0.8;
+    for (const frac of [0.25, 0.5, 0.75]) {
+      ctx.beginPath();
+      ctx.arc(0, 0, R * frac, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+
+  // Subtle dark tint vignette so neon Plane-of-Inertia rings and live dots pop clearly
+  const vig = ctx.createRadialGradient(0, 0, R * 0.4, 0, 0, R);
+  vig.addColorStop(0, 'rgba(4, 12, 26, 0.05)');
+  vig.addColorStop(0.82, 'rgba(4, 10, 24, 0.26)');
+  vig.addColorStop(1, 'rgba(2, 6, 16, 0.62)');
+  ctx.fillStyle = vig;
+  ctx.fillRect(-R, -R, R * 2, R * 2);
+
+  // Tropics (Cancer 23.44°N & Capricorn 23.44°S) as subtle dashed golden orbits
+  const rCancer = ((90 - 23.44) / 180) * R;
+  const rCapricorn = ((90 + 23.44) / 180) * R;
+  ctx.strokeStyle = 'rgba(251, 191, 36, 0.45)';
+  ctx.lineWidth = isCompact ? 0.55 : 0.75;
+  ctx.setLineDash(isCompact ? [1.5, 1.5] : [2.5, 2.5]);
+  for (const rt of [rCancer, rCapricorn]) {
+    ctx.beginPath();
+    ctx.arc(0, 0, rt, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+
+  // Plane of Inertia Equator Ring (luminous cyan torus cross-section)
+  const rInertia = R * 0.5;
+  ctx.save();
+  ctx.strokeStyle = 'rgba(34, 211, 238, 0.92)';
+  ctx.lineWidth = isCompact ? 1.15 : 1.7;
+  ctx.shadowColor = '#22d3ee';
+  ctx.shadowBlur = isCompact ? 4 : 7;
+  ctx.beginPath();
+  ctx.arc(0, 0, rInertia, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+
+  // Outer ice wall / Kobayashi outer world aura rim
+  ctx.strokeStyle = snap.layers.kobayashiOuter
+    ? 'rgba(250, 204, 21, 0.62)'
+    : 'rgba(186, 230, 253, 0.45)';
+  ctx.lineWidth = isCompact ? 0.8 : 1.25;
+  ctx.beginPath();
+  ctx.arc(0, 0, R * 0.96, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Subtle North Polar Axis crosshair
+  ctx.strokeStyle = 'rgba(125, 211, 252, 0.34)';
+  ctx.lineWidth = isCompact ? 0.5 : 0.7;
+  ctx.beginPath();
+  ctx.moveTo(-R * 0.85, 0);
+  ctx.lineTo(R * 0.85, 0);
+  ctx.moveTo(0, -R * 0.85);
+  ctx.lineTo(0, R * 0.85);
+  ctx.stroke();
+
+  // North Center pip (plane of inertia hub)
+  ctx.fillStyle = '#38bdf8';
+  ctx.beginPath();
+  ctx.arc(0, 0, isCompact ? 1.2 : 2.1, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Helper matching EarthEngine buildMinimapCanvas orientation:
+  // lon = 0° (Prime Meridian / Europe) sits at the top edge (-y).
+  const toDiskPx = (lon: number, lat: number): [number, number] => {
+    const [px, py] = lonLatToPlaneXY(lon, lat);
+    return [(px / DISK_RAD) * R, (py / DISK_RAD) * R];
+  };
+
+  // Faint line linking Sun and Moon along the celestial band
+  const [sx, sy] = toDiskPx(snap.sunLon, snap.sunLat);
+  const [mx, my] = toDiskPx(snap.moonLon, snap.moonLat);
+  if (!isCompact) {
+    ctx.strokeStyle = 'rgba(253, 224, 71, 0.28)';
+    ctx.lineWidth = 0.8;
+    ctx.setLineDash([2, 2]);
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(mx, my);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // Live Moon pip
+  ctx.fillStyle = '#cbd5e1';
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = isCompact ? 0.6 : 0.9;
+  ctx.beginPath();
+  ctx.arc(mx, my, isCompact ? 1.7 : 2.9, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Live Sun pip (radiating gold)
+  const sunGlow = ctx.createRadialGradient(sx, sy, 0, sx, sy, isCompact ? 4.8 : 9);
+  sunGlow.addColorStop(0, 'rgba(254, 240, 138, 0.98)');
+  sunGlow.addColorStop(0.45, 'rgba(251, 191, 36, 0.65)');
+  sunGlow.addColorStop(1, 'rgba(251, 191, 36, 0)');
+  ctx.fillStyle = sunGlow;
+  ctx.beginPath();
+  ctx.arc(sx, sy, isCompact ? 4.8 : 9, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#fef08a';
+  ctx.strokeStyle = '#f59e0b';
+  ctx.lineWidth = isCompact ? 0.5 : 0.9;
+  ctx.beginPath();
+  ctx.arc(sx, sy, isCompact ? 1.9 : 3.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Live Player / NPC Lighthouse marker
+  const [ox, oy] = toDiskPx(snap.obsLon, snap.obsLat);
+  ctx.fillStyle = snap.wasdTarget === 'map' ? '#22d3ee' : '#fb7185';
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = isCompact ? 0.7 : 1.15;
+  ctx.beginPath();
+  const pr = isCompact ? 2.2 : 3.6;
+  ctx.moveTo(ox, oy - pr * 1.15);
+  ctx.lineTo(ox + pr, oy + pr * 0.85);
+  ctx.lineTo(ox - pr, oy + pr * 0.85);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.restore(); // undo disk rotation
+
+  // Active game joystick thrust vector wedge in screen space (only when dragging / moving)
+  const vx = options.vecX ?? 0;
+  const vy = options.vecY ?? 0;
+  const vMag = Math.min(1, Math.hypot(vx, vy));
+  if (!isCompact && vMag > 0.04) {
+    const dirAngle = Math.atan2(-vy, vx);
+    const boostColor =
+      options.speedMult === 8
+        ? 'rgba(244, 63, 94, '
+        : options.speedMult === 3
+          ? 'rgba(251, 191, 36, '
+          : 'rgba(56, 189, 248, ';
+
+    const wedge = ctx.createRadialGradient(cx, cy, 4, cx, cy, R);
+    wedge.addColorStop(0, `${boostColor}${0.08 + vMag * 0.14})`);
+    wedge.addColorStop(1, `${boostColor}${0.22 + vMag * 0.3})`);
+    ctx.fillStyle = wedge;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, R, dirAngle - 0.38, dirAngle + 0.38);
+    ctx.closePath();
+    ctx.fill();
+
+    // Crisp thrust beam
+    const tipX = cx + vx * (R * 0.68);
+    const tipY = cy - vy * (R * 0.68);
+    ctx.strokeStyle = `${boostColor}0.95)`;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(tipX, tipY);
+    ctx.stroke();
+  }
+
+  // Subtle 3D glass sphere specular highlight (gives crystal ball depth)
+  const spec = ctx.createRadialGradient(
+    cx - R * 0.34,
+    cy - R * 0.38,
+    R * 0.04,
+    cx - R * 0.15,
+    cy - R * 0.15,
+    R * 0.92
+  );
+  spec.addColorStop(0, 'rgba(255, 255, 255, 0.28)');
+  spec.addColorStop(0.28, 'rgba(186, 230, 253, 0.08)');
+  spec.addColorStop(0.75, 'rgba(2, 6, 23, 0)');
+  spec.addColorStop(1, 'rgba(2, 6, 23, 0.35)');
+  ctx.fillStyle = spec;
+  ctx.beginPath();
+  ctx.arc(cx, cy, R, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
 
 export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
   open,
   snap,
   variant = 'floating',
+  getMinimapCanvas,
   onClose,
   onApplySphere,
+  onSelectViewPreset,
   onSetDiskRotationDeg,
   onRotateStep,
   onSetWasdTarget,
@@ -122,18 +389,21 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
   onFastSwapOrbit,
   onResetTop,
 }) => {
-  const [minimized, setMinimized] = useState(false);
+  const [minimized, setMinimized] = useState(true);
   const [controlMode, setControlMode] = useState<SphereControlMode>('move');
   const [kugelTab, setKugelTab] = useState<'races' | 'crafts'>('races');
   const [speedMult, setSpeedMult] = useState<1 | 3 | 8>(1);
+  const [activeViewPreset, setActiveViewPreset] = useState<KugelViewPresetId | null>(null);
+  const [sphereActive, setSphereActive] = useState(false);
 
-  const [rotAngles, setRotAngles] = useState({ yaw: 0.35, pitch: 0.42, roll: 0 });
   const [vecXYZ, setVecXYZ] = useState<{ x: number; y: number; z: number }>({
     x: 0,
     y: 0,
     z: 0,
   });
   const [compassDragging, setCompassDragging] = useState(false);
+
+  const minimapCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const sphereDraggingRef = useRef(false);
   const sliderDraggingRef = useRef<{ x: boolean; y: boolean; z: boolean }>({
@@ -153,14 +423,16 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
   const sphereOriginRef = useRef<{ cx: number; cy: number; radius: number }>({
     cx: 0,
     cy: 0,
-    radius: 44,
+    radius: 54,
   });
   const vecRef = useRef({ x: 0, y: 0, z: 0 });
   const modeRef = useRef<SphereControlMode>(controlMode);
   const speedRef = useRef<number>(speedMult);
+  const minimizedRef = useRef<boolean>(minimized);
   const applyRef = useRef(onApplySphere);
   modeRef.current = controlMode;
   speedRef.current = speedMult;
+  minimizedRef.current = minimized;
   applyRef.current = onApplySphere;
 
   const { setPanelRef, dragStyle, isDragging, dragHandleProps } = useDraggablePanel({
@@ -188,12 +460,9 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
         Math.abs(v.z) > 0.015;
 
       if (active) {
-        applyRef.current(v.x, v.y, v.z, modeRef.current, speedRef.current, dt);
-        setRotAngles((prev) => ({
-          yaw: prev.yaw + v.x * 2.4 * dt,
-          pitch: prev.pitch + v.y * 2.1 * dt,
-          roll: 0,
-        }));
+        const effMode: SphereControlMode = minimizedRef.current ? 'move' : modeRef.current;
+        const effSpeed = minimizedRef.current ? 1 : speedRef.current;
+        applyRef.current(v.x, v.y, v.z, effMode, effSpeed, dt);
       }
 
       if (sphereDraggingRef.current || anySliderActive) {
@@ -203,7 +472,7 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
         Math.abs(v.y) > 0.005 ||
         Math.abs(v.z) > 0.005
       ) {
-        const decay = Math.exp(-14 * dt);
+        const decay = Math.exp(-15 * dt);
         vecRef.current = {
           x: v.x * decay,
           y: v.y * decay,
@@ -229,25 +498,73 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
 
   const kickLoopRef = useRef<() => void>(() => {});
 
+  const isCompact = variant === 'embedded' || (variant === 'floating' && minimized);
+  const ringBoxPx = isCompact ? 132 : 168;
+  const sphereBoxPx = isCompact ? 94 : 120;
+  const compassR = ringBoxPx / 2 - (isCompact ? 10 : 12);
+
+  // Render live Plane-of-Inertia flat-earth minimap inside the crystal sphere (always active)
+  useEffect(() => {
+    if (!open) return;
+    const cv = minimapCanvasRef.current;
+    if (!cv) return;
+    const src = getMinimapCanvas?.() ?? null;
+    drawPlaneOfInertiaMinimap(cv, sphereBoxPx, snap, src, {
+      compact: false,
+      vecX: vecXYZ.x,
+      vecY: vecXYZ.y,
+      speedMult: minimized ? 1 : speedMult,
+      active: sphereActive,
+    });
+  }, [
+    open,
+    variant,
+    minimized,
+    sphereBoxPx,
+    getMinimapCanvas,
+    snap.loaded,
+    snap.camRotDeg,
+    snap.sunLon,
+    snap.sunLat,
+    snap.moonLon,
+    snap.moonLat,
+    snap.obsLon,
+    snap.obsLat,
+    snap.wasdTarget,
+    snap.layers.kobayashiOuter,
+    vecXYZ.x,
+    vecXYZ.y,
+    speedMult,
+    sphereActive,
+  ]);
+
   const handleSpherePointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       e.preventDefault();
       e.stopPropagation();
+      tryHaptic(8);
+      // Compact mode always steers the NPC directly across the Plane of Inertia
+      if (minimizedRef.current && snap.wasdTarget !== 'lighthouse' && onSetWasdTarget) {
+        onSetWasdTarget('lighthouse');
+      }
       e.currentTarget.setPointerCapture(e.pointerId);
       const rect = e.currentTarget.getBoundingClientRect();
       const cx = rect.left + rect.width / 2;
       const cy = rect.top + rect.height / 2;
-      const radius = Math.max(22, rect.width * 0.44);
+      const radius = Math.max(26, rect.width * 0.44);
       sphereOriginRef.current = { cx, cy, radius };
       sphereDraggingRef.current = true;
+      setSphereActive(true);
 
-      const nx = Math.max(-1, Math.min(1, (e.clientX - cx) / radius));
-      const ny = Math.max(-1, Math.min(1, -(e.clientY - cy) / radius));
-      vecRef.current = { ...vecRef.current, x: nx, y: ny };
+      const rx = (e.clientX - cx) / radius;
+      const ry = -(e.clientY - cy) / radius;
+      const mag = Math.hypot(rx, ry);
+      const scale = mag > 1 ? 1 / mag : 1;
+      vecRef.current = { ...vecRef.current, x: rx * scale, y: ry * scale };
       setVecXYZ({ ...vecRef.current });
       kickLoopRef.current();
     },
-    []
+    [onSetWasdTarget, snap.wasdTarget]
   );
 
   const handleSpherePointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
@@ -259,9 +576,7 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
     const mag = Math.hypot(rx, ry);
     const clampedMag = Math.min(1, mag);
     const scale = mag > 1e-4 ? clampedMag / mag : 0;
-    const nx = rx * scale;
-    const ny = ry * scale;
-    vecRef.current = { ...vecRef.current, x: nx, y: ny };
+    vecRef.current = { ...vecRef.current, x: rx * scale, y: ry * scale };
     setVecXYZ({ ...vecRef.current });
   }, []);
 
@@ -269,6 +584,7 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
     if (!sphereDraggingRef.current) return;
     e.stopPropagation();
     sphereDraggingRef.current = false;
+    setSphereActive(false);
     try {
       e.currentTarget.releasePointerCapture(e.pointerId);
     } catch {
@@ -282,6 +598,7 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
     (e: React.PointerEvent<HTMLDivElement>) => {
       e.preventDefault();
       e.stopPropagation();
+      tryHaptic(6);
       e.currentTarget.setPointerCapture(e.pointerId);
       const rect = e.currentTarget.getBoundingClientRect();
       const cx = rect.left + rect.width / 2;
@@ -347,54 +664,37 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
   }, []);
 
   const nudgeAxisStep = useCallback((axis: 'x' | 'y' | 'z', dir: -1 | 1) => {
+    tryHaptic(6);
     const dx = axis === 'x' ? dir * 0.65 : 0;
     const dy = axis === 'y' ? dir * 0.65 : 0;
     const dz = axis === 'z' ? dir * 0.65 : 0;
     applyRef.current(dx, dy, dz, modeRef.current, speedRef.current, 0.06);
   }, []);
 
-  const rings = useMemo(() => {
-    return [
-      { pts: buildRingPoints('y', 0), color: 'rgba(56, 189, 248, 0.55)', width: 1.2 },
-      { pts: buildRingPoints('y', 0.52), color: 'rgba(148, 163, 184, 0.35)', width: 0.9 },
-      { pts: buildRingPoints('y', -0.52), color: 'rgba(148, 163, 184, 0.35)', width: 0.9 },
-      { pts: buildRingPoints('x', 0), color: 'rgba(52, 211, 153, 0.48)', width: 1.1 },
-      { pts: buildRingPoints('z', 0), color: 'rgba(251, 191, 36, 0.45)', width: 1.0 },
-    ];
-  }, []);
-
   if (!open) return null;
 
-  const isCompact = variant === 'embedded';
-  const radiusPx = isCompact ? 34 : 40;
-  const ringBoxPx = isCompact ? 128 : 146;
-  const sphereBoxPx = isCompact ? 82 : 96;
-  const compassR = ringBoxPx / 2 - 11;
+  const speedRingClass =
+    speedMult === 8
+      ? 'ring-rose-400/75 shadow-[0_0_24px_rgba(244,63,94,0.34)]'
+      : speedMult === 3
+        ? 'ring-amber-400/75 shadow-[0_0_22px_rgba(251,191,36,0.28)]'
+        : 'ring-cyan-400/60 shadow-[0_0_20px_rgba(34,211,238,0.26)]';
 
-  const project = (v: Vec3) => {
-    const r = rotatePoint3D(v, rotAngles.yaw, rotAngles.pitch, rotAngles.roll);
-    return {
-      x: r.x * radiusPx,
-      y: -r.y * radiusPx,
-      z: r.z,
-    };
-  };
+  const puckBorderColor =
+    speedMult === 8
+      ? 'border-rose-300 shadow-[0_0_12px_rgba(244,63,94,0.85)]'
+      : speedMult === 3
+        ? 'border-amber-200 shadow-[0_0_12px_rgba(251,191,36,0.85)]'
+        : 'border-cyan-200 shadow-[0_0_12px_rgba(34,211,238,0.85)]';
 
-  const axisTips = {
-    xPos: project({ x: 0.92, y: 0, z: 0 }),
-    xNeg: project({ x: -0.92, y: 0, z: 0 }),
-    yPos: project({ x: 0, y: 0.92, z: 0 }),
-    yNeg: project({ x: 0, y: -0.92, z: 0 }),
-    zPos: project({ x: 0, y: 0, z: 0.92 }),
-    zNeg: project({ x: 0, y: 0, z: -0.92 }),
-  };
+  const puckTravelPx = sphereBoxPx * 0.34;
 
   const resolvedLabel =
     controlMode === 'move'
       ? snap.wasdTarget === 'lighthouse'
-        ? 'Move NPC (XY) + Height (Z)'
-        : 'Move Map (XY) + Zoom (Z)'
-      : 'Turn View (XY) + Zoom (Z)';
+        ? 'Move NPC · Plane of Inertia'
+        : 'Move Map · Plane of Inertia'
+      : 'Orbit View · Heading Ring';
 
   const cardinals: Array<{ key: 'N' | 'E' | 'S' | 'W'; angleDeg: number; accent: boolean }> = [
     { key: 'N', angleDeg: 0, accent: true },
@@ -403,219 +703,214 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
     { key: 'W', angleDeg: 270, accent: false },
   ];
 
-  const coreSvg = (
-    <div className="flex flex-col items-center gap-2 w-full select-none">
-      {/* Compass Ring + 2-Movement (X & Y) Crystal Ball */}
+  const joystickDial = (
+    <div
+      role="slider"
+      aria-label="Compass ring bezel around live Plane of Inertia joystick"
+      aria-valuetext={`${Math.round(snap.camRotDeg)} degrees`}
+      title={
+        isCompact
+          ? 'Drag minimap ball to move NPC · Spin ring to steer heading'
+          : 'Tap N/E/S/W or spin outer ring to steer heading · Drag minimap ball to move across the Plane of Inertia'
+      }
+      onPointerDown={handleCompassPointerDown}
+      onPointerMove={handleCompassPointerMove}
+      onPointerUp={handleCompassPointerUp}
+      onPointerCancel={handleCompassPointerUp}
+      style={{ width: ringBoxPx, height: ringBoxPx }}
+      className={`relative touch-none rounded-full flex items-center justify-center shrink-0 cursor-grab active:cursor-grabbing transition-shadow ${
+        compassDragging
+          ? 'bg-amber-500/15 ring-2 ring-amber-300 shadow-[0_0_28px_rgba(251,191,36,0.42)]'
+          : `bg-slate-950/92 ring-2 ${minimized ? 'ring-cyan-400/65 shadow-[0_0_22px_rgba(34,211,238,0.28)]' : speedRingClass}`
+      }`}
+    >
+      {/* Fixed top-index forward pointer chevron */}
+      <div
+        aria-hidden="true"
+        className="absolute -top-1 left-1/2 -translate-x-1/2 w-0 h-0 border-l-[5px] border-r-[5px] border-t-[7px] border-l-transparent border-r-transparent border-t-amber-300 z-20 pointer-events-none drop-shadow-[0_0_4px_rgba(251,191,36,0.9)]"
+      />
+
+      {/* Rotating Degree Ticks */}
+      <svg
+        viewBox={`-${ringBoxPx / 2} -${ringBoxPx / 2} ${ringBoxPx} ${ringBoxPx}`}
+        className="absolute inset-0 w-full h-full pointer-events-none"
+      >
+        <circle
+          cx={0}
+          cy={0}
+          r={ringBoxPx / 2 - 2}
+          fill="none"
+          stroke="rgba(34, 211, 238, 0.34)"
+          strokeWidth={1.1}
+        />
+        <circle
+          cx={0}
+          cy={0}
+          r={sphereBoxPx / 2 + 2.5}
+          fill="none"
+          stroke="rgba(251, 191, 36, 0.28)"
+          strokeWidth={1}
+        />
+        <g transform={`rotate(${snap.camRotDeg})`}>
+          {COMPASS_TICKS.map((deg) => {
+            const rad = ((deg - 90) * Math.PI) / 180;
+            const isCard = deg % 90 === 0;
+            const rOut = ringBoxPx / 2 - 3;
+            const rIn = rOut - (isCard ? 6.5 : deg % 45 === 0 ? 4.5 : 2.8);
+            return (
+              <line
+                key={deg}
+                x1={Math.cos(rad) * rIn}
+                y1={Math.sin(rad) * rIn}
+                x2={Math.cos(rad) * rOut}
+                y2={Math.sin(rad) * rOut}
+                stroke={deg === 0 ? '#fbbf24' : isCard ? '#cbd5e1' : 'rgba(148,163,184,0.4)'}
+                strokeWidth={isCard ? 1.5 : 0.8}
+              />
+            );
+          })}
+        </g>
+      </svg>
+
+      {/* Cardinal N E S W Interactive Snap Buttons on ring bezel */}
+      {cardinals.map((c) => {
+        const totalDeg = c.angleDeg + snap.camRotDeg;
+        const rad = ((totalDeg - 90) * Math.PI) / 180;
+        const xOff = Math.cos(rad) * compassR;
+        const yOff = Math.sin(rad) * compassR;
+        return (
+          <button
+            key={c.key}
+            type="button"
+            title={`Snap ${c.key} upward`}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              tryHaptic(10);
+              onSetDiskRotationDeg?.((360 - c.angleDeg) % 360);
+            }}
+            style={{
+              transform: `translate(${xOff.toFixed(1)}px, ${yOff.toFixed(1)}px)`,
+            }}
+            className={`absolute z-20 ${
+              isCompact ? 'w-[17px] h-[17px] text-[8.5px]' : 'w-[19px] h-[19px] text-[9px]'
+            } rounded-full flex items-center justify-center font-extrabold leading-none cursor-pointer transition-transform active:scale-90 ${
+              c.accent
+                ? 'bg-rose-500 text-white border border-amber-200 shadow-[0_0_8px_rgba(244,63,94,0.75)]'
+                : 'bg-slate-900/95 text-amber-200 border border-slate-500/70 hover:border-amber-300'
+            }`}
+          >
+            {c.key}
+          </button>
+        );
+      })}
+
+      {/* Inner Live Plane-of-Inertia Minimap Sphere (Game Thumbstick) */}
       <div
         role="slider"
-        aria-label="Compass ring bezel around 2-axis Steuerungskugel"
-        aria-valuetext={`${Math.round(snap.camRotDeg)} degrees`}
-        title="Click N/E/S/W or drag ring to rotate heading · Drag center ball in X/Y"
-        onPointerDown={handleCompassPointerDown}
-        onPointerMove={handleCompassPointerMove}
-        onPointerUp={handleCompassPointerUp}
-        onPointerCancel={handleCompassPointerUp}
-        style={{ width: ringBoxPx, height: ringBoxPx }}
-        className={`relative touch-none rounded-full flex items-center justify-center shrink-0 cursor-grab active:cursor-grabbing ${
-          compassDragging
-            ? 'bg-amber-500/15 ring-2 ring-amber-400/80 shadow-[0_0_24px_rgba(251,191,36,0.3)]'
-            : 'bg-slate-950/90 ring-1 ring-amber-400/35 shadow-[0_0_18px_rgba(56,189,248,0.16)]'
+        aria-label="Live Plane of Inertia minimap joystick"
+        aria-valuetext={`X ${vecXYZ.x.toFixed(2)}, Y ${vecXYZ.y.toFixed(2)}`}
+        onPointerDown={handleSpherePointerDown}
+        onPointerMove={handleSpherePointerMove}
+        onPointerUp={handleSpherePointerUp}
+        onPointerCancel={handleSpherePointerUp}
+        style={{ width: sphereBoxPx, height: sphereBoxPx }}
+        className={`relative z-10 touch-none cursor-grab active:cursor-grabbing rounded-full overflow-hidden flex items-center justify-center shrink-0 border-2 transition-colors ${
+          sphereActive
+            ? 'border-cyan-300 shadow-[inset_0_0_18px_rgba(34,211,238,0.45),0_0_22px_rgba(34,211,238,0.4)]'
+            : 'border-sky-400/65 shadow-[inset_0_0_12px_rgba(14,165,233,0.28),0_0_14px_rgba(14,165,233,0.24)]'
         }`}
       >
-        {/* Fixed top-index pointer chevron */}
-        <div
-          aria-hidden="true"
-          className="absolute -top-0.5 left-1/2 -translate-x-1/2 w-0 h-0 border-l-[4px] border-r-[4px] border-t-[6px] border-l-transparent border-r-transparent border-t-amber-300 z-20 pointer-events-none"
+        <canvas
+          ref={minimapCanvasRef}
+          style={{ width: sphereBoxPx, height: sphereBoxPx }}
+          className="block w-full h-full pointer-events-none"
         />
 
-        {/* Rotating Degree Ticks */}
-        <svg
-          viewBox={`-${ringBoxPx / 2} -${ringBoxPx / 2} ${ringBoxPx} ${ringBoxPx}`}
-          className="absolute inset-0 w-full h-full pointer-events-none"
-        >
-          <circle
-            cx={0}
-            cy={0}
-            r={ringBoxPx / 2 - 2}
-            fill="none"
-            stroke="rgba(251, 191, 36, 0.28)"
-            strokeWidth={1}
-          />
-          <circle
-            cx={0}
-            cy={0}
-            r={sphereBoxPx / 2 + 2}
-            fill="none"
-            stroke="rgba(56, 189, 248, 0.25)"
-            strokeWidth={0.9}
-          />
-          <g transform={`rotate(${snap.camRotDeg})`}>
-            {COMPASS_TICKS.map((deg) => {
-              const rad = ((deg - 90) * Math.PI) / 180;
-              const isCard = deg % 90 === 0;
-              const rOut = ringBoxPx / 2 - 3;
-              const rIn = rOut - (isCard ? 6 : deg % 45 === 0 ? 4.5 : 3);
-              return (
-                <line
-                  key={deg}
-                  x1={Math.cos(rad) * rIn}
-                  y1={Math.sin(rad) * rIn}
-                  x2={Math.cos(rad) * rOut}
-                  y2={Math.sin(rad) * rOut}
-                  stroke={deg === 0 ? '#fbbf24' : isCard ? '#94a3b8' : 'rgba(148,163,184,0.45)'}
-                  strokeWidth={isCard ? 1.5 : 0.85}
-                />
-              );
-            })}
-          </g>
-        </svg>
-
-        {/* Cardinal N E S W Interactive Labels positioned on ring perimeter */}
-        {cardinals.map((c) => {
-          const totalDeg = c.angleDeg + snap.camRotDeg;
-          const rad = ((totalDeg - 90) * Math.PI) / 180;
-          const xOff = Math.cos(rad) * compassR;
-          const yOff = Math.sin(rad) * compassR;
-          return (
-            <button
-              key={c.key}
-              type="button"
-              title={`Snap ${c.key} upward`}
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={(e) => {
-                e.stopPropagation();
-                onSetDiskRotationDeg?.((360 - c.angleDeg) % 360);
-              }}
-              style={{
-                transform: `translate(${xOff.toFixed(1)}px, ${yOff.toFixed(1)}px)`,
-              }}
-              className={`absolute z-20 w-4 h-4 rounded-full flex items-center justify-center text-[8.5px] font-extrabold leading-none cursor-pointer transition-colors ${
-                c.accent
-                  ? 'bg-rose-500 text-white border border-amber-200 shadow'
-                  : 'bg-slate-900/95 text-amber-200 border border-slate-600/70 hover:border-amber-300'
-              }`}
-            >
-              {c.key}
-            </button>
-          );
-        })}
-
-        {/* Inner 2-Movement Ball (Strictly X & Y: Left/Right + Forward/Back) */}
+        {/* Tactile Game Thumbstick Puck floating over live minimap */}
         <div
-          role="slider"
-          aria-label="2-movement control sphere for X and Y movement"
-          aria-valuetext={`X ${vecXYZ.x.toFixed(2)}, Y ${vecXYZ.y.toFixed(2)}`}
-          onPointerDown={handleSpherePointerDown}
-          onPointerMove={handleSpherePointerMove}
-          onPointerUp={handleSpherePointerUp}
-          onPointerCancel={handleSpherePointerUp}
-          style={{ width: sphereBoxPx, height: sphereBoxPx }}
-          className="relative z-10 touch-none cursor-grab active:cursor-grabbing rounded-full flex items-center justify-center shrink-0 bg-slate-950/95 border border-sky-400/55 shadow-[0_0_20px_rgba(56,189,248,0.28)]"
+          aria-hidden="true"
+          style={{
+            transform: `translate(${(vecXYZ.x * puckTravelPx).toFixed(1)}px, ${(-vecXYZ.y * puckTravelPx).toFixed(1)}px) scale(${sphereActive ? 1.18 : 1})`,
+          }}
+          className={`absolute ${
+            isCompact ? 'w-4 h-4' : 'w-5 h-5'
+          } rounded-full pointer-events-none flex items-center justify-center bg-slate-950/55 border-2 ${
+            minimized ? 'border-cyan-200 shadow-[0_0_10px_rgba(34,211,238,0.85)]' : puckBorderColor
+          } transition-transform duration-75`}
         >
-          <svg
-            viewBox="-48 -48 96 96"
-            className="w-full h-full pointer-events-none overflow-visible"
-          >
-            <defs>
-              <radialGradient id="kugelBody" cx="35%" cy="30%" r="72%">
-                <stop offset="0%" stopColor="rgba(56, 189, 248, 0.36)" />
-                <stop offset="52%" stopColor="rgba(15, 23, 42, 0.72)" />
-                <stop offset="100%" stopColor="rgba(2, 6, 23, 0.96)" />
-              </radialGradient>
-              <radialGradient id="kugelCore" cx="50%" cy="50%" r="50%">
-                <stop offset="0%" stopColor="rgba(251, 191, 36, 0.85)" />
-                <stop offset="100%" stopColor="rgba(56, 189, 248, 0)" />
-              </radialGradient>
-            </defs>
-
-            <circle
-              cx={0}
-              cy={0}
-              r={radiusPx}
-              fill="url(#kugelBody)"
-              stroke="rgba(125, 211, 252, 0.55)"
-              strokeWidth={1.3}
-            />
-
-            {rings.slice(0, 3).map((ring, idx) => {
-              const frontSegs: string[] = [];
-              const backSegs: string[] = [];
-              for (let i = 0; i < ring.pts.length - 1; i++) {
-                const a = project(ring.pts[i]);
-                const b = project(ring.pts[i + 1]);
-                const seg = `M ${a.x.toFixed(1)} ${a.y.toFixed(1)} L ${b.x.toFixed(1)} ${b.y.toFixed(1)}`;
-                if ((a.z + b.z) * 0.5 >= 0) frontSegs.push(seg);
-                else backSegs.push(seg);
-              }
-              return (
-                <g key={idx}>
-                  {backSegs.length > 0 && (
-                    <path
-                      d={backSegs.join(' ')}
-                      fill="none"
-                      stroke={ring.color}
-                      strokeOpacity={0.24}
-                      strokeWidth={ring.width * 0.85}
-                      strokeDasharray="2 2"
-                    />
-                  )}
-                  {frontSegs.length > 0 && (
-                    <path
-                      d={frontSegs.join(' ')}
-                      fill="none"
-                      stroke={ring.color}
-                      strokeOpacity={0.9}
-                      strokeWidth={ring.width}
-                    />
-                  )}
-                </g>
-              );
-            })}
-
-            {/* Clear 2-Axis Crosshair (X horizontal, Y vertical) */}
-            <line
-              x1={axisTips.xNeg.x}
-              y1={axisTips.xNeg.y}
-              x2={axisTips.xPos.x}
-              y2={axisTips.xPos.y}
-              stroke="#fb7185"
-              strokeWidth={1.6}
-              strokeOpacity={0.85}
-            />
-            <line
-              x1={axisTips.yNeg.x}
-              y1={axisTips.yNeg.y}
-              x2={axisTips.yPos.x}
-              y2={axisTips.yPos.y}
-              stroke="#34d399"
-              strokeWidth={1.6}
-              strokeOpacity={0.85}
-            />
-
-            <text x={radiusPx - 9} y={3} fontSize="7" fontWeight="800" fill="#fda4af">
-              X
-            </text>
-            <text x={-3} y={-radiusPx + 10} fontSize="7" fontWeight="800" fill="#6ee7b7">
-              Y
-            </text>
-
-            <circle
-              cx={vecXYZ.x * (radiusPx * 0.65)}
-              cy={-vecXYZ.y * (radiusPx * 0.65)}
-              r={8}
-              fill="url(#kugelCore)"
-            />
-            <circle
-              cx={vecXYZ.x * (radiusPx * 0.65)}
-              cy={-vecXYZ.y * (radiusPx * 0.65)}
-              r={3.8}
-              fill="#fbbf24"
-              stroke="#ffffff"
-              strokeWidth={1.1}
-            />
-          </svg>
+          <div
+            className={`${isCompact ? 'w-1.5 h-1.5' : 'w-2 h-2'} rounded-full ${
+              !minimized && speedMult === 8
+                ? 'bg-rose-400'
+                : !minimized && speedMult === 3
+                  ? 'bg-amber-300'
+                  : 'bg-cyan-300'
+            }`}
+          />
         </div>
       </div>
+    </div>
+  );
+
+  const viewPresetTabs = onSelectViewPreset ? (
+    <div className="grid grid-cols-3 gap-1 w-full">
+      {KUGEL_VIEW_PRESETS.map((vp) => {
+        const isActive = activeViewPreset === vp.id;
+        return (
+          <button
+            key={vp.id}
+            type="button"
+            title={vp.title}
+            aria-pressed={isActive}
+            onClick={() => {
+              tryHaptic(8);
+              setActiveViewPreset(vp.id);
+              onSelectViewPreset(vp.id);
+            }}
+            className={`inline-flex items-center justify-center gap-1 py-1 px-1 rounded-lg border text-[9.5px] font-bold leading-none cursor-pointer transition-all active:scale-95 ${
+              isActive
+                ? vp.activeClass
+                : 'bg-slate-900/90 text-slate-200 border-slate-700/70 hover:border-cyan-400/70 hover:text-white'
+            }`}
+          >
+            {vp.icon}
+            <span>{vp.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  ) : null;
+
+  const coreSvg = (
+    <div className="flex flex-col items-center gap-1.5 w-full select-none">
+      {joystickDial}
+
+      {/* Ultra-compact visual legend for the live minimap markers */}
+      <div className="flex items-center justify-center gap-2 text-[9px] font-medium text-slate-300/90">
+        <span className="inline-flex items-center gap-0.5">
+          <span className="w-1.5 h-1.5 rounded-full bg-amber-300 shadow-[0_0_4px_#fde047]" />
+          Sun
+        </span>
+        <span className="inline-flex items-center gap-0.5">
+          <span className="w-1.5 h-1.5 rounded-full bg-slate-300" />
+          Moon
+        </span>
+        <span className="inline-flex items-center gap-0.5">
+          <span
+            className={`w-1.5 h-1.5 rounded-sm rotate-45 ${
+              snap.wasdTarget === 'map' ? 'bg-cyan-400' : 'bg-rose-400'
+            }`}
+          />
+          {snap.wasdTarget === 'map' ? 'Cam' : 'You'}
+        </span>
+        <span className="inline-flex items-center gap-0.5">
+          <span className="w-2 h-2 rounded-full border border-cyan-300" />
+          Inertia
+        </span>
+      </div>
+
+      {viewPresetTabs}
 
       {/* Simple X / Y / Z Direct Move Sliders */}
       <div className="w-full space-y-1.5 bg-slate-900/90 border border-slate-700/70 rounded-xl p-2">
@@ -656,7 +951,7 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
                 type="button"
                 aria-label={`Move ${item.axis.toUpperCase()} minus`}
                 onClick={() => nudgeAxisStep(item.axis, -1)}
-                className="w-5 h-5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600/70 text-[11px] font-bold text-slate-200 flex items-center justify-center cursor-pointer shrink-0"
+                className="w-5 h-5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600/70 text-[11px] font-bold text-slate-200 flex items-center justify-center cursor-pointer shrink-0 active:scale-90"
               >
                 -
               </button>
@@ -683,7 +978,7 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
                 type="button"
                 aria-label={`Move ${item.axis.toUpperCase()} plus`}
                 onClick={() => nudgeAxisStep(item.axis, 1)}
-                className="w-5 h-5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600/70 text-[11px] font-bold text-slate-200 flex items-center justify-center cursor-pointer shrink-0"
+                className="w-5 h-5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600/70 text-[11px] font-bold text-slate-200 flex items-center justify-center cursor-pointer shrink-0 active:scale-90"
               >
                 +
               </button>
@@ -740,10 +1035,13 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
             <button
               key={m}
               type="button"
-              onClick={() => setControlMode(m)}
+              onClick={() => {
+                tryHaptic(6);
+                setControlMode(m);
+              }}
               className={`py-1 rounded-md text-[10px] font-semibold cursor-pointer transition-colors ${
                 controlMode === m
-                  ? 'bg-sky-500 text-slate-950'
+                  ? 'bg-cyan-500 text-slate-950'
                   : 'text-slate-300 hover:text-white'
               }`}
             >
@@ -756,9 +1054,10 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
             type="button"
             aria-pressed={snap.wasdTarget === 'map'}
             title="Switch between Map and Lighthouse NPC"
-            onClick={() =>
-              onSetWasdTarget(snap.wasdTarget === 'map' ? 'lighthouse' : 'map')
-            }
+            onClick={() => {
+              tryHaptic(6);
+              onSetWasdTarget(snap.wasdTarget === 'map' ? 'lighthouse' : 'map');
+            }}
             className={`px-2 py-1 rounded-lg border text-[9.5px] font-bold whitespace-nowrap cursor-pointer transition-colors ${
               snap.wasdTarget === 'map'
                 ? 'bg-amber-500 text-slate-950 border-amber-300'
@@ -770,7 +1069,7 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
         )}
       </div>
 
-      {/* Compass Ring + 3D Steuerungskugel + Z Thruster */}
+      {/* Compass Ring + Live Plane-of-Inertia Minimap Joystick */}
       <div className="flex items-center justify-center">{coreSvg}</div>
 
       {/* Races / Crafts Tabs + Fast Orbit Swap Gimmick */}
@@ -809,6 +1108,7 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
                 type="button"
                 title="Fast-swap next race orbit (Equator -> 23°N -> 23°S -> Analemma -> Eclipse)"
                 onClick={() => {
+                  tryHaptic(8);
                   const curIdx = KUGEL_ORBIT_CYCLE.findIndex(
                     (o) =>
                       o.trackId === snap.race.trackId &&
@@ -1025,16 +1325,25 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
         </div>
       )}
 
-      {/* Speed & Quick Compass Yaw / Top Reset */}
+      {/* Speed Boost & Quick Compass Yaw / Top Reset */}
       <div className="flex items-center justify-between gap-1 text-[10px]">
         <div className="inline-flex rounded-md bg-slate-900/90 border border-slate-700/60 p-0.5 gap-0.5">
           {([1, 3, 8] as const).map((s) => (
             <button
               key={s}
               type="button"
-              onClick={() => setSpeedMult(s)}
-              className={`px-1.5 py-0.5 rounded text-[9.5px] font-mono-tabular font-semibold cursor-pointer ${
-                speedMult === s ? 'bg-amber-500 text-slate-950' : 'text-slate-300'
+              onClick={() => {
+                tryHaptic(6);
+                setSpeedMult(s);
+              }}
+              className={`px-1.5 py-0.5 rounded text-[9.5px] font-mono-tabular font-bold cursor-pointer transition-colors ${
+                speedMult === s
+                  ? s === 8
+                    ? 'bg-rose-500 text-white'
+                    : s === 3
+                      ? 'bg-amber-500 text-slate-950'
+                      : 'bg-cyan-500 text-slate-950'
+                  : 'text-slate-300 hover:text-white'
               }`}
             >
               {s}×
@@ -1047,7 +1356,10 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
               <button
                 type="button"
                 title="Rotate left 30°"
-                onClick={() => onRotateStep(-30)}
+                onClick={() => {
+                  tryHaptic(6);
+                  onRotateStep(-30);
+                }}
                 className="p-1 rounded bg-slate-800/85 border border-slate-600/55 text-slate-200 hover:border-sky-400 cursor-pointer"
               >
                 <RotateCcw className="w-3 h-3" />
@@ -1055,7 +1367,10 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
               <button
                 type="button"
                 title="Rotate right 30°"
-                onClick={() => onRotateStep(30)}
+                onClick={() => {
+                  tryHaptic(6);
+                  onRotateStep(30);
+                }}
                 className="p-1 rounded bg-slate-800/85 border border-slate-600/55 text-slate-200 hover:border-sky-400 cursor-pointer"
               >
                 <RotateCw className="w-3 h-3" />
@@ -1066,7 +1381,10 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
             <button
               type="button"
               title="Reset North Top View"
-              onClick={onResetTop}
+              onClick={() => {
+                tryHaptic(8);
+                onResetTop();
+              }}
               className="px-1.5 py-1 rounded bg-slate-800/85 border border-slate-600/55 text-amber-300 font-semibold hover:border-amber-400 cursor-pointer"
             >
               Top
@@ -1077,9 +1395,10 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
 
       {/* Live Heading + XYZ Telemetry */}
       <div className="flex items-center justify-between text-[9.5px] font-mono-tabular text-slate-400 px-0.5">
-        <span className="text-sky-300 truncate">{resolvedLabel}</span>
+        <span className="text-cyan-300 truncate">{resolvedLabel}</span>
         <span className="text-amber-300 font-semibold shrink-0">
-          {Math.round(snap.camRotDeg)}° · {vecXYZ.x.toFixed(1)},{vecXYZ.y.toFixed(1)},{vecXYZ.z.toFixed(1)}
+          {Math.round(snap.camRotDeg)}° · {vecXYZ.x.toFixed(1)},{vecXYZ.y.toFixed(1)},
+          {vecXYZ.z.toFixed(1)}
         </span>
       </div>
     </div>
@@ -1095,42 +1414,59 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
 
   if (minimized) {
     return (
-      <div
+      <aside
         ref={setPanelRef}
         style={dragStyle}
+        aria-label="Compact Plane of Inertia Steuerungskreis"
         onPointerDown={(e) => e.stopPropagation()}
-        className="fixed bottom-[76px] right-2 sm:right-3 z-20 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#0a101d]/94 border border-sky-400/45 shadow-2xl text-xs text-slate-100 pointer-events-auto"
+        className={`fixed bottom-[76px] right-2 sm:right-3 z-20 w-[178px] bg-[#0a101d]/92 border border-cyan-400/45 rounded-2xl shadow-[0_10px_32px_rgba(2,6,23,0.72),0_0_20px_rgba(34,211,238,0.18)] p-2 flex flex-col items-center gap-1.5 text-xs text-slate-100 pointer-events-auto ${
+          isDragging ? 'ring-2 ring-cyan-400/80' : ''
+        }`}
       >
-        <span
+        <div
           {...dragHandleProps}
-          className="inline-flex items-center gap-1.5 cursor-grab active:cursor-grabbing select-none"
+          className="w-full flex items-center justify-between gap-1 px-0.5 cursor-grab active:cursor-grabbing select-none"
         >
-          <Compass className="w-3.5 h-3.5 text-amber-300" />
-          <span className="font-semibold text-[11px]">
-            Kugel · {Math.round(snap.camRotDeg)}°
+          <span className="inline-flex items-center gap-1 min-w-0">
+            <Move className="w-2.5 h-2.5 text-slate-400 shrink-0" />
+            <span className="font-bold text-[10px] text-cyan-200 tracking-wide truncate">
+              NPC · {Math.round(snap.camRotDeg)}°
+            </span>
           </span>
-        </span>
-        <button
-          type="button"
-          title="Expand Steuerungskugel"
-          aria-label="Expand Steuerungskugel"
-          onClick={() => setMinimized(false)}
-          className="p-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600/60 text-sky-300 cursor-pointer"
-        >
-          <Maximize2 className="w-3 h-3" />
-        </button>
-        {onClose && (
-          <button
-            type="button"
-            title="Close Steuerungskugel"
-            aria-label="Close Steuerungskugel"
-            onClick={onClose}
-            className="p-1 rounded-lg bg-rose-600/90 hover:bg-rose-500 border border-rose-400 text-white cursor-pointer"
-          >
-            <X className="w-3 h-3" />
-          </button>
-        )}
-      </div>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              title="Expand all Steuerungskugel controls"
+              aria-label="Expand all Steuerungskugel controls"
+              onClick={() => {
+                tryHaptic(8);
+                setMinimized(false);
+              }}
+              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/55 text-[9px] font-bold text-cyan-200 cursor-pointer"
+            >
+              <Maximize2 className="w-2.5 h-2.5" />
+              <span>More</span>
+            </button>
+            {onClose && (
+              <button
+                type="button"
+                title="Close Steuerungskreis"
+                aria-label="Close Steuerungskreis"
+                onClick={onClose}
+                className="p-0.5 rounded-md bg-rose-600/85 hover:bg-rose-500 border border-rose-400 text-white cursor-pointer"
+              >
+                <X className="w-2.5 h-2.5" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Always-active Plane-of-Inertia Minimap Joystick (moves NPC directly) */}
+        {joystickDial}
+
+        {/* Fast View Preset Tabs ONLY */}
+        {viewPresetTabs}
+      </aside>
     );
   }
 
@@ -1138,28 +1474,28 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
     <aside
       ref={setPanelRef}
       style={dragStyle}
-      aria-label="Steuerungskugel Compass and XYZ Sliders"
+      aria-label="Steuerungskugel Plane of Inertia Compass and Joystick"
       onPointerDown={(e) => e.stopPropagation()}
-      className={`fixed bottom-[76px] right-2 sm:right-3 z-20 w-[236px] bg-[#0a101d]/94 border border-sky-400/35 rounded-2xl shadow-2xl overflow-hidden text-xs text-slate-200 pointer-events-auto ${
-        isDragging ? 'ring-1 ring-sky-400/75' : ''
+      className={`fixed bottom-[76px] right-2 sm:right-3 z-20 w-[252px] bg-[#0a101d]/95 border border-cyan-400/45 rounded-2xl shadow-[0_12px_40px_rgba(2,6,23,0.72),0_0_24px_rgba(34,211,238,0.16)] overflow-hidden text-xs text-slate-200 pointer-events-auto ${
+        isDragging ? 'ring-2 ring-cyan-400/80' : ''
       }`}
     >
       <div
         {...dragHandleProps}
-        className="flex items-center justify-between gap-1.5 px-2.5 py-1.5 bg-slate-900/80 border-b border-slate-700/60 cursor-grab active:cursor-grabbing select-none"
+        className="flex items-center justify-between gap-1.5 px-2.5 py-1.5 bg-slate-900/85 border-b border-slate-700/60 cursor-grab active:cursor-grabbing select-none"
       >
         <div className="flex items-center gap-1.5 min-w-0">
           <Move className="w-3 h-3 text-slate-400 shrink-0" />
-          <Compass className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-          <span className="font-semibold text-[11px] text-slate-100 truncate">
-            Kugel Compass
+          <Compass className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+          <span className="font-bold text-[11px] text-slate-100 truncate">
+            Kugel · Inertia Map
           </span>
         </div>
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
-            title="Minimize Steuerungskugel"
-            aria-label="Minimize Steuerungskugel"
+            title="Minimize Steuerungskreis"
+            aria-label="Minimize Steuerungskreis"
             onClick={() => setMinimized(true)}
             className="p-1 rounded-md bg-slate-800/85 hover:bg-slate-700 border border-slate-600/60 text-slate-200 cursor-pointer"
           >
@@ -1168,8 +1504,8 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
           {onClose && (
             <button
               type="button"
-              title="Close Steuerungskugel"
-              aria-label="Close Steuerungskugel"
+              title="Close Steuerungskreis"
+              aria-label="Close Steuerungskreis"
               onClick={onClose}
               className="p-1 rounded-md bg-rose-600/90 hover:bg-rose-500 border border-rose-400 text-white cursor-pointer"
             >

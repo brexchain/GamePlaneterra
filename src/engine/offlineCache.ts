@@ -6,7 +6,7 @@ import {
 import { haversineKm } from './astronomy';
 
 export interface GlobalDemCacheRecord {
-  id: 'merc-z4';
+  id: 'merc-z3';
   merc: Float32Array;
   avN: number;
   avS: number;
@@ -81,12 +81,13 @@ export async function saveGlobalDemCache(
       const tx = db.transaction(STORE_GLOBAL, 'readwrite');
       const store = tx.objectStore(STORE_GLOBAL);
       const record: GlobalDemCacheRecord = {
-        id: 'merc-z4',
+        id: 'merc-z3',
         merc,
         avN,
         avS,
         savedAtIso: new Date().toISOString(),
       };
+      store.delete('merc-z4');
       store.put(record);
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
@@ -101,9 +102,10 @@ export async function loadGlobalDemCache(): Promise<GlobalDemCacheRecord | null>
   if (!db) return null;
   return new Promise((resolve) => {
     try {
-      const tx = db.transaction(STORE_GLOBAL, 'readonly');
+      const tx = db.transaction(STORE_GLOBAL, 'readwrite');
       const store = tx.objectStore(STORE_GLOBAL);
-      const req = store.get('merc-z4');
+      store.delete('merc-z4');
+      const req = store.get('merc-z3');
       req.onsuccess = () => {
         const res = req.result as GlobalDemCacheRecord | undefined;
         resolve(res && res.merc instanceof Float32Array ? res : null);

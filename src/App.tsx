@@ -433,9 +433,7 @@ export default function App() {
   const [yachtHudOpen, setYachtHudOpen] = useState(false);
   const [weatherPanelOpen, setWeatherPanelOpen] = useState(false);
   const [issHudOpen, setIssHudOpen] = useState(false);
-  const [kugelOpen, setKugelOpen] = useState<boolean>(
-    () => typeof window !== 'undefined' && window.innerWidth < 768
-  );
+  const [kugelOpen, setKugelOpen] = useState<boolean>(true);
   const [lidarCardOpen, setLidarCardOpen] = useState(true);
   const [contextMenu, setContextMenu] = useState<ContextMenuState>(INITIAL_CONTEXT_MENU);
   const [cupSun, setCupSun] = useState({ az: 180, alt: 30 });
@@ -1316,15 +1314,44 @@ export default function App() {
       />
       )}
 
-      {/* Floating 3D XYZ Steuerungskugel (Default On for Mobile, Optional in Move/All Settings on Desktop) */}
+      {/* Floating Plane-of-Inertia Steuerungskreis (Bottom-Right Corner Only) */}
       <Steuerungskugel
         open={kugelOpen}
         variant="floating"
         snap={snap}
+        getMinimapCanvas={() => engineRef.current?.getMinimapCanvas() ?? null}
         onClose={() => setKugelOpen(false)}
         onApplySphere={(dx, dy, dz, mode, sp, dt) =>
           engineRef.current?.applySphereControl(dx, dy, dz, mode, sp, dt)
         }
+        onSelectViewPreset={(preset) => {
+          const eng = engineRef.current;
+          if (!eng) return;
+          if (preset === 'walk') {
+            eng.setWasdTarget('lighthouse');
+            eng.setEyeAltitudePreset('ground');
+            eng.setCameraTiltDeg(0);
+          } else if (preset === 'plane') {
+            if (snapRef.current.eyeView) eng.toggleEyeView(false);
+            eng.setCameraPresetView('top');
+          } else if (preset === 'moon') {
+            eng.setEyeAltitudePreset('moon');
+            eng.setCameraTiltDeg(-32);
+            eng.zoomByFactor(1.45);
+          } else if (preset === 'sun') {
+            eng.setEyeAltitudePreset('sun');
+            eng.setCameraTiltDeg(-30);
+            eng.zoomByFactor(1.35);
+          } else if (preset === 'edge') {
+            if (snapRef.current.eyeView) eng.toggleEyeView(false);
+            eng.setCameraPresetView('edge');
+          } else if (preset === 'sky') {
+            eng.setWasdTarget('lighthouse');
+            eng.setEyeAltitudePreset('ground');
+            eng.setCameraTiltDeg(26);
+            eng.setLayer('wanderingStars', true);
+          }
+        }}
         onRotateStep={(deg) => engineRef.current?.rotateByDeg(deg)}
         onSetDiskRotationDeg={(deg) => engineRef.current?.setDiskRotationDeg(deg)}
         onSetWasdTarget={(t) => engineRef.current?.setWasdTarget(t)}
@@ -1531,6 +1558,7 @@ export default function App() {
           onSetCameraRoll={(roll) => engineRef.current?.setCameraRollDeg(roll)}
           onToggleFlip={() => engineRef.current?.toggleFlip()}
           onSetFlipAxis={(ax) => engineRef.current?.setFlipAxis(ax)}
+          onSetExaggeration={(v) => engineRef.current?.setExaggeration(v)}
         />
       )}
 
@@ -1681,6 +1709,27 @@ export default function App() {
         onClearCityPair={() => engineRef.current?.clearCityPairRoute()}
         onFocusAntarcticaOverview={() => engineRef.current?.focusAntarcticaOverview(true)}
         onFocusKobayashiOverview={() => engineRef.current?.focusKobayashiOverview()}
+        onSelectAntarcticaStation={(id, opts) =>
+          engineRef.current?.selectAntarcticaStation(id, opts)
+        }
+        onSelectKobayashiLand={(id, opts) => engineRef.current?.selectKobayashiLand(id, opts)}
+        onFocusWanderingStar={(id) => engineRef.current?.focusWanderingStar(id)}
+        onToggleStripDaylight={(en) => engineRef.current?.setStripDaylightForStars(en)}
+        onSetAnalemmaForegroundLock={(en) => engineRef.current?.setAnalemmaForegroundLock(en)}
+        onSetAnalemmaEarthSpinAuto={(en) => engineRef.current?.setAnalemmaEarthSpinAuto(en)}
+        onEnterLocalGround={(lat, lon, label) =>
+          void engineRef.current?.enterLocalGroundExplorer(lat, lon, label)
+        }
+        onUseMyGps={handleUseMyGps}
+        onFocusPyramid={(lat, lon, lbl, isUnderwater) =>
+          engineRef.current?.focusPyramidSite(lat, lon, lbl, isUnderwater)
+        }
+        onSetCameraHeading={(deg) => engineRef.current?.setCameraHeadingDeg(deg)}
+        onSetCameraTilt={(deg) => engineRef.current?.setCameraTiltDeg(deg)}
+        onSetCameraRoll={(deg) => engineRef.current?.setCameraRollDeg(deg)}
+        onSetDisasterFilters={(opts) => engineRef.current?.setDisasterFilters(opts)}
+        onRefreshDisasters={() => engineRef.current?.refreshDisasters()}
+        onRefreshWeather={() => engineRef.current?.refreshWeather()}
         onToggleFlip={() => engineRef.current?.toggleFlip()}
         onToggleGlobe={() => engineRef.current?.toggleGlobe()}
         onToggleMainBar={toggleMainBar}

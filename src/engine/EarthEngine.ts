@@ -752,6 +752,7 @@ export class EarthEngine {
   private magSystem: MagneticSystem;
   private auroraSystem: AuroraSystem;
   private bathymetryFlow: BathymetryFlowSystem;
+  private bathymetryFlowBuilt = false;
   private flightSystem: FlightSystem;
   private yachtSystem: YachtSystem;
   private prevFlatOceansBeforeYacht: boolean | null = null;
@@ -3389,8 +3390,14 @@ export class EarthEngine {
   private async bootstrap() {
     try {
       await this.fetchMerc();
+      if (this.disposed) return;
+
+      this.loadingText = 'Building 3D terrain mesh…';
+      this.emitSnapshot();
+      await new Promise<void>((res) => requestAnimationFrame(() => res()));
+      if (this.disposed) return;
+
       this.buildTerrain(512);
-      this.loaded = true;
       this.layers.weatherClouds = false;
       this.weatherSystem.setVisible(false);
       this.setMode('terrain');
@@ -3458,13 +3465,20 @@ export class EarthEngine {
 
       this.updateAnalemma();
 
+      this.loadingText = 'Preparing 3D scene…';
+      this.emitSnapshot();
+      await new Promise<void>((res) => requestAnimationFrame(() => res()));
+      if (this.disposed) return;
+
       if (!this.isSoftwareGl) {
         this.renderer.compile(this.scene, this.camera);
       }
+      this.loaded = true;
       this.lastAutoLodMs = performance.now();
       this.emitSnapshot();
       this.startLoop();
     } catch (err) {
+      if (this.disposed) return;
       this.errorText = err instanceof Error ? err.message : 'Could not load global elevation tiles.';
       this.emitSnapshot();
     }
@@ -3500,21 +3514,29 @@ export class EarthEngine {
     const fetchTile = async (x: number, y: number) => {
       let lastErr: unknown;
       for (let a = 0; a < 4; a++) {
+        if (this.disposed) return;
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), 10000);
         try {
           const r = await fetch(`${hosts[a % 2]}/terrarium/${TILE_Z}/${x}/${y}.png`, {
             mode: 'cors',
+            signal: controller.signal,
           });
           if (!r.ok) throw new Error(`HTTP ${r.status}`);
           const bmp = await createImageBitmap(await r.blob(), {
             colorSpaceConversion: 'none',
             premultiplyAlpha: 'none',
           });
+          if (this.disposed) {
+            bmp.close();
+            return;
+          }
           cx.drawImage(bmp, x * 256, y * 256);
           bmp.close();
           done++;
           this.loadingText = `Loading global elevation + bathymetry tiles… ${done}/${totalTiles}`;
           const nowMs = performance.now();
-          if (done === totalTiles || nowMs - lastProgressEmitMs >= 200) {
+          if (done === totalTiles || nowMs - lastProgressEmitMs >= 160) {
             lastProgressEmitMs = nowMs;
             this.emitSnapshot();
           }
@@ -3522,6 +3544,8 @@ export class EarthEngine {
         } catch (e) {
           lastErr = e;
           await new Promise((res) => setTimeout(res, 300 * (a + 1)));
+        } finally {
+          window.clearTimeout(timer);
         }
       }
       throw new Error(`Tile ${TILE_Z}/${x}/${y} failed: ${String(lastErr)}`);
@@ -3531,10 +3555,17 @@ export class EarthEngine {
       Array.from({ length: 12 }, async () => {
         let t: [number, number] | undefined;
         while ((t = q.pop())) {
+          if (this.disposed) return;
           await fetchTile(t[0], t[1]);
         }
       })
     );
+    if (this.disposed) return;
+
+    this.loadingText = 'Decoding elevation heightfield…';
+    this.emitSnapshot();
+    await new Promise<void>((res) => requestAnimationFrame(() => res()));
+    if (this.disposed) return;
 
     const px = cx.getImageData(0, 0, MERC_W, MERC_W).data;
     const out = new Float32Array(MERC_W * MERC_W);
@@ -3551,7 +3582,12 @@ export class EarthEngine {
     this.avN = polarAvg(83);
     this.avS = polarAvg(-83);
 
-    void saveGlobalDemCache(out, this.avN, this.avS);
+    // Defer IndexedDB write so structured cloning never competes with first-frame startup
+    window.setTimeout(() => {
+      if (!this.disposed) {
+        void saveGlobalDemCache(out, this.avN, this.avS);
+      }
+    }, 1500);
   }
 
   private mSample(lon: number, lat: number): number {
@@ -3755,7 +3791,14 @@ export class EarthEngine {
     }
     this.invalidateHistoryTextures();
     this.syncHistoryOverlay();
-    this.bathymetryFlow.rebuildDepths((lon, lat) => this.hAt(lon, lat));
+    this.bathymetryFlowBuilt = false;
+    if (
+      (this.mode === 'bathymetry' || this.isUnderside(this.flipDeg)) &&
+      (this.layers.seaDots || this.layers.seaLines)
+    ) {
+      this.bathymetryFlow.rebuildDepths((lon, lat) => this.hAt(lon, lat));
+      this.bathymetryFlowBuilt = true;
+    }
     this.flightSystem.invalidateArcs();
     this.cableSystem.invalidateArcs();
     this.issSystem.invalidateMorph();
@@ -10569,8 +10612,14 @@ export class EarthEngine {
       this.bathymetryFlow.uniforms.uYoff.value = this.gY;
       this.bathymetryFlow.uniforms.uHS.value = this.uniforms.uHS.value;
       this.bathymetryFlow.uniforms.uNormalOffset.value = underside && this.gm < 0.5 ? -4.2 : 4.2;
-      this.bathymetryFlow.dots.visible = (isBathy || underside) && this.layers.seaDots;
-      this.bathymetryFlow.lines.visible = (isBathy || underside) && this.layers.seaLines;
+      const wantBathyDots = (isBathy || underside) && this.layers.seaDots;
+      const wantBathyLines = (isBathy || underside) && this.layers.seaLines;
+      if ((wantBathyDots || wantBathyLines) && !this.bathymetryFlowBuilt && this.H.length >= this.N * this.N) {
+        this.bathymetryFlow.rebuildDepths((lon, lat) => this.hAt(lon, lat));
+        this.bathymetryFlowBuilt = true;
+      }
+      this.bathymetryFlow.dots.visible = wantBathyDots;
+      this.bathymetryFlow.lines.visible = wantBathyLines;
 
       // Step commercial flight corridors + animated airliners
       this.flightSystem.setVisible(this.layers.flightRoutes && !isMagOnly);

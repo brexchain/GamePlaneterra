@@ -1012,7 +1012,7 @@ export const CompassAndLegend: React.FC<CompassAndLegendProps> = ({
       {/* Dynamic Legend */}
       {snap.layers.legend && (
         <div
-          className="hidden xl:block fixed bottom-[82px] right-3 z-10 w-[236px] bg-[#0a101d]/92 border border-slate-400/20 rounded-xl px-3 py-2.5 text-xs shadow-xl pointer-events-auto"
+          className="hidden xl:block fixed bottom-[76px] right-[202px] z-10 w-[224px] bg-[#0a101d]/92 border border-slate-400/20 rounded-xl px-3 py-2.5 text-xs shadow-xl pointer-events-auto"
           onPointerDown={(e) => e.stopPropagation()}
         >
           <div className="absolute top-1.5 right-1.5 flex items-center gap-1">
