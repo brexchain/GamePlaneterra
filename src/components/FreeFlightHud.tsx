@@ -233,7 +233,7 @@ export const FreeFlightHud: React.FC<FreeFlightHudProps> = ({
               </span>
             </div>
             <div className="text-[10px] font-mono-tabular text-slate-300 truncate">
-              {Math.round(ff.speedKmh)} km/h · ALT {altLabel} · {activeSpec.shortLabel}
+              {Math.round(ff.speedKmh)} km/h · ALT {altLabel} · {activeSpec.shortLabel} · <span className="text-cyan-200">{activeSpec.detailLabel}</span>
             </div>
           </div>
         </div>

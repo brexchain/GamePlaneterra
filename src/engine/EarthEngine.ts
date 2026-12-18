@@ -9,6 +9,7 @@ import {
   slerpLonLat,
 } from '../data/emergencyDiversions';
 import { COMMERCIAL_FLIGHTS } from '../data/flights';
+import { AIRCRAFT_BY_ID } from '../data/flightCatalog';
 import { LIDAR_ARCHAEOLOGY_SITES, LidarArchaeologySite } from '../data/lidarSites';
 import { buildAllPlaces } from '../data/places';
 import { ANTARCTICA_STATIONS, AntarcticaStation } from '../data/antarcticaStations';
@@ -6213,6 +6214,7 @@ export class EarthEngine {
       showCityBars: ffSnap.showCityBars,
       showGeoLabels: ffSnap.showGeoLabels,
     });
+    geoOverlay.setDetailTier(AIRCRAFT_BY_ID[ffSnap.aircraftId].detailTier);
     geoOverlay.setVisible(true);
     this.emitSnapshot();
   }
@@ -6236,6 +6238,7 @@ export class EarthEngine {
 
   public setFreeFlightAircraft(id: FreeFlightAircraftId) {
     this.freeFlightSystem.setAircraft(id);
+    this.geoOverlay3D?.setDetailTier(AIRCRAFT_BY_ID[id].detailTier);
   }
 
   public setFreeFlightCamera(mode: FreeFlightCameraMode) {

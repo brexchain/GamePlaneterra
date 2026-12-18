@@ -113,9 +113,9 @@ function computeBearingDeg(lat1: number, lon1: number, lat2: number, lon2: numbe
 function altToSceneY(altM: number, groundM: number, uHS: number): number {
   const groundY = Math.max(0, groundM * uHS);
   const aglM = Math.max(0, altM - Math.max(0, groundM));
-  // Smooth nonlinear scale: keeps Cessna low & intimate while Shuttle climbs dramatically high
-  const unitHeight = Math.min(260, (aglM / 1000) * 1.45 + Math.pow(aglM / 1000, 0.72) * 1.9);
-  return groundY + Math.max(2.6, unitHeight);
+  // Smooth nonlinear scale: keeps Heli/Cessna low & intimate while Shuttle climbs high into orbit
+  const unitHeight = Math.min(260, (aglM / 1000) * 1.4 + Math.pow(aglM / 1000, 0.72) * 1.85);
+  return groundY + Math.max(2.2, unitHeight);
 }
 
 export function createFreeFlightSystem(onNotify?: () => void): FreeFlightSystem {
@@ -155,6 +155,7 @@ export function createFreeFlightSystem(onNotify?: () => void): FreeFlightSystem 
   let bankDeg = 0;
   let pitchDeg = 0;
   let altM = AIRCRAFT_BY_ID[aircraftId].defaultAltM;
+  let targetAltM: number | null = null;
   let groundAltM = 0;
   let speedKmh = AIRCRAFT_BY_ID[aircraftId].cruiseSpeedKmh;
   let speedScale = 1;
@@ -319,6 +320,7 @@ export function createFreeFlightSystem(onNotify?: () => void): FreeFlightSystem 
       const spec = AIRCRAFT_BY_ID[aircraftId];
       syncVisibleRig();
       altM = Math.max(spec.minAltM, spec.defaultAltM);
+      targetAltM = null;
       speedKmh = spec.cruiseSpeedKmh;
       throttle = spec.hoverCapable ? 0.55 : 0.65;
       bankDeg = 0;
@@ -378,7 +380,12 @@ export function createFreeFlightSystem(onNotify?: () => void): FreeFlightSystem 
       aircraftId = id;
       const newSpec = AIRCRAFT_BY_ID[id];
       speedKmh = THREE.MathUtils.lerp(newSpec.minSpeedKmh, newSpec.maxSpeedKmh, Math.max(0.35, normSpeed));
-      altM = THREE.MathUtils.clamp(altM, newSpec.minAltM, newSpec.maxAltM);
+      // Smoothly fly to the new aircraft's signature view altitude (e.g. Cessna low, Shuttle orbital)
+      targetAltM = THREE.MathUtils.clamp(
+        Math.max(Math.max(0, groundAltM) + newSpec.minAltM, newSpec.defaultAltM),
+        newSpec.minAltM,
+        newSpec.maxAltM
+      );
       syncVisibleRig();
       const newlyUnlocked = recordAircraftUsed(progress, id);
       if (newlyUnlocked.length > 0) {
@@ -582,13 +589,24 @@ export function createFreeFlightSystem(onNotify?: () => void): FreeFlightSystem 
       const targetBank = spec.hoverCapable ? -turnInput * 16 : -turnInput * 36;
       bankDeg = THREE.MathUtils.lerp(bankDeg, targetBank, clampedDt * 5.2);
 
-      // Pitch & climb dynamics
+      // Pitch & climb dynamics (manual input overrides automatic aircraft altitude glide)
       const pitchInput = THREE.MathUtils.clamp(input.pitch, -1, 1);
-      altM = THREE.MathUtils.clamp(
-        altM + pitchInput * spec.climbRateMs * (input.boost ? 1.55 : 1) * clampedDt,
-        spec.minAltM,
-        spec.maxAltM
-      );
+      if (Math.abs(pitchInput) > 0.01) {
+        targetAltM = null;
+        altM = THREE.MathUtils.clamp(
+          altM + pitchInput * spec.climbRateMs * (input.boost ? 1.55 : 1) * clampedDt,
+          spec.minAltM,
+          spec.maxAltM
+        );
+      } else if (targetAltM !== null) {
+        const nextAlt = THREE.MathUtils.lerp(altM, targetAltM, 1 - Math.exp(-3.4 * clampedDt));
+        if (Math.abs(nextAlt - targetAltM) < Math.max(25, targetAltM * 0.01)) {
+          altM = targetAltM;
+          targetAltM = null;
+        } else {
+          altM = nextAlt;
+        }
+      }
 
       // Move forward across the Plane of Inertia with exhilarating arcade speeds!
       // On the 2000-unit disk (Europe ~180u, Australia ~220u, Atlantic ~300u):
@@ -742,10 +760,12 @@ export function createFreeFlightSystem(onNotify?: () => void): FreeFlightSystem 
         sceneY + spec.chaseHeight,
         posZ - fwdZ * spec.chaseDist
       );
+      const lookAhead = aircraftId === 'shuttle' ? 54 : aircraftId === 'fighter' ? 38 : 24;
+      const lookDrop = 1.5 + Math.min(28, sceneY * 0.14);
       const targetLook = new THREE.Vector3(
-        posX + fwdX * 26,
-        sceneY - 1.5,
-        posZ + fwdZ * 26
+        posX + fwdX * lookAhead,
+        Math.max(0, sceneY - lookDrop),
+        posZ + fwdZ * lookAhead
       );
       if (camSnapNeeded) {
         camPosSmoothed.copy(targetPos);
@@ -759,13 +779,21 @@ export function createFreeFlightSystem(onNotify?: () => void): FreeFlightSystem 
       outLook.copy(camLookSmoothed);
       outUp.set(0, 1, 0);
 
+      const fovBase =
+        aircraftId === 'shuttle'
+          ? 66
+          : aircraftId === 'fighter'
+            ? 62
+            : aircraftId === 'airliner'
+              ? 59
+              : 55;
       const fovBoost =
         input.boost && (aircraftId === 'fighter' || aircraftId === 'shuttle')
           ? 12
           : input.boost
             ? 6
             : 0;
-      return { fov: 58 + fovBoost };
+      return { fov: fovBase + fovBoost };
     },
     dispose() {
       audio.dispose();

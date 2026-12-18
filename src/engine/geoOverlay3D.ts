@@ -20,12 +20,16 @@ export interface GeoOverlayOptions {
   showGeoLabels: boolean;
 }
 
+export type GeoDetailTier = 'micro' | 'regional' | 'continental' | 'orbital';
+
 interface LabelAnchor {
   el: HTMLDivElement;
   localPos: THREE.Vector3;
   kind: 'city' | 'river' | 'peak' | 'wildlife';
   priority: number; // Higher stays visible longer
   maxDist: number;
+  popM?: number;
+  elevM?: number;
   info: GeoInfoCardData;
 }
 
@@ -33,6 +37,7 @@ export interface GeoOverlay3D {
   group: THREE.Group;
   setVisible: (visible: boolean) => void;
   setOptions: (opts: Partial<GeoOverlayOptions>) => void;
+  setDetailTier: (tier: GeoDetailTier) => void;
   getOptions: () => GeoOverlayOptions;
   refreshTerrainHeights: (sampleGroundM: (lon: number, lat: number) => number, uHS: number) => void;
   updateLabels: (
@@ -152,6 +157,7 @@ export function createGeoOverlay3D(
     showCityBars: true,
     showGeoLabels: true,
   };
+  let detailTier: GeoDetailTier = 'micro';
 
   // Dedicated DOM overlay container for projected flying geography labels
   const overlayEl = document.createElement('div');
@@ -273,7 +279,8 @@ export function createGeoOverlay3D(
       localPos: new THREE.Vector3(x, barH + 3.2, z),
       kind: 'city',
       priority: 100 + city.popM,
-      maxDist: city.popM >= 18 ? 640 : city.popM >= 8 ? 480 : 340,
+      maxDist: city.popM >= 18 ? 680 : city.popM >= 8 ? 500 : 380,
+      popM: city.popM,
       info,
     };
     labelAnchors.push(anchor);
@@ -339,6 +346,7 @@ export function createGeoOverlay3D(
       kind: 'peak',
       priority: 90 + elevM / 1000,
       maxDist: elevM >= 7000 ? 600 : 390,
+      elevM,
       info,
     };
     labelAnchors.push(anchor);
@@ -428,11 +436,38 @@ export function createGeoOverlay3D(
   const _tmpProj = new THREE.Vector3();
   const _placedRects: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
 
+  const borderMat = bordersLine.material as THREE.LineBasicMaterial;
+  const applyDetailVisuals = (tier: GeoDetailTier) => {
+    const borderOpacity =
+      tier === 'micro' ? 0.88 : tier === 'regional' ? 0.68 : tier === 'continental' ? 0.45 : 0.24;
+    const riverOpacity =
+      tier === 'micro' ? 0.96 : tier === 'regional' ? 0.68 : tier === 'continental' ? 0.25 : 0.0;
+    const cityOpacity =
+      tier === 'micro' ? 0.92 : tier === 'regional' ? 0.78 : tier === 'continental' ? 0.55 : 0.35;
+
+    borderMat.opacity = borderOpacity;
+    riversGroup.visible = opts.showRivers && riverOpacity > 0.05;
+    riversGroup.traverse((obj) => {
+      if (obj instanceof THREE.LineSegments || obj instanceof THREE.Mesh) {
+        const m = obj.material as THREE.Material & { opacity?: number };
+        if (typeof m.opacity === 'number') {
+          m.opacity = obj instanceof THREE.LineSegments ? riverOpacity : riverOpacity * 0.85;
+        }
+      }
+    });
+    cityBarsGroup.visible = opts.showCityBars;
+    cityBarsGroup.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        const m = obj.material as THREE.Material & { opacity?: number };
+        if (typeof m.opacity === 'number') m.opacity = cityOpacity;
+      }
+    });
+    peaksGroup.visible = opts.showGeoLabels && tier !== 'orbital';
+  };
+
   const syncLayerVis = () => {
     bordersLine.visible = opts.showBorders;
-    riversGroup.visible = opts.showRivers;
-    cityBarsGroup.visible = opts.showCityBars;
-    peaksGroup.visible = opts.showGeoLabels;
+    applyDetailVisuals(detailTier);
     overlayEl.style.display = group.visible && opts.showGeoLabels ? 'block' : 'none';
   };
 
@@ -450,6 +485,11 @@ export function createGeoOverlay3D(
       if (next.showRivers !== undefined) opts.showRivers = next.showRivers;
       if (next.showCityBars !== undefined) opts.showCityBars = next.showCityBars;
       if (next.showGeoLabels !== undefined) opts.showGeoLabels = next.showGeoLabels;
+      syncLayerVis();
+    },
+    setDetailTier(tier) {
+      if (tier === detailTier) return;
+      detailTier = tier;
       syncLayerVis();
     },
     getOptions: () => ({ ...opts }),
@@ -471,18 +511,52 @@ export function createGeoOverlay3D(
       }
       _placedRects.length = 0;
 
-      const distScale = overviewMode ? 4.5 : 1.0;
+      // When paused (overviewMode), always allow full clickable discovery of cities, rivers, peaks & wildlife
+      const effTier: GeoDetailTier = overviewMode ? 'micro' : detailTier;
+      const distScale = overviewMode
+        ? 4.5
+        : effTier === 'micro'
+          ? 1.5
+          : effTier === 'regional'
+            ? 1.2
+            : effTier === 'continental'
+              ? 1.05
+              : 0.9;
+      const minCityPopM =
+        effTier === 'micro'
+          ? 0
+          : effTier === 'regional'
+            ? 3.5
+            : effTier === 'continental'
+              ? 9.0
+              : 18.0;
 
       // Sort highest-priority labels first so Tokyo/Everest/Nile win collisions
       const candidates: Array<{ a: LabelAnchor; sx: number; sy: number; dist: number }> = [];
       for (const a of labelAnchors) {
-        if (a.kind === 'river' && !opts.showRivers) {
-          a.el.style.display = 'none';
-          continue;
+        if (a.kind === 'river') {
+          if (!opts.showRivers || effTier === 'continental' || effTier === 'orbital') {
+            a.el.style.display = 'none';
+            continue;
+          }
         }
-        if (a.kind === 'city' && !opts.showCityBars) {
-          a.el.style.display = 'none';
-          continue;
+        if (a.kind === 'city') {
+          if (!opts.showCityBars || (a.popM ?? 0) < minCityPopM) {
+            a.el.style.display = 'none';
+            continue;
+          }
+        }
+        if (a.kind === 'peak') {
+          if (effTier === 'orbital' || (effTier === 'continental' && (a.elevM ?? 0) < 5500)) {
+            a.el.style.display = 'none';
+            continue;
+          }
+        }
+        if (a.kind === 'wildlife') {
+          if (effTier === 'continental' || effTier === 'orbital') {
+            a.el.style.display = 'none';
+            continue;
+          }
         }
         _tmpWorld.copy(a.localPos).applyMatrix4(diskWorldMatrix);
         const dist = _tmpWorld.distanceTo(referenceWorldPos);
@@ -511,7 +585,26 @@ export function createGeoOverlay3D(
         return s2 - s1;
       });
 
-      const maxVisible = viewportW < 640 ? 14 : 26;
+      const isMobile = viewportW < 640;
+      const maxVisible = overviewMode
+        ? isMobile
+          ? 18
+          : 30
+        : effTier === 'micro'
+          ? isMobile
+            ? 20
+            : 36
+          : effTier === 'regional'
+            ? isMobile
+              ? 14
+              : 24
+            : effTier === 'continental'
+              ? isMobile
+                ? 9
+                : 15
+              : isMobile
+                ? 5
+                : 8;
       let shown = 0;
 
       for (const c of candidates) {

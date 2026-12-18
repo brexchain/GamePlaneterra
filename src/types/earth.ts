@@ -797,6 +797,8 @@ export interface FreeFlightAircraftSpec {
   chaseDist: number;
   chaseHeight: number;
   audioBaseHz: number;
+  detailTier: 'micro' | 'regional' | 'continental' | 'orbital';
+  detailLabel: string;
 }
 
 export interface FreeFlightQuestLandmark {
