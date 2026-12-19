@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { GeoInfoCardData } from '../data/worldGeography';
+import { getCountryFlagDataUrl } from '../engine/antarcticaFlags';
 
 interface GeoInfoCardProps {
   info: GeoInfoCardData;
@@ -40,6 +41,8 @@ export const GeoInfoCard: React.FC<GeoInfoCardProps> = ({
           ? 'Wildlife Zone'
           : 'Mountain Peak';
 
+  const flagSrc = getCountryFlagDataUrl(info.country ?? info.flag);
+
   return (
     <aside
       role="dialog"
@@ -50,13 +53,22 @@ export const GeoInfoCard: React.FC<GeoInfoCardProps> = ({
       {/* Header with Flag */}
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-start gap-2.5 min-w-0">
-          <span className="text-3xl leading-none shrink-0 mt-0.5" aria-hidden="true">
-            {info.flag}
-          </span>
+          {flagSrc ? (
+            <img
+              src={flagSrc}
+              alt={`${info.country ?? info.title} flag`}
+              className="w-10 h-7 rounded-md object-cover border border-white/35 shadow shrink-0 mt-0.5"
+            />
+          ) : (
+            <span className="text-3xl leading-none shrink-0 mt-0.5" aria-hidden="true">
+              {info.flag}
+            </span>
+          )}
           <div className="min-w-0">
             <div className="text-[10px] font-bold uppercase tracking-wider text-cyan-300 flex items-center gap-1">
               <Compass className="w-3 h-3" />
               <span>{kindLabel}</span>
+              {info.kind === 'wildlife' && <span aria-hidden="true">🐧</span>}
             </div>
             <h3 className="text-base font-extrabold text-white leading-tight truncate">
               {info.title}

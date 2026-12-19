@@ -1021,6 +1021,7 @@ export class EarthEngine {
     legend: true,
     seasonalSnow: false,
     sunTrack: true,
+    tropicLabels: true,
     moonTrack: false,
     constellations: false,
     wanderingStars: true,
@@ -3546,6 +3547,21 @@ export class EarthEngine {
       await new Promise<void>((res) => requestAnimationFrame(() => res()));
       if (this.disposed) return;
 
+      // Mount standard 3D geography overlay (borders, animated AC/DC river dots,
+      // compact country-colored city cones & small mountain triangles) right after first paint
+      const geoOverlay = this.ensureGeoOverlay3D();
+      geoOverlay.refreshTerrainHeights((lon, lat) => this.hAt(lon, lat), this.uniforms.uHS.value);
+      geoOverlay.setOptions({
+        showBorders: true,
+        showRivers: true,
+        showCityBars: this.layers.cityLabels,
+        showCityLabels: this.layers.cityLabels,
+        showPeakLabels: this.layers.peakLabels,
+        showGeoLabels: this.layers.geoLabels,
+      });
+      geoOverlay.setDetailTier('regional');
+      geoOverlay.setVisible(this.gm < 0.05 && !this.isUnderside(this.flipDeg));
+
       // 2) Load global DEM (cached IndexedDB first, or stream tiles non-blockingly)
       const failedTiles = await this.fetchMerc();
       if (this.disposed) return;
@@ -3924,6 +3940,12 @@ export class EarthEngine {
     this.issSystem.invalidateMorph();
     this.refreshLabels();
     this.rebuildRulerGeometry();
+    if (this.geoOverlay3D) {
+      this.geoOverlay3D.refreshTerrainHeights(
+        (lon, lat) => this.hAt(lon, lat),
+        this.uniforms.uHS.value
+      );
+    }
   }
 
   private invalidateHistoryTextures() {
@@ -6212,6 +6234,8 @@ export class EarthEngine {
       showBorders: ffSnap.showBorders,
       showRivers: ffSnap.showRivers,
       showCityBars: ffSnap.showCityBars,
+      showCityLabels: ffSnap.showGeoLabels,
+      showPeakLabels: ffSnap.showGeoLabels,
       showGeoLabels: ffSnap.showGeoLabels,
     });
     geoOverlay.setDetailTier(AIRCRAFT_BY_ID[ffSnap.aircraftId].detailTier);
@@ -6223,7 +6247,17 @@ export class EarthEngine {
     if (!this.freeFlightSystem.isActive()) return;
     const snap = this.freeFlightSystem.getSnapshot();
     this.freeFlightSystem.stop();
-    this.geoOverlay3D?.setVisible(false);
+    if (this.geoOverlay3D) {
+      this.geoOverlay3D.setOptions({
+        showBorders: true,
+        showRivers: true,
+        showCityBars: this.layers.cityLabels,
+        showCityLabels: this.layers.cityLabels && !this.eyeView,
+        showPeakLabels: this.layers.peakLabels && !this.eyeView,
+        showGeoLabels: this.layers.geoLabels && !this.eyeView,
+      });
+      this.geoOverlay3D.setDetailTier('regional');
+    }
     this.virtualFlightSteer = 0;
     this.virtualFlightPitch = 0;
     this.virtualFlightThrottleDelta = 0;
@@ -6314,6 +6348,8 @@ export class EarthEngine {
   public flyOverGeoPoint(lat: number, lon: number) {
     if (!this.freeFlightSystem.isActive()) {
       this.startFreeFlight({ lat, lon });
+      this.freeFlightSystem.launchNearPoint(lat, lon);
+      this.emitSnapshot();
       return;
     }
     this.controls.enabled = false;
@@ -7229,6 +7265,12 @@ export class EarthEngine {
     this.applyObserver();
     this.rebuildRulerGeometry();
     this.raceSystem.invalidateGeometry();
+    if (this.geoOverlay3D) {
+      this.geoOverlay3D.refreshTerrainHeights(
+        (lon, lat) => this.hAt(lon, lat),
+        this.uniforms.uHS.value
+      );
+    }
   }
 
   public setBandStep(v: number) {
@@ -10791,6 +10833,8 @@ export class EarthEngine {
           }
         }
 
+        this.geoOverlay3D?.setVisible(false);
+
         this.renderer.clear();
         this.renderer.render(this.scene, this.camera);
 
@@ -11207,6 +11251,7 @@ export class EarthEngine {
           );
           this.controls.enabled = true;
           this.disk.updateMatrixWorld();
+          this.geoOverlay3D?.updateFlow(timeSec, this.renderer.getPixelRatio(), curCamDist);
           this.geoOverlay3D?.updateLabels(
             this.camera,
             this.disk.matrixWorld,
@@ -11257,6 +11302,7 @@ export class EarthEngine {
             this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, fov, 1 - Math.exp(-8 * dt));
             this.camera.updateProjectionMatrix();
           }
+          this.geoOverlay3D?.updateFlow(timeSec, this.renderer.getPixelRatio(), curCamDist);
           this.geoOverlay3D?.updateLabels(
             this.camera,
             this.disk.matrixWorld,
@@ -12025,15 +12071,16 @@ export class EarthEngine {
 
         const tropicNow = computeAnalemmaTropicState(this.simT, a.sLat);
         this.celestialPivot.updateMatrixWorld();
-        const showAnaMetaByZoom = curCamDist <= 2200 || this.anaMode;
+        const showAnaMetaByZoom = (curCamDist <= 2200 || this.anaMode) && this.layers.tropicLabels;
         const anaHudMinY = 102;
         const anaHudMaxY = window.innerHeight - 58;
         for (let ki = 0; ki < this.anaKeyMeta.length; ki++) {
           const km = this.anaKeyMeta[ki];
           const isFlashing =
+            this.layers.tropicLabels &&
             tropicNow.flashKind === km.kind &&
             (km.kind !== 'equinox' || tropicNow.phaseLabel.includes(km.dateStr));
-          if (!showAnaMetaByZoom && !isFlashing) {
+          if (!this.layers.tropicLabels || (!showAnaMetaByZoom && !isFlashing)) {
             this._anaProjVis[ki] = false;
             continue;
           }
@@ -12616,8 +12663,55 @@ export class EarthEngine {
 
       // Project 3D map labels with cached DOM updates so hidden/static labels trigger zero layout recalcs
       this.disk.updateMatrixWorld();
-      const winW = window.innerWidth;
-      const winH = window.innerHeight;
+      const winW = this.container.clientWidth || window.innerWidth;
+      const winH = this.container.clientHeight || window.innerHeight;
+
+      // Keep standard 3D geography overlay active, draped, animated & clickable on top flat Plane of Inertia
+      if (!this.freeFlightSystem.isActive() && this.geoOverlay3D) {
+        const showStandardGeo =
+          !isMagOnly &&
+          !underside &&
+          this.gm < 0.05 &&
+          !this.localGroundState.active &&
+          !raceActive;
+        this.geoOverlay3D.setVisible(showStandardGeo);
+        if (showStandardGeo) {
+          const showAnyLabels =
+            (this.layers.geoLabels || this.layers.cityLabels || this.layers.peakLabels) &&
+            !this.eyeView;
+          this.geoOverlay3D.setOptions({
+            showBorders: true,
+            showRivers: true,
+            showCityBars: this.layers.cityLabels,
+            showCityLabels: this.layers.cityLabels && !this.eyeView,
+            showPeakLabels: this.layers.peakLabels && !this.eyeView,
+            showGeoLabels: this.layers.geoLabels && !this.eyeView,
+          });
+          this.geoOverlay3D.setDetailTier(
+            orbitCamDist < 620 || this.eyeView ? 'micro' : 'regional'
+          );
+          this.geoOverlay3D.updateFlow(timeSec, this.renderer.getPixelRatio(), orbitCamDist);
+          if (showAnyLabels) {
+            this.geoOverlay3D.updateLabels(
+              this.camera,
+              this.disk.matrixWorld,
+              this.camera.position,
+              winW,
+              winH,
+              true
+            );
+          }
+        }
+      }
+
+      const geoOpts = this.geoOverlay3D?.getOptions();
+      const geoOverlayVisible = Boolean(this.geoOverlay3D?.group.visible);
+      const geoCityLabelsActive = Boolean(
+        geoOverlayVisible && geoOpts?.showCityBars && (geoOpts?.showCityLabels ?? geoOpts?.showGeoLabels)
+      );
+      const geoPeakLabelsActive = Boolean(
+        geoOverlayVisible && (geoOpts?.showPeakLabels ?? geoOpts?.showGeoLabels)
+      );
       for (const it of this.labelItems) {
         const tp = it.entry.type;
         if (isMagOnly && tp !== 'mag') {
@@ -12633,8 +12727,8 @@ export class EarthEngine {
 
         let vis =
           this._v3.z < 1 && Math.abs(this._v3.x) < 1.05 && Math.abs(this._v3.y) < 1.05;
-        if (tp === 'pk') vis = vis && this.layers.peakLabels && !underside;
-        else if (tp === 'city') vis = vis && this.layers.cityLabels && !underside && !this.eyeView;
+        if (tp === 'pk') vis = vis && this.layers.peakLabels && !underside && !geoPeakLabelsActive;
+        else if (tp === 'city') vis = vis && this.layers.cityLabels && !underside && !this.eyeView && !geoCityLabelsActive;
         else if (tp === 'tr')
           vis = vis && this.layers.trenchLabels && (underside || this.gm > 0.5);
         else if (tp === 'lidar')

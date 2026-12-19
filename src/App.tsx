@@ -229,6 +229,7 @@ const INITIAL_SNAPSHOT: EngineSnapshot = {
     legend: true,
     seasonalSnow: false,
     sunTrack: true,
+    tropicLabels: true,
     moonTrack: false,
     constellations: false,
     wanderingStars: true,
@@ -1466,8 +1467,8 @@ export default function App() {
         />
       )}
 
-      {/* Beginner Geography Info Card (opens when clicking a city, river, peak, or wildlife spot while paused) */}
-      {snap.freeFlight.active && selectedGeoInfo && (
+      {/* Beginner Geography Info Card (opens when clicking a city, river, peak, or wildlife spot on standard map or while paused in flight) */}
+      {selectedGeoInfo && !snap.race.active && (
         <GeoInfoCard
           info={selectedGeoInfo}
           onClose={() => setSelectedGeoInfo(null)}

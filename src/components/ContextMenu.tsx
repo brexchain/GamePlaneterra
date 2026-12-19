@@ -334,6 +334,7 @@ const SURFACE_LAYERS: Array<[keyof LayerToggles, string]> = [
 
 const LABELS_AND_OPTICS_LAYERS: Array<[keyof LayerToggles, string]> = [
   ['sunTrack', 'Sun Analemma'],
+  ['tropicLabels', 'Tropics & Equator Text'],
   ['moonTrack', 'Moon Analemma'],
   ['constellations', 'Constellations (N & S)'],
   ['wanderingStars', 'Wandering Stars (5)'],
@@ -3534,6 +3535,58 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                     }`}
                   >
                     Labels ▸
+                  </button>
+                </div>
+
+                {/* Quick Explore Overlay Toggles (Remove/Restore Cities, Analemma, Tropics/Equator Text & Grid) */}
+                <div className="grid grid-cols-4 gap-1">
+                  <button
+                    type="button"
+                    title="Show or remove city cones, flags & names"
+                    onClick={() => onSetLayer('cityLabels', !snap.layers.cityLabels)}
+                    className={`py-1 px-1 rounded text-[9.5px] border cursor-pointer truncate ${
+                      snap.layers.cityLabels
+                        ? 'bg-pink-500/25 text-pink-100 border-pink-400/70 font-semibold'
+                        : 'bg-slate-800 text-slate-400 border-slate-700'
+                    }`}
+                  >
+                    Cities
+                  </button>
+                  <button
+                    type="button"
+                    title="Show or remove Sun Analemma & sky tropic rings"
+                    onClick={() => onSetLayer('sunTrack', !snap.layers.sunTrack)}
+                    className={`py-1 px-1 rounded text-[9.5px] border cursor-pointer truncate ${
+                      snap.layers.sunTrack
+                        ? 'bg-amber-500/25 text-amber-100 border-amber-400/70 font-semibold'
+                        : 'bg-slate-800 text-slate-400 border-slate-700'
+                    }`}
+                  >
+                    Analemma
+                  </button>
+                  <button
+                    type="button"
+                    title="Show or remove Cancer, Capricorn & Equator text"
+                    onClick={() => onSetLayer('tropicLabels', !snap.layers.tropicLabels)}
+                    className={`py-1 px-1 rounded text-[9.5px] border cursor-pointer truncate ${
+                      snap.layers.tropicLabels
+                        ? 'bg-cyan-500/25 text-cyan-100 border-cyan-400/70 font-semibold'
+                        : 'bg-slate-800 text-slate-400 border-slate-700'
+                    }`}
+                  >
+                    Tropics Txt
+                  </button>
+                  <button
+                    type="button"
+                    title="Show or remove Equator, Tropics & Lat/Lon lines"
+                    onClick={() => onSetLayer('graticule', !snap.layers.graticule)}
+                    className={`py-1 px-1 rounded text-[9.5px] border cursor-pointer truncate ${
+                      snap.layers.graticule
+                        ? 'bg-sky-500/25 text-sky-100 border-sky-400/70 font-semibold'
+                        : 'bg-slate-800 text-slate-400 border-slate-700'
+                    }`}
+                  >
+                    Grid/Eq
                   </button>
                 </div>
               </div>

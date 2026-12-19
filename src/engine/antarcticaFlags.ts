@@ -7,16 +7,79 @@ export interface CountryFlagBundle {
   dataUrl: string;
 }
 
+const FLAG_EMOJI_COUNTRY_MAP: Record<string, string> = {
+  '🇯🇵': 'Japan',
+  '🇮🇳': 'India',
+  '🇨🇳': 'China',
+  '🇧🇩': 'Bangladesh',
+  '🇵🇰': 'Pakistan',
+  '🇵🇭': 'Philippines',
+  '🇮🇩': 'Indonesia',
+  '🇹🇭': 'Thailand',
+  '🇰🇷': 'South Korea',
+  '🇭🇰': 'China',
+  '🇸🇦': 'Saudi Arabia',
+  '🇸🇬': 'Singapore',
+  '🇦🇪': 'UAE',
+  '🇳🇵': 'Nepal',
+  '🇲🇳': 'Mongolia',
+  '🇰🇿': 'Kazakhstan',
+  '🇹🇷': 'Türkiye',
+  '🇷🇺': 'Russia',
+  '🇫🇷': 'France',
+  '🇬🇧': 'UK',
+  '🇪🇸': 'Spain',
+  '🇮🇹': 'Italy',
+  '🇩🇪': 'Germany',
+  '🇬🇷': 'Greece',
+  '🇵🇹': 'Portugal',
+  '🇵🇱': 'Poland',
+  '🇦🇹': 'Austria',
+  '🇸🇪': 'Sweden',
+  '🇳🇴': 'Norway',
+  '🇮🇸': 'Iceland',
+  '🇪🇬': 'Egypt',
+  '🇳🇬': 'Nigeria',
+  '🇨🇩': 'DR Congo',
+  '🇿🇦': 'South Africa',
+  '🇰🇪': 'Kenya',
+  '🇪🇹': 'Ethiopia',
+  '🇲🇦': 'Morocco',
+  '🇩🇿': 'Algeria',
+  '🇲🇬': 'Madagascar',
+  '🇲🇽': 'Mexico',
+  '🇺🇸': 'USA',
+  '🇨🇦': 'Canada',
+  '🇨🇺': 'Cuba',
+  '🇧🇷': 'Brazil',
+  '🇦🇷': 'Argentina',
+  '🇨🇴': 'Colombia',
+  '🇵🇪': 'Peru',
+  '🇨🇱': 'Chile',
+  '🇪🇨': 'Ecuador',
+  '🇦🇺': 'Australia',
+  '🇳🇿': 'New Zealand',
+  '🇪🇺': 'European Union',
+  '🇿🇼': 'Zimbabwe',
+  '🇮🇶': 'Iraq',
+  '🇹🇿': 'Tanzania',
+  '🇦🇶': 'Antarctica',
+};
+
 export function normalizeFlagCountryKey(country: string): string {
-  const c = country.trim().toLowerCase();
-  if (c.includes('united states')) return 'USA';
+  const trimmed = country.trim();
+  if (FLAG_EMOJI_COUNTRY_MAP[trimmed]) return FLAG_EMOJI_COUNTRY_MAP[trimmed];
+  const c = trimmed.toLowerCase();
+  if (c.includes('united states') || c === 'usa' || c.endsWith(', usa')) return 'USA';
   if (c.includes('russia')) return 'Russia';
-  if (c.includes('united kingdom')) return 'UK';
+  if (c.includes('united kingdom') || c === 'uk') return 'UK';
   if (c.includes('france') && c.includes('italy')) return 'France & Italy';
   if (c.includes('france')) return 'France';
   if (c.includes('italy')) return 'Italy';
   if (c.includes('germany')) return 'Germany';
   if (c.includes('norway')) return 'Norway';
+  if (c.includes('pakistan') && c.includes('china')) return 'Pakistan';
+  if (c.includes('india') && c.includes('nepal')) return 'India';
   if (c.includes('china')) return 'China';
   if (c.includes('australia')) return 'Australia';
   if (c.includes('new zealand')) return 'New Zealand';
@@ -28,6 +91,44 @@ export function normalizeFlagCountryKey(country: string): string {
   if (c.includes('south africa')) return 'South Africa';
   if (c.includes('ukraine')) return 'Ukraine';
   if (c.includes('brazil')) return 'Brazil';
+  if (c.includes('bangladesh')) return 'Bangladesh';
+  if (c.includes('pakistan')) return 'Pakistan';
+  if (c.includes('philippines')) return 'Philippines';
+  if (c.includes('indonesia')) return 'Indonesia';
+  if (c.includes('thailand')) return 'Thailand';
+  if (c.includes('saudi')) return 'Saudi Arabia';
+  if (c.includes('singapore')) return 'Singapore';
+  if (c === 'uae' || c.includes('emirates')) return 'UAE';
+  if (c.includes('nepal') || c.includes('tibet')) return 'Nepal';
+  if (c.includes('mongolia')) return 'Mongolia';
+  if (c.includes('kazakhstan')) return 'Kazakhstan';
+  if (c.includes('türkiye') || c.includes('turkey')) return 'Türkiye';
+  if (c.includes('spain')) return 'Spain';
+  if (c.includes('greece')) return 'Greece';
+  if (c.includes('portugal')) return 'Portugal';
+  if (c.includes('poland')) return 'Poland';
+  if (c.includes('austria')) return 'Austria';
+  if (c.includes('sweden')) return 'Sweden';
+  if (c.includes('iceland')) return 'Iceland';
+  if (c.includes('egypt')) return 'Egypt';
+  if (c.includes('nigeria')) return 'Nigeria';
+  if (c.includes('congo')) return 'DR Congo';
+  if (c.includes('kenya')) return 'Kenya';
+  if (c.includes('ethiopia')) return 'Ethiopia';
+  if (c.includes('morocco')) return 'Morocco';
+  if (c.includes('algeria')) return 'Algeria';
+  if (c.includes('madagascar')) return 'Madagascar';
+  if (c.includes('mexico')) return 'Mexico';
+  if (c.includes('canada')) return 'Canada';
+  if (c.includes('cuba')) return 'Cuba';
+  if (c.includes('colombia')) return 'Colombia';
+  if (c.includes('peru')) return 'Peru';
+  if (c.includes('ecuador')) return 'Ecuador';
+  if (c.includes('europe')) return 'European Union';
+  if (c.includes('zimbabwe')) return 'Zimbabwe';
+  if (c.includes('iraq')) return 'Iraq';
+  if (c.includes('tanzania')) return 'Tanzania';
+  if (c.includes('antarctica')) return 'Antarctica';
   return country;
 }
 
@@ -443,6 +544,522 @@ function drawFlagGraphic(ctx: CanvasRenderingContext2D, key: string, w: number, 
       break;
     }
 
+    case 'Bangladesh': {
+      ctx.fillStyle = '#006a4e';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#f42a41';
+      ctx.beginPath();
+      ctx.arc(w * 0.45, h * 0.5, h * 0.3, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+
+    case 'Pakistan': {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w * 0.26, h);
+      ctx.fillStyle = '#01411c';
+      ctx.fillRect(w * 0.26, 0, w * 0.74, h);
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(w * 0.62, h * 0.5, h * 0.24, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#01411c';
+      ctx.beginPath();
+      ctx.arc(w * 0.67, h * 0.45, h * 0.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      drawStar(ctx, w * 0.72, h * 0.38, h * 0.08, h * 0.032);
+      break;
+    }
+
+    case 'Philippines': {
+      ctx.fillStyle = '#0038a8';
+      ctx.fillRect(0, 0, w, h * 0.5 + 0.5);
+      ctx.fillStyle = '#ce1126';
+      ctx.fillRect(0, h * 0.5, w, h * 0.5);
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(w * 0.45, h * 0.5);
+      ctx.lineTo(0, h);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#fcd116';
+      drawStar(ctx, w * 0.16, h * 0.5, h * 0.14, h * 0.06, 8);
+      break;
+    }
+
+    case 'Indonesia': {
+      ctx.fillStyle = '#ce1126';
+      ctx.fillRect(0, 0, w, h * 0.5 + 0.5);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, h * 0.5, w, h * 0.5);
+      break;
+    }
+
+    case 'Thailand': {
+      ctx.fillStyle = '#a51931';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#f4f5f8';
+      ctx.fillRect(0, h * 0.167, w, h * 0.666);
+      ctx.fillStyle = '#2d2a4a';
+      ctx.fillRect(0, h * 0.333, w, h * 0.334);
+      break;
+    }
+
+    case 'Saudi Arabia': {
+      ctx.fillStyle = '#006c35';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(w * 0.2, h * 0.3, w * 0.6, h * 0.11);
+      ctx.fillRect(w * 0.26, h * 0.46, w * 0.48, h * 0.08);
+      ctx.fillRect(w * 0.22, h * 0.66, w * 0.56, h * 0.07);
+      break;
+    }
+
+    case 'Singapore': {
+      ctx.fillStyle = '#ef3340';
+      ctx.fillRect(0, 0, w, h * 0.5 + 0.5);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, h * 0.5, w, h * 0.5);
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(w * 0.22, h * 0.25, h * 0.16, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ef3340';
+      ctx.beginPath();
+      ctx.arc(w * 0.27, h * 0.25, h * 0.14, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      drawStar(ctx, w * 0.35, h * 0.2, h * 0.055, h * 0.022);
+      drawStar(ctx, w * 0.38, h * 0.32, h * 0.055, h * 0.022);
+      break;
+    }
+
+    case 'UAE': {
+      ctx.fillStyle = '#00732f';
+      ctx.fillRect(w * 0.26, 0, w * 0.74, h / 3 + 0.5);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(w * 0.26, h / 3, w * 0.74, h / 3 + 0.5);
+      ctx.fillStyle = '#111827';
+      ctx.fillRect(w * 0.26, (h * 2) / 3, w * 0.74, h / 3 + 0.5);
+      ctx.fillStyle = '#ff0000';
+      ctx.fillRect(0, 0, w * 0.26, h);
+      break;
+    }
+
+    case 'Nepal': {
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#003893';
+      ctx.beginPath();
+      ctx.moveTo(w * 0.1, 0);
+      ctx.lineTo(w * 0.85, h * 0.5);
+      ctx.lineTo(w * 0.36, h * 0.5);
+      ctx.lineTo(w * 0.88, h);
+      ctx.lineTo(w * 0.1, h);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#dc143c';
+      ctx.beginPath();
+      ctx.moveTo(w * 0.16, h * 0.09);
+      ctx.lineTo(w * 0.73, h * 0.45);
+      ctx.lineTo(w * 0.28, h * 0.45);
+      ctx.lineTo(w * 0.76, h * 0.92);
+      ctx.lineTo(w * 0.16, h * 0.92);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      drawStar(ctx, w * 0.31, h * 0.74, h * 0.11, h * 0.045, 8);
+      break;
+    }
+
+    case 'Mongolia': {
+      ctx.fillStyle = '#da2032';
+      ctx.fillRect(0, 0, w / 3 + 0.5, h);
+      ctx.fillRect((w * 2) / 3, 0, w / 3 + 0.5, h);
+      ctx.fillStyle = '#0066b3';
+      ctx.fillRect(w / 3, 0, w / 3 + 0.5, h);
+      ctx.fillStyle = '#ffd900';
+      drawStar(ctx, w * 0.165, h * 0.46, h * 0.16, h * 0.07);
+      break;
+    }
+
+    case 'Kazakhstan': {
+      ctx.fillStyle = '#00afca';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#fec50c';
+      ctx.beginPath();
+      ctx.arc(w * 0.53, h * 0.46, h * 0.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillRect(w * 0.06, h * 0.1, w * 0.08, h * 0.8);
+      break;
+    }
+
+    case 'Türkiye': {
+      ctx.fillStyle = '#e30a17';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(w * 0.4, h * 0.5, h * 0.26, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#e30a17';
+      ctx.beginPath();
+      ctx.arc(w * 0.46, h * 0.5, h * 0.21, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      drawStar(ctx, w * 0.65, h * 0.5, h * 0.13, h * 0.052, 5, -0.3);
+      break;
+    }
+
+    case 'Spain': {
+      ctx.fillStyle = '#aa151b';
+      ctx.fillRect(0, 0, w, h * 0.25 + 0.5);
+      ctx.fillRect(0, h * 0.75, w, h * 0.25);
+      ctx.fillStyle = '#f1bf00';
+      ctx.fillRect(0, h * 0.25, w, h * 0.5 + 0.5);
+      ctx.fillStyle = '#aa151b';
+      ctx.fillRect(w * 0.24, h * 0.36, w * 0.12, h * 0.28);
+      break;
+    }
+
+    case 'Greece': {
+      const sh = h / 9;
+      for (let i = 0; i < 9; i++) {
+        ctx.fillStyle = i % 2 === 0 ? '#0d5eaf' : '#ffffff';
+        ctx.fillRect(0, i * sh, w, sh + 0.6);
+      }
+      ctx.fillStyle = '#0d5eaf';
+      ctx.fillRect(0, 0, w * 0.38, sh * 5);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(w * 0.15, 0, w * 0.08, sh * 5);
+      ctx.fillRect(0, sh * 2, w * 0.38, sh);
+      break;
+    }
+
+    case 'Portugal': {
+      ctx.fillStyle = '#006600';
+      ctx.fillRect(0, 0, w * 0.4, h);
+      ctx.fillStyle = '#ff0000';
+      ctx.fillRect(w * 0.4, 0, w * 0.6, h);
+      ctx.fillStyle = '#ffff00';
+      ctx.beginPath();
+      ctx.arc(w * 0.4, h * 0.5, h * 0.19, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(w * 0.34, h * 0.4, w * 0.12, h * 0.2);
+      break;
+    }
+
+    case 'Poland': {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h * 0.5 + 0.5);
+      ctx.fillStyle = '#dc143c';
+      ctx.fillRect(0, h * 0.5, w, h * 0.5);
+      break;
+    }
+
+    case 'Austria': {
+      ctx.fillStyle = '#ed2939';
+      ctx.fillRect(0, 0, w, h / 3 + 0.5);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, h / 3, w, h / 3 + 0.5);
+      ctx.fillStyle = '#ed2939';
+      ctx.fillRect(0, (h * 2) / 3, w, h / 3 + 0.5);
+      break;
+    }
+
+    case 'Sweden': {
+      ctx.fillStyle = '#006aa7';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#fecc00';
+      ctx.fillRect(w * 0.29, 0, w * 0.13, h);
+      ctx.fillRect(0, h * 0.39, w, h * 0.22);
+      break;
+    }
+
+    case 'Iceland': {
+      ctx.fillStyle = '#02529c';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(w * 0.27, 0, w * 0.17, h);
+      ctx.fillRect(0, h * 0.37, w, h * 0.26);
+      ctx.fillStyle = '#dc1e35';
+      ctx.fillRect(w * 0.31, 0, w * 0.09, h);
+      ctx.fillRect(0, h * 0.43, w, h * 0.14);
+      break;
+    }
+
+    case 'Egypt': {
+      ctx.fillStyle = '#ce1126';
+      ctx.fillRect(0, 0, w, h / 3 + 0.5);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, h / 3, w, h / 3 + 0.5);
+      ctx.fillStyle = '#111827';
+      ctx.fillRect(0, (h * 2) / 3, w, h / 3 + 0.5);
+      ctx.fillStyle = '#c09300';
+      ctx.fillRect(w * 0.45, h * 0.39, w * 0.1, h * 0.22);
+      break;
+    }
+
+    case 'Nigeria': {
+      ctx.fillStyle = '#008751';
+      ctx.fillRect(0, 0, w / 3 + 0.5, h);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(w / 3, 0, w / 3 + 0.5, h);
+      ctx.fillStyle = '#008751';
+      ctx.fillRect((w * 2) / 3, 0, w / 3 + 0.5, h);
+      break;
+    }
+
+    case 'DR Congo': {
+      ctx.fillStyle = '#007fff';
+      ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = '#f7d618';
+      ctx.lineWidth = h * 0.28;
+      ctx.beginPath();
+      ctx.moveTo(0, h);
+      ctx.lineTo(w, 0);
+      ctx.stroke();
+      ctx.strokeStyle = '#ce1021';
+      ctx.lineWidth = h * 0.18;
+      ctx.beginPath();
+      ctx.moveTo(0, h);
+      ctx.lineTo(w, 0);
+      ctx.stroke();
+      ctx.fillStyle = '#f7d618';
+      drawStar(ctx, w * 0.19, h * 0.24, h * 0.14, h * 0.055);
+      break;
+    }
+
+    case 'Kenya': {
+      ctx.fillStyle = '#111827';
+      ctx.fillRect(0, 0, w, h * 0.3);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, h * 0.3, w, h * 0.06);
+      ctx.fillStyle = '#bb0000';
+      ctx.fillRect(0, h * 0.36, w, h * 0.28);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, h * 0.64, w, h * 0.06);
+      ctx.fillStyle = '#006600';
+      ctx.fillRect(0, h * 0.7, w, h * 0.3);
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.ellipse(w * 0.5, h * 0.5, w * 0.07, h * 0.22, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#bb0000';
+      ctx.beginPath();
+      ctx.ellipse(w * 0.5, h * 0.5, w * 0.04, h * 0.17, 0, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+
+    case 'Ethiopia': {
+      ctx.fillStyle = '#078930';
+      ctx.fillRect(0, 0, w, h / 3 + 0.5);
+      ctx.fillStyle = '#fcdd09';
+      ctx.fillRect(0, h / 3, w, h / 3 + 0.5);
+      ctx.fillStyle = '#da121a';
+      ctx.fillRect(0, (h * 2) / 3, w, h / 3 + 0.5);
+      ctx.fillStyle = '#0f47af';
+      ctx.beginPath();
+      ctx.arc(w * 0.5, h * 0.5, h * 0.18, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fcdd09';
+      drawStar(ctx, w * 0.5, h * 0.5, h * 0.12, h * 0.05);
+      break;
+    }
+
+    case 'Morocco': {
+      ctx.fillStyle = '#c1272d';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#006233';
+      drawStar(ctx, w * 0.5, h * 0.5, h * 0.23, h * 0.09);
+      break;
+    }
+
+    case 'Algeria': {
+      ctx.fillStyle = '#006233';
+      ctx.fillRect(0, 0, w * 0.5, h);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(w * 0.5, 0, w * 0.5, h);
+      ctx.fillStyle = '#d21034';
+      ctx.beginPath();
+      ctx.arc(w * 0.5, h * 0.5, h * 0.25, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(w * 0.55, h * 0.5, h * 0.2, -1.2, 1.2, false);
+      ctx.fill();
+      ctx.fillStyle = '#d21034';
+      drawStar(ctx, w * 0.56, h * 0.5, h * 0.11, h * 0.044);
+      break;
+    }
+
+    case 'Madagascar': {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w * 0.34, h);
+      ctx.fillStyle = '#fc3d32';
+      ctx.fillRect(w * 0.34, 0, w * 0.66, h * 0.5 + 0.5);
+      ctx.fillStyle = '#007e3a';
+      ctx.fillRect(w * 0.34, h * 0.5, w * 0.66, h * 0.5);
+      break;
+    }
+
+    case 'Mexico': {
+      ctx.fillStyle = '#006847';
+      ctx.fillRect(0, 0, w / 3 + 0.5, h);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(w / 3, 0, w / 3 + 0.5, h);
+      ctx.fillStyle = '#ce1126';
+      ctx.fillRect((w * 2) / 3, 0, w / 3 + 0.5, h);
+      ctx.fillStyle = '#7c4a1d';
+      ctx.beginPath();
+      ctx.arc(w * 0.5, h * 0.5, h * 0.13, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+
+    case 'Canada': {
+      ctx.fillStyle = '#ff0000';
+      ctx.fillRect(0, 0, w * 0.26, h);
+      ctx.fillRect(w * 0.74, 0, w * 0.26, h);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(w * 0.26, 0, w * 0.48, h);
+      ctx.fillStyle = '#ff0000';
+      drawStar(ctx, w * 0.5, h * 0.48, h * 0.24, h * 0.11, 7);
+      ctx.fillRect(w * 0.485, h * 0.62, w * 0.03, h * 0.2);
+      break;
+    }
+
+    case 'Cuba': {
+      const sh = h / 5;
+      for (let i = 0; i < 5; i++) {
+        ctx.fillStyle = i % 2 === 0 ? '#002a8f' : '#ffffff';
+        ctx.fillRect(0, i * sh, w, sh + 0.6);
+      }
+      ctx.fillStyle = '#cf142b';
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(w * 0.45, h * 0.5);
+      ctx.lineTo(0, h);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      drawStar(ctx, w * 0.16, h * 0.5, h * 0.14, h * 0.056);
+      break;
+    }
+
+    case 'Colombia':
+    case 'Ecuador': {
+      ctx.fillStyle = '#fcd116';
+      ctx.fillRect(0, 0, w, h * 0.5 + 0.5);
+      ctx.fillStyle = '#003893';
+      ctx.fillRect(0, h * 0.5, w, h * 0.25 + 0.5);
+      ctx.fillStyle = '#ce1126';
+      ctx.fillRect(0, h * 0.75, w, h * 0.25);
+      if (key === 'Ecuador') {
+        ctx.fillStyle = '#60a5fa';
+        ctx.beginPath();
+        ctx.arc(w * 0.5, h * 0.5, h * 0.12, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      break;
+    }
+
+    case 'Peru': {
+      ctx.fillStyle = '#d91023';
+      ctx.fillRect(0, 0, w / 3 + 0.5, h);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(w / 3, 0, w / 3 + 0.5, h);
+      ctx.fillStyle = '#d91023';
+      ctx.fillRect((w * 2) / 3, 0, w / 3 + 0.5, h);
+      break;
+    }
+
+    case 'European Union': {
+      ctx.fillStyle = '#003399';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#ffcc00';
+      for (let i = 0; i < 12; i++) {
+        const ang = (i / 12) * Math.PI * 2;
+        drawStar(
+          ctx,
+          w * 0.5 + Math.cos(ang) * h * 0.3,
+          h * 0.5 + Math.sin(ang) * h * 0.3,
+          h * 0.055,
+          h * 0.022
+        );
+      }
+      break;
+    }
+
+    case 'Zimbabwe': {
+      const cols = ['#006400', '#ffd200', '#d40000', '#111827', '#d40000', '#ffd200', '#006400'];
+      const sh = h / cols.length;
+      for (let i = 0; i < cols.length; i++) {
+        ctx.fillStyle = cols[i];
+        ctx.fillRect(0, i * sh, w, sh + 0.6);
+      }
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(w * 0.4, h * 0.5);
+      ctx.lineTo(0, h);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#d40000';
+      drawStar(ctx, w * 0.14, h * 0.5, h * 0.14, h * 0.055);
+      break;
+    }
+
+    case 'Iraq': {
+      ctx.fillStyle = '#ce1126';
+      ctx.fillRect(0, 0, w, h / 3 + 0.5);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, h / 3, w, h / 3 + 0.5);
+      ctx.fillStyle = '#111827';
+      ctx.fillRect(0, (h * 2) / 3, w, h / 3 + 0.5);
+      ctx.fillStyle = '#007a3d';
+      ctx.fillRect(w * 0.32, h * 0.43, w * 0.36, h * 0.14);
+      break;
+    }
+
+    case 'Tanzania': {
+      ctx.fillStyle = '#1eb53a';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#00a3dd';
+      ctx.beginPath();
+      ctx.moveTo(w, 0);
+      ctx.lineTo(w, h);
+      ctx.lineTo(0, h);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#fcd116';
+      ctx.lineWidth = h * 0.32;
+      ctx.beginPath();
+      ctx.moveTo(0, h);
+      ctx.lineTo(w, 0);
+      ctx.stroke();
+      ctx.strokeStyle = '#111827';
+      ctx.lineWidth = h * 0.2;
+      ctx.beginPath();
+      ctx.moveTo(0, h);
+      ctx.lineTo(w, 0);
+      ctx.stroke();
+      break;
+    }
+
+    case 'Antarctica': {
+      ctx.fillStyle = '#1d4ed8';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#f8fafc';
+      ctx.beginPath();
+      ctx.arc(w * 0.5, h * 0.5, h * 0.3, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+
     default: {
       ctx.fillStyle = '#38bdf8';
       ctx.fillRect(0, 0, w, h);
@@ -605,6 +1222,25 @@ export function getCountryFlagBundle(
   };
   cache.set(key, bundle);
   return bundle;
+}
+
+const _flagDataUrlCache = new Map<string, string>();
+
+export function getCountryFlagDataUrl(country: string): string {
+  const key = normalizeFlagCountryKey(country);
+  const existing = _flagDataUrlCache.get(key);
+  if (existing) return existing;
+  if (typeof document === 'undefined') return '';
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 42;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    drawFlagGraphic(ctx, key, canvas.width, canvas.height);
+  }
+  const url = canvas.toDataURL('image/png');
+  _flagDataUrlCache.set(key, url);
+  return url;
 }
 
 export function disposeCountryFlagCache(cache: Map<string, CountryFlagBundle>): void {

@@ -17,6 +17,7 @@ export interface CityPopulationEntry {
 export interface WorldRiverEntry {
   id: string;
   name: string;
+  country?: string;
   continent: string;
   flag: string;
   lengthKm: number;
@@ -39,6 +40,7 @@ export interface GeoInfoCardData {
   kind: 'city' | 'river' | 'peak' | 'wildlife';
   title: string;
   subtitle: string;
+  country?: string;
   flag: string;
   metricLabel: string;
   metricValue: string;

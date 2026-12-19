@@ -453,6 +453,7 @@ export interface LayerToggles {
   legend: boolean;
   seasonalSnow: boolean;
   sunTrack: boolean;
+  tropicLabels: boolean;
   moonTrack: boolean;
   constellations: boolean;
   wanderingStars: boolean;
