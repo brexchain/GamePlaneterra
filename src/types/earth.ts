@@ -455,6 +455,8 @@ export interface LayerToggles {
   sunTrack: boolean;
   tropicLabels: boolean;
   moonTrack: boolean;
+  radialTimeZones: boolean;
+  actualTimeZones: boolean;
   constellations: boolean;
   wanderingStars: boolean;
   coffeeCup: boolean;
@@ -462,6 +464,7 @@ export interface LayerToggles {
   kobayashiOuter: boolean;
   polarEclipseBeam: boolean;
   antarcticaPins: boolean;
+  visionDome: boolean;
   altitudeSlice: boolean;
   faceted: boolean;
   wireframe: boolean;
@@ -479,6 +482,7 @@ export type RaceTrackId =
   | 'continent-circle'
   | 'telecom-cables'
   | 'yacht-current'
+  | 'river-current'
   | 'iss-orbit'
   | 'subsea-trenches';
 
@@ -571,6 +575,8 @@ export interface RaceSnapshot {
   lastPassedFact: string | null;
   isPlaneRace?: boolean;
   flyBelowRoad?: boolean;
+  isRiverCurrent?: boolean;
+  riverCurrentBoostPct?: number;
   isEclipseChase?: boolean;
   eclipseTitle?: string;
   eclipsePhaseCode?: EclipsePhaseCode;
@@ -586,6 +592,8 @@ export interface RaceSnapshot {
   opponents: RaceOpponentSnap[];
   recordsByTrack: Record<string, number>;
 }
+
+export type VisionDomeStationId = 'unionGlacier' | 'puntaArenas';
 
 export interface EngineSnapshot {
   loaded: boolean;
@@ -663,6 +671,7 @@ export interface EngineSnapshot {
   analemmaTropicPhase: string;
   analemmaFlashKind: 'cancer' | 'equinox' | 'capricorn' | null;
   analemmaFlashDateLabel: string | null;
+  solarEotMin: number;
   dataMin: number;
   dataMax: number;
   compassDeg: number;
@@ -687,6 +696,7 @@ export interface EngineSnapshot {
   selectedAntarcticaStationId: string | null;
   selectedKobayashiLandId: number | null;
   tfeUnionMode: boolean;
+  tfeStationId: VisionDomeStationId;
   stripDaylightForStars: boolean;
   domeHeight: number;
   domeConvexity: number;

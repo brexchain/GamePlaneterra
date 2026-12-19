@@ -3,6 +3,7 @@ import {
   Anchor,
   Bus,
   Cable,
+  ChevronUp,
   Compass,
   Flag,
   Footprints,
@@ -20,6 +21,7 @@ import {
   RotateCw,
   Sparkles,
   Sun,
+  Waves,
   X,
 } from 'lucide-react';
 import { DISK_RAD, lonLatToPlaneXY } from '../engine/astronomy';
@@ -45,6 +47,7 @@ const KUGEL_ORBIT_CYCLE: Array<{
   { trackId: 'antarctica-circle', subRouteId: 'antarctica-665', label: 'Antarc' },
   { trackId: 'continent-circle', subRouteId: 'greenland-circle', label: 'Greenld' },
   { trackId: 'continent-circle', subRouteId: 'new-zealand-circle', label: 'NZ' },
+  { trackId: 'river-current', subRouteId: 'river-nile', label: 'Rivers' },
 ];
 
 export type KugelViewPresetId = 'walk' | 'plane' | 'moon' | 'sun' | 'edge' | 'sky';
@@ -104,6 +107,7 @@ interface SteuerungskugelProps {
   open: boolean;
   snap: EngineSnapshot;
   variant?: 'floating' | 'embedded';
+  dockVisible?: boolean;
   getMinimapCanvas?: () => HTMLCanvasElement | null;
   onClose?: () => void;
   onApplySphere: (
@@ -405,6 +409,7 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
   open,
   snap,
   variant = 'floating',
+  dockVisible = true,
   getMinimapCanvas,
   onClose,
   onApplySphere,
@@ -418,7 +423,8 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
   onFastSwapOrbit,
   onResetTop,
 }) => {
-  const [minimized, setMinimized] = useState(true);
+  const [panelView, setPanelView] = useState<'collapsed' | 'circle' | 'expanded'>('circle');
+  const minimized = panelView !== 'expanded';
   const [controlMode, setControlMode] = useState<SphereControlMode>('move');
   const [kugelTab, setKugelTab] = useState<'races' | 'crafts'>('races');
   const [speedMult, setSpeedMult] = useState<1 | 3 | 8>(1);
@@ -489,6 +495,7 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
         Math.abs(v.z) > 0.015;
 
       if (active) {
+        hadFlightStickRef.current = true;
         if (snapRef.current.freeFlight?.active && flightStickRef.current) {
           flightStickRef.current(v.x, -v.y);
         } else {
@@ -496,8 +503,11 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
           const effSpeed = minimizedRef.current ? 1 : speedRef.current;
           applyRef.current(v.x, v.y, v.z, effMode, effSpeed, dt);
         }
-      } else if (snapRef.current.freeFlight?.active && flightStickRef.current) {
-        flightStickRef.current(0, 0);
+      } else if (hadFlightStickRef.current) {
+        hadFlightStickRef.current = false;
+        if (snapRef.current.freeFlight?.active && flightStickRef.current) {
+          flightStickRef.current(0, 0);
+        }
       }
 
       if (sphereDraggingRef.current || anySliderActive) {
@@ -532,6 +542,7 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
   }, [open]);
 
   const kickLoopRef = useRef<() => void>(() => {});
+  const hadFlightStickRef = useRef(false);
   const snapRef = useRef(snap);
   snapRef.current = snap;
   const flightStickRef = useRef(onFlightStick);
@@ -544,7 +555,7 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
 
   // Render live Plane-of-Inertia flat-earth minimap inside the crystal sphere (always active)
   useEffect(() => {
-    if (!open) return;
+    if (!open || (variant === 'floating' && panelView === 'collapsed')) return;
     const cv = minimapCanvasRef.current;
     if (!cv) return;
     const src = getMinimapCanvas?.() ?? null;
@@ -558,6 +569,7 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
   }, [
     open,
     variant,
+    panelView,
     minimized,
     sphereBoxPx,
     getMinimapCanvas,
@@ -1360,6 +1372,44 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
                   );
                 })}
               </div>
+
+              {/* Row 4: Longest River per Continent Current Races */}
+              <div className="grid grid-cols-4 gap-1">
+                {(
+                  [
+                    { sId: 'river-nile', label: 'Nile' },
+                    { sId: 'river-amazon', label: 'Amazon' },
+                    { sId: 'river-yangtze', label: 'Yangtze' },
+                    { sId: 'river-murray-darling', label: 'Murray' },
+                  ] as const
+                ).map((item) => {
+                  const isAct =
+                    snap.race.active &&
+                    snap.race.trackId === 'river-current' &&
+                    snap.race.subRouteId === item.sId;
+                  return (
+                    <button
+                      key={item.sId}
+                      type="button"
+                      onClick={() => {
+                        if (snap.race.active && onFastSwapOrbit) {
+                          onFastSwapOrbit('river-current', item.sId);
+                        } else if (onStartRace) {
+                          onStartRace('river-current', item.sId);
+                        }
+                      }}
+                      className={`inline-flex items-center justify-center gap-0.5 py-1 px-0.5 rounded border text-[9px] font-semibold cursor-pointer whitespace-nowrap ${
+                        isAct
+                          ? 'bg-cyan-400 text-slate-950 border-cyan-200'
+                          : 'bg-cyan-950/75 text-cyan-200 border-cyan-500/45 hover:border-cyan-300'
+                      }`}
+                    >
+                      <Waves className="w-2.5 h-2.5 shrink-0" />
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
         </div>
@@ -1452,48 +1502,126 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
     );
   }
 
-  if (minimized) {
-    const isFlying = Boolean(snap.freeFlight?.active);
+  const isFlying = Boolean(snap.freeFlight?.active);
+  const centerBottomClass = isFlying
+    ? 'bottom-2 md:bottom-[58px]'
+    : dockVisible
+      ? 'bottom-[68px] sm:bottom-[74px]'
+      : 'bottom-3';
+
+  if (panelView === 'collapsed') {
     return (
-      <aside
-        ref={setPanelRef}
-        style={dragStyle}
-        aria-label="Compact Plane of Inertia Steuerungskreis"
-        onPointerDown={(e) => e.stopPropagation()}
-        className={`kugel-compact-pod fixed bottom-[68px] sm:bottom-[74px] right-2 sm:right-3 z-30 ${
-          isFlying ? 'w-[126px]' : 'w-[146px] sm:w-[160px]'
-        } bg-[#0a101d]/92 border ${
-          isFlying ? 'border-emerald-400/55' : 'border-cyan-400/45'
-        } rounded-2xl shadow-[0_10px_28px_rgba(2,6,23,0.72),0_0_16px_rgba(34,211,238,0.16)] p-1.5 flex flex-col items-center gap-1 text-xs text-slate-100 pointer-events-auto ${
-          isDragging ? 'ring-2 ring-cyan-400/80' : ''
-        }`}
+      <div
+        className={`pointer-events-none fixed ${centerBottomClass} left-1/2 -translate-x-1/2 z-30 flex justify-center`}
       >
-        <div
-          {...dragHandleProps}
-          className="w-full flex items-center justify-between gap-1 px-0.5 cursor-grab active:cursor-grabbing select-none"
+        <aside
+          ref={setPanelRef}
+          style={dragStyle}
+          aria-label="Minimized Steuerungskreis"
+          onPointerDown={(e) => e.stopPropagation()}
+          className={`pointer-events-auto inline-flex items-center gap-1.5 bg-[#0a101d]/92 border ${
+            isFlying ? 'border-emerald-400/55' : 'border-cyan-400/45'
+          } rounded-xl px-2.5 py-1.5 shadow-[0_8px_24px_rgba(2,6,23,0.72)] text-xs text-slate-100 ${
+            isDragging ? 'ring-2 ring-cyan-400/80' : ''
+          }`}
         >
-          <span className="inline-flex items-center gap-1 min-w-0">
-            <Move className="w-2.5 h-2.5 text-slate-400 shrink-0" />
-            <span className={`font-bold text-[9.5px] tracking-wide truncate ${isFlying ? 'text-emerald-300' : 'text-cyan-200'}`}>
-              {isFlying ? `FLY · ${Math.round(snap.freeFlight.headingDeg)}°` : `NPC · ${Math.round(snap.camRotDeg)}°`}
+          <span
+            {...dragHandleProps}
+            className="inline-flex items-center gap-1.5 cursor-grab active:cursor-grabbing select-none"
+          >
+            <Compass className={`w-3.5 h-3.5 shrink-0 ${isFlying ? 'text-emerald-300' : 'text-cyan-300'}`} />
+            <span className="font-bold text-[10.5px] tracking-wide whitespace-nowrap">
+              {isFlying
+                ? `Steuerungskreis · ${Math.round(snap.freeFlight.headingDeg)}°`
+                : `Steuerungskreis · ${Math.round(snap.camRotDeg)}°`}
             </span>
           </span>
-          {!isFlying && (
+          <button
+            type="button"
+            title="Restore Steuerungskreis"
+            aria-label="Restore Steuerungskreis"
+            onClick={() => {
+              tryHaptic(8);
+              setPanelView('circle');
+            }}
+            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/55 text-[9.5px] font-bold text-cyan-200 cursor-pointer"
+          >
+            <ChevronUp className="w-3 h-3" />
+            <span>Open</span>
+          </button>
+          {onClose && (
+            <button
+              type="button"
+              title="Close Steuerungskreis"
+              aria-label="Close Steuerungskreis"
+              onClick={onClose}
+              className="p-0.5 rounded-md bg-rose-600/85 hover:bg-rose-500 border border-rose-400 text-white cursor-pointer"
+            >
+              <X className="w-2.5 h-2.5" />
+            </button>
+          )}
+        </aside>
+      </div>
+    );
+  }
+
+  if (panelView === 'circle') {
+    return (
+      <div
+        className={`pointer-events-none fixed ${centerBottomClass} left-1/2 -translate-x-1/2 z-30 flex justify-center`}
+      >
+        <aside
+          ref={setPanelRef}
+          style={dragStyle}
+          aria-label="Compact Plane of Inertia Steuerungskreis"
+          onPointerDown={(e) => e.stopPropagation()}
+          className={`kugel-compact-pod pointer-events-auto ${
+            isFlying ? 'w-[126px]' : 'w-[148px] sm:w-[162px]'
+          } bg-[#0a101d]/92 border ${
+            isFlying ? 'border-emerald-400/55' : 'border-cyan-400/45'
+          } rounded-2xl shadow-[0_10px_28px_rgba(2,6,23,0.72),0_0_16px_rgba(34,211,238,0.16)] p-1.5 flex flex-col items-center gap-1 text-xs text-slate-100 ${
+            isDragging ? 'ring-2 ring-cyan-400/80' : ''
+          }`}
+        >
+          <div
+            {...dragHandleProps}
+            className="w-full flex items-center justify-between gap-1 px-0.5 cursor-grab active:cursor-grabbing select-none"
+          >
+            <span className="inline-flex items-center gap-1 min-w-0">
+              <Move className="w-2.5 h-2.5 text-slate-400 shrink-0" />
+              <span className={`font-bold text-[9.5px] tracking-wide truncate ${isFlying ? 'text-emerald-300' : 'text-cyan-200'}`}>
+                {isFlying ? `FLY · ${Math.round(snap.freeFlight.headingDeg)}°` : `NPC · ${Math.round(snap.camRotDeg)}°`}
+              </span>
+            </span>
             <div className="flex items-center gap-0.5 shrink-0">
+              {!isFlying && (
+                <button
+                  type="button"
+                  title="Expand all Steuerungskugel controls"
+                  aria-label="Expand all Steuerungskugel controls"
+                  onClick={() => {
+                    tryHaptic(8);
+                    setPanelView('expanded');
+                  }}
+                  className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded-md bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/55 text-[8.5px] font-bold text-cyan-200 cursor-pointer"
+                >
+                  <Maximize2 className="w-2.5 h-2.5" />
+                  <span>More</span>
+                </button>
+              )}
               <button
                 type="button"
-                title="Expand all Steuerungskugel controls"
-                aria-label="Expand all Steuerungskugel controls"
+                title="Minimise Steuerungskreis"
+                aria-label="Minimise Steuerungskreis"
                 onClick={() => {
-                  tryHaptic(8);
-                  setMinimized(false);
+                  tryHaptic(6);
+                  setPanelView('collapsed');
                 }}
-                className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded-md bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/55 text-[8.5px] font-bold text-cyan-200 cursor-pointer"
+                className="p-0.5 rounded-md bg-slate-800/90 hover:bg-slate-700 border border-slate-600/70 text-slate-200 cursor-pointer"
               >
-                <Maximize2 className="w-2.5 h-2.5" />
-                <span>More</span>
+                <Minus className="w-2.5 h-2.5" />
               </button>
-              {onClose && (
+              {onClose && !isFlying && (
                 <button
                   type="button"
                   title="Close Steuerungskreis"
@@ -1505,64 +1633,68 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
                 </button>
               )}
             </div>
-          )}
-        </div>
+          </div>
 
-        {/* Always-active Plane-of-Inertia Minimap Joystick (steers NPC or Aircraft directly) */}
-        {joystickDial}
+          {/* Always-active Plane-of-Inertia Minimap Joystick (steers NPC or Aircraft directly) */}
+          {joystickDial}
 
-        {/* Fast View Preset Tabs ONLY (hidden while flying to keep cockpit wide open) */}
-        {!isFlying && viewPresetTabs}
-      </aside>
+          {/* Fast View Preset Tabs ONLY (hidden while flying to keep cockpit wide open) */}
+          {!isFlying && viewPresetTabs}
+        </aside>
+      </div>
     );
   }
 
   return (
-    <aside
-      ref={setPanelRef}
-      style={dragStyle}
-      aria-label="Steuerungskugel Plane of Inertia Compass and Joystick"
-      onPointerDown={(e) => e.stopPropagation()}
-      className={`fixed bottom-[76px] right-2 sm:right-3 z-20 w-[252px] bg-[#0a101d]/95 border border-cyan-400/45 rounded-2xl shadow-[0_12px_40px_rgba(2,6,23,0.72),0_0_24px_rgba(34,211,238,0.16)] overflow-hidden text-xs text-slate-200 pointer-events-auto ${
-        isDragging ? 'ring-2 ring-cyan-400/80' : ''
-      }`}
+    <div
+      className={`pointer-events-none fixed ${centerBottomClass} left-1/2 -translate-x-1/2 z-30 flex justify-center`}
     >
-      <div
-        {...dragHandleProps}
-        className="flex items-center justify-between gap-1.5 px-2.5 py-1.5 bg-slate-900/85 border-b border-slate-700/60 cursor-grab active:cursor-grabbing select-none"
+      <aside
+        ref={setPanelRef}
+        style={dragStyle}
+        aria-label="Steuerungskugel Plane of Inertia Compass and Joystick"
+        onPointerDown={(e) => e.stopPropagation()}
+        className={`pointer-events-auto w-[252px] bg-[#0a101d]/95 border border-cyan-400/45 rounded-2xl shadow-[0_12px_40px_rgba(2,6,23,0.72),0_0_24px_rgba(34,211,238,0.16)] overflow-hidden text-xs text-slate-200 ${
+          isDragging ? 'ring-2 ring-cyan-400/80' : ''
+        }`}
       >
-        <div className="flex items-center gap-1.5 min-w-0">
-          <Move className="w-3 h-3 text-slate-400 shrink-0" />
-          <Compass className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
-          <span className="font-bold text-[11px] text-slate-100 truncate">
-            Kugel · Inertia Map
-          </span>
-        </div>
-        <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            title="Minimize Steuerungskreis"
-            aria-label="Minimize Steuerungskreis"
-            onClick={() => setMinimized(true)}
-            className="p-1 rounded-md bg-slate-800/85 hover:bg-slate-700 border border-slate-600/60 text-slate-200 cursor-pointer"
-          >
-            <Minus className="w-3 h-3" />
-          </button>
-          {onClose && (
+        <div
+          {...dragHandleProps}
+          className="flex items-center justify-between gap-1.5 px-2.5 py-1.5 bg-slate-900/85 border-b border-slate-700/60 cursor-grab active:cursor-grabbing select-none"
+        >
+          <div className="flex items-center gap-1.5 min-w-0">
+            <Move className="w-3 h-3 text-slate-400 shrink-0" />
+            <Compass className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+            <span className="font-bold text-[11px] text-slate-100 truncate">
+              Kugel · Inertia Map
+            </span>
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
-              title="Close Steuerungskreis"
-              aria-label="Close Steuerungskreis"
-              onClick={onClose}
-              className="p-1 rounded-md bg-rose-600/90 hover:bg-rose-500 border border-rose-400 text-white cursor-pointer"
+              title="Minimise to Steuerungskreis"
+              aria-label="Minimise to Steuerungskreis"
+              onClick={() => setPanelView('circle')}
+              className="p-1 rounded-md bg-slate-800/85 hover:bg-slate-700 border border-slate-600/60 text-slate-200 cursor-pointer"
             >
-              <X className="w-3 h-3" />
+              <Minus className="w-3 h-3" />
             </button>
-          )}
+            {onClose && (
+              <button
+                type="button"
+                title="Close Steuerungskreis"
+                aria-label="Close Steuerungskreis"
+                onClick={onClose}
+                className="p-1 rounded-md bg-rose-600/90 hover:bg-rose-500 border border-rose-400 text-white cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            )}
+          </div>
         </div>
-      </div>
 
-      <div className="p-2">{controlsBody}</div>
-    </aside>
+        <div className="p-2">{controlsBody}</div>
+      </aside>
+    </div>
   );
 };

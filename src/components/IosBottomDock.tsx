@@ -81,6 +81,7 @@ import {
   sliderValueToAgl,
   warpSpeedFromRatio,
 } from '../engine/astronomy';
+import { describeSubsolarClock } from '../engine/solarClock';
 import {
   FirmamentShapeMode,
   MAX_DOME_CONVEXITY,
@@ -207,7 +208,14 @@ interface IosBottomDockProps {
   onSeason: (s: 'mar' | 'jun' | 'sep' | 'dec') => void;
   onAnalemmaPreset: (opts?: {
     target?: 'sun' | 'moon' | 'both';
-    viewPreset?: 'top' | 'oblique' | 'groundUp' | 'horizon' | 'fromEurope' | 'foregroundSpin';
+    viewPreset?:
+      | 'top'
+      | 'oblique'
+      | 'groundUp'
+      | 'horizon'
+      | 'fromEurope'
+      | 'foregroundSpin'
+      | 'globeShowcase';
     heightKey?: 'ground' | '1km' | '10km' | '50km' | '400km' | 'space';
     clearDistractions?: boolean;
   }) => void;
@@ -219,6 +227,14 @@ interface IosBottomDockProps {
   onSetAnalemmaEarthSpinAuto: (enabled: boolean) => void;
   onViewConstellationHemisphere: (hemi: 'north' | 'south') => void;
   onOpenTfeUnion?: () => void;
+  onActivateVisionDome?: (
+    station: import('../types/earth').VisionDomeStationId,
+    opts?: {
+      phase?: 'sunrise' | 'noon' | 'sunset' | 'midnight' | 'now';
+      datePreset?: 'today' | 'equinox' | 'dec14' | 'solstice';
+      eyeView?: boolean;
+    }
+  ) => void;
   onJumpTfeCheckpoint?: (utcHour: 0 | 6 | 12 | 18, solsticeDec21?: boolean) => void;
   onSetDomeParams?: (opts: {
     height?: number;
@@ -235,6 +251,7 @@ interface IosBottomDockProps {
     stationId: string,
     opts?: { eyeView?: boolean; frameCamera?: boolean }
   ) => void;
+  onOpenAntarcticaDetails?: () => void;
   onFocusKobayashiOverview?: () => void;
   onSelectKobayashiLand?: (
     landId: number,
@@ -460,6 +477,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
   onSetAnalemmaEarthSpinAuto,
   onViewConstellationHemisphere,
   onOpenTfeUnion,
+  onActivateVisionDome,
   onJumpTfeCheckpoint,
   onSetDomeParams,
   onFocusWanderingStar,
@@ -467,6 +485,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
   skySubTabSignal,
   onFocusAntarcticaOverview,
   onSelectAntarcticaStation,
+  onOpenAntarcticaDetails,
   onFocusKobayashiOverview,
   onSelectKobayashiLand,
   onSetCityPairStart,
@@ -538,6 +557,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
     'subsea-trenches': 'pacific-7-trenches',
     'telecom-cables': 'seamewe-6',
     'yacht-current': 'jules-verne',
+    'river-current': 'river-nile',
     'iss-orbit': 'iss-eurasia-pacific',
   });
 
@@ -2759,10 +2779,46 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                   </span>
                 </div>
 
-                {/* SUB-TAB 1: SUN & SKY (Bodies, Playback, Warp, Dates, Seasons, Orbit Views, Stars) */}
+                {/* SUB-TAB 1: SUN & SKY (Bodies, Playback, Warp, Time Zones, Dates, Seasons, Orbit Views, Stars) */}
                 {skySubTab === 'sky' && (
                   <div className="space-y-2">
+                    {/* Prominent Primary Transport Bar (Default 1h/s) */}
                     <div className="flex flex-wrap items-center gap-1.5">
+                      <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-900/95 border border-emerald-500/40 shadow-md">
+                        <button
+                          type="button"
+                          onClick={() => onSetTimePlayback('reverse')}
+                          className={`inline-flex items-center gap-1 min-h-[34px] px-2.5 py-1 text-[11px] font-semibold rounded-lg cursor-pointer ${
+                            isPlayingReverse ? 'bg-indigo-500 text-white' : 'text-indigo-200 hover:bg-slate-800'
+                          }`}
+                        >
+                          <Rewind className="w-3.5 h-3.5" />
+                          <span>Rev</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onSetTimePlayback('pause')}
+                          className={`inline-flex items-center gap-1 min-h-[34px] px-2.5 py-1 text-[11px] font-semibold rounded-lg cursor-pointer ${
+                            isPaused ? 'bg-rose-600 text-white' : 'text-slate-200 hover:bg-slate-800'
+                          }`}
+                        >
+                          <Pause className="w-3.5 h-3.5" />
+                          <span>Pause</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onSetTimePlayback('play')}
+                          className={`inline-flex items-center gap-1.5 min-h-[34px] px-4 py-1 text-[11.5px] font-bold rounded-lg cursor-pointer shadow ${
+                            isPlayingForward
+                              ? 'bg-emerald-500 text-slate-950'
+                              : 'bg-emerald-500/25 text-emerald-100 border border-emerald-400/70 hover:bg-emerald-500 hover:text-slate-950'
+                          }`}
+                        >
+                          <Play className="w-3.5 h-3.5 fill-current" />
+                          <span>{isPlayingForward ? `Playing · ${speedBadge}` : 'Play (1h/s)'}</span>
+                        </button>
+                      </div>
+
                       <button
                         type="button"
                         aria-pressed={snap.layers.sunMoon}
@@ -2778,41 +2834,8 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                       >
                         <Sun className="w-3.5 h-3.5 text-amber-300" />
                         <Moon className="w-3.5 h-3.5 text-indigo-300" />
-                        <span>{snap.layers.sunMoon ? 'Sun & Moon On' : 'Off'}</span>
+                        <span>{snap.layers.sunMoon ? 'Bodies On' : 'Off'}</span>
                       </button>
-
-                      <div className="inline-flex items-center gap-0.5 p-0.5 rounded-xl bg-slate-900/90 border border-slate-600/50">
-                        <button
-                          type="button"
-                          onClick={() => onSetTimePlayback('reverse')}
-                          className={`inline-flex items-center gap-1 px-2 py-1 text-[10.5px] font-semibold rounded-lg cursor-pointer ${
-                            isPlayingReverse ? 'bg-indigo-500 text-white' : 'text-indigo-200 hover:bg-slate-800'
-                          }`}
-                        >
-                          <Rewind className="w-3 h-3" />
-                          Rev
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onSetTimePlayback('pause')}
-                          className={`inline-flex items-center gap-1 px-2 py-1 text-[10.5px] font-semibold rounded-lg cursor-pointer ${
-                            isPaused ? 'bg-rose-600 text-white' : 'text-slate-200 hover:bg-slate-800'
-                          }`}
-                        >
-                          <Pause className="w-3 h-3" />
-                          Pause
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onSetTimePlayback('play')}
-                          className={`inline-flex items-center gap-1 px-2 py-1 text-[10.5px] font-semibold rounded-lg cursor-pointer ${
-                            isPlayingForward ? 'bg-emerald-500 text-slate-950' : 'text-emerald-200 hover:bg-slate-800'
-                          }`}
-                        >
-                          <Play className="w-3 h-3" />
-                          Play
-                        </button>
-                      </div>
 
                       <div className="flex flex-wrap items-center gap-1">
                         <button
@@ -2839,6 +2862,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                         </button>
                         <button
                           type="button"
+                          title="Real-time 24h Sun Clock (1× · 15°/h · ~1,670 km/h at Equator)"
                           onClick={() => onStartRide('real')}
                           className={`px-2 py-1 text-[10.5px] rounded-lg border cursor-pointer ${
                             snap.ride === 'real'
@@ -2846,7 +2870,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                               : 'bg-slate-800/85 text-slate-200 border-slate-600/55'
                           }`}
                         >
-                          1×
+                          1× Clock
                         </button>
                         <button
                           type="button"
@@ -2872,8 +2896,85 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                       </div>
                     </div>
 
-                    {/* Sun & Moon Orbit Views + NPC Altitude Orbit Shortcuts */}
-                    <div className="grid grid-cols-2 gap-1.5 pt-1.5 border-t border-slate-700/50">
+                    {/* Sun & Sky Time Zones Map: Flat-Earth Radial Solar Zones vs Overlayed Actual Political Zones */}
+                    <div className="p-2 rounded-xl bg-slate-900/80 border border-cyan-500/35 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                        <span className="font-semibold text-amber-200 inline-flex items-center gap-1">
+                          <Compass className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                          Time Zones Map (Flat Radial vs Actual)
+                        </span>
+                        {(snap.layers.radialTimeZones || snap.layers.actualTimeZones) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSetLayer('radialTimeZones', false);
+                              onSetLayer('actualTimeZones', false);
+                            }}
+                            className="px-1.5 py-0.5 rounded border border-slate-600/60 text-[9.5px] text-slate-300 hover:text-white cursor-pointer"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-3 gap-1">
+                        <button
+                          type="button"
+                          aria-pressed={snap.layers.radialTimeZones}
+                          onClick={() => onSetLayer('radialTimeZones', !snap.layers.radialTimeZones)}
+                          className={`min-h-[30px] px-2 py-1 rounded-lg border text-[10px] font-semibold cursor-pointer truncate ${
+                            snap.layers.radialTimeZones
+                              ? 'bg-amber-500 text-slate-950 border-amber-300 shadow'
+                              : 'bg-slate-800/85 text-amber-200 border-amber-500/40 hover:border-amber-400'
+                          }`}
+                        >
+                          Radial (Flat 15°)
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={snap.layers.actualTimeZones}
+                          onClick={() => onSetLayer('actualTimeZones', !snap.layers.actualTimeZones)}
+                          className={`min-h-[30px] px-2 py-1 rounded-lg border text-[10px] font-semibold cursor-pointer truncate ${
+                            snap.layers.actualTimeZones
+                              ? 'bg-cyan-400 text-slate-950 border-cyan-200 shadow'
+                              : 'bg-slate-800/85 text-cyan-200 border-cyan-500/40 hover:border-cyan-400'
+                          }`}
+                        >
+                          Actual Zones
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={snap.layers.radialTimeZones && snap.layers.actualTimeZones}
+                          onClick={() => {
+                            const bothOn = snap.layers.radialTimeZones && snap.layers.actualTimeZones;
+                            onSetLayer('radialTimeZones', !bothOn);
+                            onSetLayer('actualTimeZones', !bothOn);
+                          }}
+                          className={`min-h-[30px] px-2 py-1 rounded-lg border text-[10px] font-bold cursor-pointer truncate ${
+                            snap.layers.radialTimeZones && snap.layers.actualTimeZones
+                              ? 'bg-emerald-500 text-slate-950 border-emerald-300 shadow'
+                              : 'bg-slate-800/85 text-emerald-200 border-emerald-500/45 hover:border-emerald-400'
+                          }`}
+                        >
+                          Compare Both
+                        </button>
+                      </div>
+                      {(() => {
+                        const subsolar = describeSubsolarClock(snap.sunLon, snap.sunLat);
+                        return (
+                          <div className="space-y-0.5 text-[9.5px] leading-snug">
+                            <div className="text-amber-200 font-medium">
+                              ☀ 12:00 Solar Noon right now: {subsolar.flag} {subsolar.placeLabel} ({subsolar.utcZoneLabel}) · Real Sun speed: 15°/h (~{subsolar.groundSpeedKmh.toLocaleString('en-US')} km/h)
+                            </div>
+                            <div className="text-slate-400">
+                              Amber 15° radial wedges + live 12:00 Solar Noon ray vs cyan/coral actual zones (China +8, CET +1, India +5:30, Kiribati +14 Date Line).
+                            </div>
+                          </div>
+                        );
+                      })()}
+                    </div>
+
+                    {/* Sun & Moon Orbit Views + Globe Analemma Showcase */}
+                    <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-slate-700/50">
                       <button
                         type="button"
                         onClick={() => onToggleEyeAltitudePreset('sun')}
@@ -2889,6 +2990,21 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                       >
                         <Moon className="w-3.5 h-3.5 text-indigo-300" />
                         Moon Orbit View
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSkySubTab('analemma');
+                          onAnalemmaPreset({ target: 'sun', viewPreset: 'globeShowcase', clearDistractions: true });
+                        }}
+                        className={`col-span-2 inline-flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg border text-[10.5px] font-bold cursor-pointer ${
+                          snap.globeMode && snap.layers.sunTrack && snap.analemmaForegroundLock
+                            ? 'bg-cyan-400 text-slate-950 border-cyan-200 shadow'
+                            : 'border-cyan-400/55 bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-100'
+                        }`}
+                      >
+                        <Globe2 className="w-3.5 h-3.5 shrink-0" />
+                        Globe Analemma Showcase (Sun Locked · Earth Rotates)
                       </button>
                       {snap.globeMode && (
                         <>
@@ -3195,9 +3311,24 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                   </div>
                 )}
 
-                {/* SUB-TAB 3: SUN & MOON ANALEMMA (8-FIGURE, LONGITUDE MOVE, SPIN EARTH, TILT & SPEED) */}
+                {/* SUB-TAB 3: SUN & MOON ANALEMMA (8-FIGURE, GLOBE SHOWCASE, LONGITUDE MOVE, SPIN EARTH, TILT & SPEED) */}
                 {skySubTab === 'analemma' && (
                   <div className="space-y-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onAnalemmaPreset({ target: 'sun', viewPreset: 'globeShowcase', clearDistractions: true })
+                      }
+                      className={`w-full inline-flex items-center justify-center gap-1.5 min-h-[34px] px-2.5 py-1 rounded-xl font-bold text-[11px] border shadow cursor-pointer ${
+                        snap.globeMode && snap.layers.sunTrack && snap.analemmaForegroundLock
+                          ? 'bg-cyan-400 text-slate-950 border-cyan-200'
+                          : 'bg-cyan-500/20 hover:bg-cyan-500/35 text-cyan-100 border-cyan-400/65'
+                      }`}
+                    >
+                      <Globe2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>Globe Analemma Showcase (Sun Focused · Earth Spins)</span>
+                    </button>
+
                     <div className="grid grid-cols-2 gap-1">
                       <button
                         type="button"
@@ -3205,13 +3336,13 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                           onAnalemmaPreset({ target: 'sun', viewPreset: 'oblique', clearDistractions: true })
                         }
                         className={`inline-flex items-center justify-center gap-1 min-h-[28px] px-2 py-0.5 rounded-lg font-bold text-[10.5px] border shadow cursor-pointer ${
-                          snap.layers.sunTrack && !snap.layers.moonTrack
+                          !snap.globeMode && snap.layers.sunTrack && !snap.layers.moonTrack
                             ? 'bg-amber-500 text-slate-950 border-amber-300'
                             : 'bg-amber-500/20 hover:bg-amber-500/35 text-amber-100 border-amber-400/60'
                         }`}
                       >
                         <Sun className="w-3 h-3" />
-                        <span>Sun Analemma</span>
+                        <span>Flat Sun Analemma</span>
                       </button>
 
                       <button
@@ -3285,12 +3416,17 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                     <div className="p-1.5 rounded-lg bg-slate-900/80 border border-slate-700/60 space-y-1">
                       <div className="flex items-center justify-between gap-1 text-[10px]">
                         <span className="text-slate-300 truncate">{snap.analemmaTropicPhase}</span>
-                        <span className="font-mono-tabular text-slate-400 shrink-0">
+                        <span className="font-mono-tabular text-amber-200 shrink-0">
                           {snap.analemmaFlashDateLabel ||
                             (snap.sunLat >= 0
                               ? `${snap.sunLat.toFixed(1)}°N`
                               : `${Math.abs(snap.sunLat).toFixed(1)}°S`)}
+                          {' · '}
+                          EoT {snap.solarEotMin >= 0 ? `+${snap.solarEotMin.toFixed(1)}` : snap.solarEotMin.toFixed(1)}m
                         </span>
+                      </div>
+                      <div className="text-[9.5px] text-slate-400 leading-tight">
+                        Height = 23.4° axial tilt · Width = elliptical orbit speed (Equation of Time).
                       </div>
                     </div>
 
@@ -3658,6 +3794,31 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                           <span>Union Glacier Dec 14 · 24h TFE Sun</span>
                         </button>
 
+                        {onActivateVisionDome && (
+                          <div className="grid grid-cols-2 gap-1">
+                            <button
+                              type="button"
+                              onClick={() => onSetLayer('visionDome', !snap.layers.visionDome)}
+                              className={`py-1 px-1.5 rounded-lg border text-[10px] font-semibold cursor-pointer ${
+                                snap.layers.visionDome
+                                  ? 'bg-cyan-500/30 border-cyan-400 text-cyan-100'
+                                  : 'bg-slate-800/85 border-slate-600/60 text-slate-200 hover:border-cyan-400/60'
+                              }`}
+                            >
+                              {snap.layers.visionDome ? 'Vision Dome · ON' : 'Vision Dome 3D'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onActivateVisionDome('puntaArenas', { phase: 'sunrise' })
+                              }
+                              className="py-1 px-1.5 rounded-lg border border-amber-400/55 bg-amber-500/15 hover:bg-amber-500/25 text-[10px] font-semibold text-amber-100 cursor-pointer"
+                            >
+                              Punta Arenas Dome
+                            </button>
+                          </div>
+                        )}
+
                         {onJumpTfeCheckpoint && (
                           <div className="grid grid-cols-5 gap-1">
                             {(
@@ -4000,6 +4161,16 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                         className="py-1 px-2 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/55 text-emerald-100 text-[10px] font-semibold cursor-pointer"
                       >
                         Walk 0m · Watch Sky
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSelectAntarcticaStation?.(selectedStation.id, { frameCamera: true });
+                          onOpenAntarcticaDetails?.();
+                        }}
+                        className="col-span-2 py-1 px-2 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/55 text-cyan-100 text-[10px] font-semibold cursor-pointer"
+                      >
+                        View Station Details · Live Cam &amp; Website
                       </button>
                       {onSetCityPairStart && (
                         <button
@@ -4654,6 +4825,9 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                               {track.id === 'yacht-current' && (
                                 <Anchor className="w-3.5 h-3.5 text-teal-300 shrink-0" />
                               )}
+                              {track.id === 'river-current' && (
+                                <Waves className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                              )}
                               {track.id === 'iss-orbit' && (
                                 <Orbit className="w-3.5 h-3.5 text-sky-300 shrink-0" />
                               )}
@@ -4712,6 +4886,12 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                         ['north-america-circle', 'North America', 'continent-circle'],
                         ['south-america-circle', 'South America', 'continent-circle'],
                         ['greenland-circle', 'Greenland Loop', 'continent-circle'],
+                        ['river-nile', 'Nile River (Africa 6,650km)', 'river-current'],
+                        ['river-amazon', 'Amazon River (S. America 6,400km)', 'river-current'],
+                        ['river-yangtze', 'Yangtze River (Asia 6,300km)', 'river-current'],
+                        ['river-mississippi', 'Mississippi–Missouri (N. America)', 'river-current'],
+                        ['river-volga', 'Volga River (Europe 3,530km)', 'river-current'],
+                        ['river-murray-darling', 'Murray–Darling (Australia)', 'river-current'],
                       ] as Array<[string, string, RaceTrackId]>
                     ).map(([routeId, label, trackKind]) => {
                       const activeQuick =
@@ -4737,13 +4917,15 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                           className={`px-2 py-1 rounded-lg border text-[10.5px] font-semibold cursor-pointer transition-colors ${
                             activeQuick
                               ? 'bg-emerald-500 text-slate-950 border-emerald-300'
-                              : trackKind === 'emergency-flights'
-                                ? 'bg-sky-950/75 border-sky-400/60 text-sky-200 hover:border-sky-300'
-                                : trackKind === 'eclipse-chase'
-                                  ? 'bg-purple-950/70 border-purple-500/60 text-purple-200 hover:border-purple-300'
-                                  : trackKind === 'analemma-africa'
-                                    ? 'bg-amber-950/60 border-amber-500/60 text-amber-200 hover:border-amber-300'
-                                    : 'bg-slate-900/85 border-slate-600/70 text-emerald-200 hover:border-emerald-400'
+                              : trackKind === 'river-current'
+                                ? 'bg-cyan-950/75 border-cyan-400/60 text-cyan-200 hover:border-cyan-300'
+                                : trackKind === 'emergency-flights'
+                                  ? 'bg-sky-950/75 border-sky-400/60 text-sky-200 hover:border-sky-300'
+                                  : trackKind === 'eclipse-chase'
+                                    ? 'bg-purple-950/70 border-purple-500/60 text-purple-200 hover:border-purple-300'
+                                    : trackKind === 'analemma-africa'
+                                      ? 'bg-amber-950/60 border-amber-500/60 text-amber-200 hover:border-amber-300'
+                                      : 'bg-slate-900/85 border-slate-600/70 text-emerald-200 hover:border-emerald-400'
                           }`}
                         >
                           {label}

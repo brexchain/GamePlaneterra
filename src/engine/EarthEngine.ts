@@ -50,10 +50,12 @@ import {
   SphereControlMode,
   SubseaCableSnapshot,
   TerrainMode,
+  VisionDomeStationId,
   WasdTarget,
 } from '../types/earth';
 import { createFreeFlightSystem, FreeFlightSystem } from './freeFlightSystem';
 import { createGeoOverlay3D, GeoOverlay3D } from './geoOverlay3D';
+import { createTimeZonesOverlay, TimeZonesOverlay } from './timeZonesOverlay';
 import { fetchNasaLidarTileScan } from './nasaLidarScan';
 import { LOCAL_STAGE_SPAN, LocalGroundStage } from './localStage';
 import {
@@ -102,7 +104,10 @@ import {
   phaseName,
   PLANE_W,
   planeXYToLonLat,
+  PUNTA_ARENAS_LAT,
+  PUNTA_ARENAS_LON,
   RAD_DEG,
+  findStationSolarEvents,
   sliderValueToAgl,
   sphDir,
   SUN_DIST,
@@ -680,12 +685,16 @@ export class EarthEngine {
   private celestialPivot: THREE.Group;
 
   private trackG: THREE.Group;
+  private anaTropicRings: THREE.Line[] = [];
   private anaL: THREE.Line;
   private anaG: THREE.Line;
   private anaGDots: THREE.Points;
   private anaKeyNodes: THREE.Points;
   private anaSunHotspot: THREE.Sprite;
   private anaSunHotspotRing: THREE.Line;
+  private anaGlobeSun: THREE.Mesh;
+  private anaGlobeSunGlow: THREE.Sprite;
+  private anaGlobeRay: THREE.Line;
   private anaKeyMeta: Array<{
     kind: 'cancer' | 'equinox' | 'capricorn';
     label: string;
@@ -776,6 +785,7 @@ export class EarthEngine {
   private virtualRaceBoost = false;
   private freeFlightSystem: FreeFlightSystem;
   private geoOverlay3D: GeoOverlay3D | null = null;
+  private timeZonesOverlay: TimeZonesOverlay;
   private minimapHasDem = false;
   private onSelectGeoInfo: ((info: GeoInfoCardData) => void) | null = null;
   private virtualFlightSteer = 0;
@@ -870,8 +880,9 @@ export class EarthEngine {
   private issYaw = 0;
   private issPitch = -0.82;
 
-  // Dec 14 Union Glacier TFE Anniversary 3D visualizer (camp sundial, sightlines, rim-star guide)
+  // Dec 14 Union Glacier TFE & Atmospheric Vision Dome visualizer (Union Glacier / Punta Arenas / Observer)
   private tfeUnionMode = false;
+  private tfeStationId: VisionDomeStationId = 'unionGlacier';
   private stripDaylightForStars = false;
   private tfeGroup: THREE.Group;
   private tfeCampPivot: THREE.Group;
@@ -882,6 +893,7 @@ export class EarthEngine {
   private tfeObsOrb: THREE.Group;
   private tfeFlatBeam: THREE.Line;
   private tfeCuspBeam: THREE.Line;
+  private tfeSunToDomeRay: THREE.Line;
   private tfeShadowBeam: THREE.Line;
   private tfeFlatShadowBeam: THREE.Line;
   private tfeSecondSunShadowBeam: THREE.Line;
@@ -892,11 +904,19 @@ export class EarthEngine {
   private tfeBendArc: THREE.Line;
   private tfeRimStarRing: THREE.Line;
   private tfeVisionDomeGroup: THREE.Group;
+  private tfeSunriseMarker: THREE.Group;
+  private tfeSunsetMarker: THREE.Group;
   private tfeNorthEl: HTMLDivElement;
   private tfeSouthEl: HTMLDivElement;
+  private tfeEastEl: HTMLDivElement;
+  private tfeWestEl: HTMLDivElement;
   private tfeObsLabelEl: HTMLDivElement;
   private tfeFlatLabelEl: HTMLDivElement;
-  private tfeLastRingLat = 999;
+  private tfeLastRingKey = '';
+  private tfeRingSunriseAz: number | null = null;
+  private tfeRingSunsetAz: number | null = null;
+  private tfeRingSunriseUtcMs: number | null = null;
+  private tfeRingSunsetUtcMs: number | null = null;
   private tfeShadowCacheKey = '';
   private _tfeM4 = new THREE.Matrix4();
 
@@ -976,10 +996,10 @@ export class EarthEngine {
   private goal: CameraGoal | null = null;
   private ride: RideSpeedMode = null;
   private simT = Date.now();
-  private speed = 1;
-  private speedMag = 1;
+  private speed = 3600;
+  private speedMag = 3600;
   private timeDir: 1 | -1 = 1;
-  private speedValue = '1';
+  private speedValue = '3600';
   private anaMode = false;
   private moonAnaMode = false;
   private anaAcc = 0;
@@ -988,7 +1008,7 @@ export class EarthEngine {
   private analemmaEarthSpinAuto = false;
   private lastLockCamAzDeg = 0;
   private wireframeColor = DEFAULT_WIREFRAME_COLOR;
-  private activePresetLabel = 'Live Sky · Sun at Current Time';
+  private activePresetLabel = 'Live Sky · 1h/s Default';
   private activeEclipseId: string | null = null;
 
   private obs = { u: 0.5, v: 0.5, ground: 0, agl: 0, bonus: 0, alt: 0 };
@@ -1023,6 +1043,8 @@ export class EarthEngine {
     sunTrack: true,
     tropicLabels: true,
     moonTrack: false,
+    radialTimeZones: false,
+    actualTimeZones: false,
     constellations: false,
     wanderingStars: true,
     coffeeCup: false,
@@ -1030,6 +1052,7 @@ export class EarthEngine {
     kobayashiOuter: true,
     polarEclipseBeam: false,
     antarcticaPins: true,
+    visionDome: false,
     altitudeSlice: true,
     faceted: false,
     wireframe: true,
@@ -1471,13 +1494,14 @@ export class EarthEngine {
       const l = mkLine(129, col);
       this.setRing(l, ((90 - lat) / 180) * DISK_RAD, HSUN);
       (l.material as THREE.LineBasicMaterial).opacity = 0.35;
+      this.anaTropicRings.push(l);
       this.trackG.add(l);
     }
     this.anaL = mkLine(366, 0xffee88);
     this.anaG = mkLine(366, 0xfbbf24);
     (this.anaG.material as THREE.LineBasicMaterial).depthTest = false;
-    (this.anaL.material as THREE.LineBasicMaterial).opacity = 0.88;
-    (this.anaG.material as THREE.LineBasicMaterial).opacity = 0.78;
+    (this.anaL.material as THREE.LineBasicMaterial).opacity = 0.92;
+    (this.anaG.material as THREE.LineBasicMaterial).opacity = 0.82;
 
     const sunDotGeo = new THREE.BufferGeometry();
     sunDotGeo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(53 * 3), 3));
@@ -1550,14 +1574,51 @@ export class EarthEngine {
     );
     this.anaSunHotspotRing.frustumCulled = false;
 
+    // Globe Analemma Showcase sun beacon + subsolar ray connecting Figure-8 sky loop to Globe surface
+    this.anaGlobeSun = new THREE.Mesh(
+      new THREE.SphereGeometry(11, 20, 14),
+      new THREE.MeshBasicMaterial({ color: 0xfef08a })
+    );
+    this.anaGlobeSun.visible = false;
+    this.anaGlobeSunGlow = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: createGlowTexture('rgba(253,224,71,1)'),
+        blending: THREE.AdditiveBlending,
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+      })
+    );
+    this.anaGlobeSunGlow.scale.set(56, 56, 1);
+    this.anaGlobeSun.add(this.anaGlobeSunGlow);
+
+    const rayGeo = new THREE.BufferGeometry();
+    rayGeo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(6), 3));
+    this.anaGlobeRay = new THREE.Line(
+      rayGeo,
+      new THREE.LineBasicMaterial({
+        color: 0xfde047,
+        transparent: true,
+        opacity: 0.72,
+        depthWrite: false,
+      })
+    );
+    this.anaGlobeRay.visible = false;
+    this.anaGlobeRay.frustumCulled = false;
+
     this.trackG.add(
       this.anaL,
       this.anaG,
       this.anaGDots,
       this.anaKeyNodes,
       this.anaSunHotspot,
-      this.anaSunHotspotRing
+      this.anaSunHotspotRing,
+      this.anaGlobeSun,
+      this.anaGlobeRay
     );
+
+    this.timeZonesOverlay = createTimeZonesOverlay(this.labelLayer);
+    this.disk.add(this.timeZonesOverlay.group);
 
     const makeAnaEl = (col: string) => {
       const el = document.createElement('div');
@@ -2281,8 +2342,8 @@ export class EarthEngine {
     this.tfeObsOrb.add(obsCore, obsReticleInner, obsReticleOuter);
 
     this.tfeVisionDomeGroup = new THREE.Group();
-    const visionHorizonPts = new Float32Array(65 * 3);
     const visionDomeRadius = 112;
+    const visionHorizonPts = new Float32Array(65 * 3);
     for (let i = 0; i <= 64; i++) {
       const th = (i / 64) * Math.PI * 2;
       visionHorizonPts[i * 3] = Math.cos(th) * visionDomeRadius;
@@ -2293,11 +2354,57 @@ export class EarthEngine {
     vhGeo.setAttribute('position', new THREE.BufferAttribute(visionHorizonPts, 3));
     const vhLine = new THREE.Line(
       vhGeo,
-      new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.45 })
+      new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.72 })
     );
     vhLine.frustumCulled = false;
     this.tfeVisionDomeGroup.add(vhLine);
 
+    // Translucent hemispherical Atmospheric Vision Dome shell (scaled cleanly by tfeVisionDomeGroup.scale.y)
+    const domeShellGeo = new THREE.SphereGeometry(
+      visionDomeRadius,
+      40,
+      20,
+      0,
+      Math.PI * 2,
+      0,
+      Math.PI * 0.5
+    );
+    const domeShellMesh = new THREE.Mesh(
+      domeShellGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.08,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+    );
+    domeShellMesh.frustumCulled = false;
+    this.tfeVisionDomeGroup.add(domeShellMesh);
+
+    // 30° and 60° altitude rings on the Vision Dome shell
+    for (const elevDeg of [30, 60]) {
+      const elevRad = elevDeg * RAD_DEG;
+      const rRing = Math.cos(elevRad) * visionDomeRadius;
+      const yRing = Math.sin(elevRad) * visionDomeRadius;
+      const ringPts = new Float32Array(65 * 3);
+      for (let i = 0; i <= 64; i++) {
+        const th = (i / 64) * Math.PI * 2;
+        ringPts[i * 3] = Math.cos(th) * rRing;
+        ringPts[i * 3 + 1] = yRing;
+        ringPts[i * 3 + 2] = Math.sin(th) * rRing;
+      }
+      const rGeo = new THREE.BufferGeometry();
+      rGeo.setAttribute('position', new THREE.BufferAttribute(ringPts, 3));
+      const rLine = new THREE.Line(
+        rGeo,
+        new THREE.LineBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.22 })
+      );
+      rLine.frustumCulled = false;
+      this.tfeVisionDomeGroup.add(rLine);
+    }
+
+    // Spherical N-S and E-W dome meridian arches
     for (let arch = 0; arch < 2; arch++) {
       const archPts = new Float32Array(49 * 3);
       const rotAng = arch * (Math.PI / 2);
@@ -2306,7 +2413,7 @@ export class EarthEngine {
       for (let i = 0; i <= 48; i++) {
         const ang = (i / 48) * Math.PI;
         const rLocal = Math.cos(ang) * visionDomeRadius;
-        const yLocal = Math.sin(ang) * 44;
+        const yLocal = Math.sin(ang) * visionDomeRadius;
         archPts[i * 3] = rLocal * ca;
         archPts[i * 3 + 1] = yLocal;
         archPts[i * 3 + 2] = rLocal * sa;
@@ -2315,11 +2422,52 @@ export class EarthEngine {
       archGeo.setAttribute('position', new THREE.BufferAttribute(archPts, 3));
       const archLine = new THREE.Line(
         archGeo,
-        new THREE.LineBasicMaterial({ color: 0x67e8f9, transparent: true, opacity: 0.28 })
+        new THREE.LineBasicMaterial({ color: 0x67e8f9, transparent: true, opacity: 0.34 })
       );
       archLine.frustumCulled = false;
       this.tfeVisionDomeGroup.add(archLine);
     }
+
+    // Cardinal horizon ticks (N, E, S, W) around the Vision Dome rim
+    const cardinalTickPts = new Float32Array(4 * 2 * 3);
+    for (let k = 0; k < 4; k++) {
+      const aRad = k * (Math.PI / 2);
+      const cA = Math.cos(aRad);
+      const sA = Math.sin(aRad);
+      cardinalTickPts[k * 6] = cA * (visionDomeRadius - 8);
+      cardinalTickPts[k * 6 + 1] = 0.6;
+      cardinalTickPts[k * 6 + 2] = sA * (visionDomeRadius - 8);
+      cardinalTickPts[k * 6 + 3] = cA * (visionDomeRadius + 8);
+      cardinalTickPts[k * 6 + 4] = 0.6;
+      cardinalTickPts[k * 6 + 5] = sA * (visionDomeRadius + 8);
+    }
+    const tickGeo = new THREE.BufferGeometry();
+    tickGeo.setAttribute('position', new THREE.BufferAttribute(cardinalTickPts, 3));
+    const tickLines = new THREE.LineSegments(
+      tickGeo,
+      new THREE.LineBasicMaterial({ color: 0xbae6fd, transparent: true, opacity: 0.78 })
+    );
+    tickLines.frustumCulled = false;
+    this.tfeVisionDomeGroup.add(tickLines);
+
+    // Horizon piercing markers for exact Sunrise (amber) & Sunset (coral-rose) on the dome rim
+    const mkPiercingMarker = (coreHex: number, ringHex: number) => {
+      const grp = new THREE.Group();
+      const core = new THREE.Mesh(
+        new THREE.SphereGeometry(2.8, 14, 10),
+        new THREE.MeshBasicMaterial({ color: coreHex, transparent: true, opacity: 0.95 })
+      );
+      const halo = new THREE.Mesh(
+        new THREE.TorusGeometry(4.8, 0.42, 8, 28),
+        new THREE.MeshBasicMaterial({ color: ringHex, transparent: true, opacity: 0.85 })
+      );
+      halo.rotation.x = Math.PI / 2;
+      grp.add(core, halo);
+      grp.visible = false;
+      return grp;
+    };
+    this.tfeSunriseMarker = mkPiercingMarker(0xfbbf24, 0xfef08a);
+    this.tfeSunsetMarker = mkPiercingMarker(0xfb7185, 0xfda4af);
 
     this.tfeCampPivot.add(
       this.tfeDialRing,
@@ -2335,13 +2483,17 @@ export class EarthEngine {
       this.tfePoleGroup,
       this.tfeBendArc,
       this.tfeObsOrb,
-      this.tfeVisionDomeGroup
+      this.tfeVisionDomeGroup,
+      this.tfeSunriseMarker,
+      this.tfeSunsetMarker
     );
 
     this.tfeFlatBeam = mkLine(2, 0xf59e0b);
     (this.tfeFlatBeam.material as THREE.LineBasicMaterial).opacity = 0.88;
     this.tfeCuspBeam = mkLine(2, 0xfde047);
     (this.tfeCuspBeam.material as THREE.LineBasicMaterial).opacity = 0.68;
+    this.tfeSunToDomeRay = mkLine(2, 0x38bdf8);
+    (this.tfeSunToDomeRay.material as THREE.LineBasicMaterial).opacity = 0.62;
 
     const rimPts = new Float32Array(129 * 3);
     for (let i = 0; i <= 128; i++) {
@@ -2358,7 +2510,7 @@ export class EarthEngine {
     );
     this.tfeRimStarRing.frustumCulled = false;
 
-    this.tfeGroup.add(this.tfeFlatBeam, this.tfeCuspBeam, this.tfeRimStarRing);
+    this.tfeGroup.add(this.tfeFlatBeam, this.tfeCuspBeam, this.tfeSunToDomeRay, this.tfeRimStarRing);
     this.disk.add(this.tfeGroup);
 
     const mkTfeLabel = (text: string, color: string, border: string) => {
@@ -2376,6 +2528,8 @@ export class EarthEngine {
     };
     this.tfeNorthEl = mkTfeLabel('N · Pole', '#e2e8f0', 'rgba(148,163,184,0.45)');
     this.tfeSouthEl = mkTfeLabel('S · 180° Rim', '#fda4af', 'rgba(244,63,94,0.5)');
+    this.tfeEastEl = mkTfeLabel('🌅 Sunrise', '#fde68a', 'rgba(251,191,36,0.65)');
+    this.tfeWestEl = mkTfeLabel('🌇 Sunset', '#fecdd3', 'rgba(251,113,133,0.65)');
     this.tfeObsLabelEl = mkTfeLabel('◎ 360° Observed Sun', '#67e8f9', 'rgba(34,211,238,0.65)');
     this.tfeFlatLabelEl = mkTfeLabel('⟶ Straight Flat-Disk Ray', '#fcd34d', 'rgba(245,158,11,0.6)');
 
@@ -2498,47 +2652,47 @@ export class EarthEngine {
   }
 
   private initKobayashiPins() {
-    const stalkGeo = new THREE.CylinderGeometry(1.4, 2.0, 22, 10);
-    stalkGeo.translate(0, 11, 0);
-    const beaconGeo = new THREE.OctahedronGeometry(5.8, 0);
-    const ringGeo = new THREE.RingGeometry(8.5, 13.5, 24);
+    const stalkGeo = new THREE.CylinderGeometry(0.65, 1.0, 9.5, 8);
+    stalkGeo.translate(0, 4.75, 0);
+    const beaconGeo = new THREE.OctahedronGeometry(2.6, 0);
+    const ringGeo = new THREE.RingGeometry(4.5, 6.8, 20);
     ringGeo.rotateX(-Math.PI / 2);
 
     for (const land of KOBAYASHI_OUTER_LANDS) {
       const holder = new THREE.Group();
-      const colorHex = new THREE.Color(land.accentHex);
+      const pinColorHex = new THREE.Color(0xd4a853);
 
       const stalk = new THREE.Mesh(
         stalkGeo,
         new THREE.MeshBasicMaterial({
-          color: colorHex,
+          color: 0x1e293b,
           transparent: true,
-          opacity: 0.85,
+          opacity: 0.78,
         })
       );
       const beacon = new THREE.Mesh(
         beaconGeo,
-        new THREE.MeshBasicMaterial({ color: colorHex })
+        new THREE.MeshBasicMaterial({ color: pinColorHex })
       );
-      beacon.position.y = 25;
+      beacon.position.y = 11.0;
 
       const ring = new THREE.Mesh(
         ringGeo,
         new THREE.MeshBasicMaterial({
-          color: colorHex,
+          color: pinColorHex,
           transparent: true,
-          opacity: 0.72,
+          opacity: 0.48,
           side: THREE.DoubleSide,
           depthWrite: false,
         })
       );
-      ring.position.y = 1.6;
+      ring.position.y = 1.2;
 
       holder.add(stalk, beacon, ring);
       const peak = this.kobayashiSystem.landPeaks.get(land.id);
       const pos = new THREE.Vector3(
         peak ? peak.x : land.wx,
-        peak ? Math.max(8, peak.y) : land.peakHeight * 0.65,
+        peak ? Math.max(6, peak.y) : land.peakHeight * 0.65,
         peak ? peak.z : land.wz
       );
       holder.position.copy(pos);
@@ -2547,9 +2701,9 @@ export class EarthEngine {
       const el = document.createElement('div');
       el.className = 'map-label';
       el.textContent = `${String(land.id).padStart(2, '0')} · ${land.name}`;
-      el.style.borderColor = land.accentHex;
-      el.style.color = '#f8fafc';
-      el.style.background = 'rgba(5, 11, 24, 0.88)';
+      el.style.borderColor = '#d4a853';
+      el.style.color = '#fef3c7';
+      el.style.background = 'rgba(15, 13, 10, 0.88)';
       el.style.fontSize = '9.5px';
       el.style.fontWeight = '600';
       el.style.padding = '2px 6px';
@@ -2848,18 +3002,19 @@ export class EarthEngine {
         if (moveDist > 5) return; // Allow smooth right-drag map panning without opening menu
       }
       const raceRunning = this.raceSystem.isActive() && !this.raceSystem.isPaused();
-      if (this.eyeView || this.localGroundState.active || raceRunning) return;
+      if (raceRunning) return;
       const hit = this.raycastTerrain(e.clientX, e.clientY);
+      const fallbackObs = this.obsGeo();
       this.callbacks.onContextMenu({
         open: true,
         x: e.clientX,
         y: e.clientY,
         hitValid: Boolean(hit),
-        lat: hit?.lat ?? 0,
-        lon: hit?.lon ?? 0,
-        alt: hit?.alt ?? 0,
-        u: hit?.u ?? this.obs.u,
-        v: hit?.v ?? this.obs.v,
+        lat: hit ? hit.lat : (this.eyeView || this.localGroundState.active ? fallbackObs.lat : 0),
+        lon: hit ? hit.lon : (this.eyeView || this.localGroundState.active ? fallbackObs.lon : 0),
+        alt: hit ? hit.alt : (this.eyeView || this.localGroundState.active ? this.obs.ground : 0),
+        u: hit ? hit.u : this.obs.u,
+        v: hit ? hit.v : this.obs.v,
       });
     };
 
@@ -3468,6 +3623,9 @@ export class EarthEngine {
 
   private async bootstrap() {
     try {
+      // Pre-warm IndexedDB global DEM lookup immediately so it runs concurrently with WebGL setup & first paint.
+      const demCachePromise = loadGlobalDemCache();
+
       // 1) Immediately show an interactive 3D world (Sun, Moon, Stars, Kobayashi Ring,
       //    Antarctica pins, camera controls & Steuerungskreis) before waiting on network or IndexedDB.
       this.layers.weatherClouds = false;
@@ -3475,10 +3633,10 @@ export class EarthEngine {
       this.setMode('terrain');
       this.setExaggeration(101);
       this.simT = Date.now();
-      this.speed = 1;
-      this.speedMag = 1;
+      this.speed = 3600;
+      this.speedMag = 3600;
       this.timeDir = 1;
-      this.speedValue = '1';
+      this.speedValue = '3600';
       this.anaMode = false;
       this.moonAnaMode = false;
       this.layers.sunTrack = true;
@@ -3543,14 +3701,18 @@ export class EarthEngine {
       this.emitSnapshot();
       this.startLoop();
 
-      // Yield a paint frame before hitting IndexedDB / network
+      // Yield a paint frame before finishing DEM load & building vector overlays
       await new Promise<void>((res) => requestAnimationFrame(() => res()));
       if (this.disposed) return;
 
+      // Kick off DEM cache/tile loading BEFORE constructing TopoJSON borders & river tubes
+      // so any network tile requests run in parallel with JS vector overlay creation.
+      const mercPromise = this.fetchMerc(demCachePromise);
+
       // Mount standard 3D geography overlay (borders, animated AC/DC river dots,
-      // compact country-colored city cones & small mountain triangles) right after first paint
+      // compact country-colored city cones & small mountain triangles); buildTerrain() below
+      // will drape heights onto the full DEM in a single pass.
       const geoOverlay = this.ensureGeoOverlay3D();
-      geoOverlay.refreshTerrainHeights((lon, lat) => this.hAt(lon, lat), this.uniforms.uHS.value);
       geoOverlay.setOptions({
         showBorders: true,
         showRivers: true,
@@ -3562,13 +3724,8 @@ export class EarthEngine {
       geoOverlay.setDetailTier('regional');
       geoOverlay.setVisible(this.gm < 0.05 && !this.isUnderside(this.flipDeg));
 
-      // 2) Load global DEM (cached IndexedDB first, or stream tiles non-blockingly)
-      const failedTiles = await this.fetchMerc();
-      if (this.disposed) return;
-
-      this.loadingText = 'Refining 3D terrain…';
-      this.emitSnapshot();
-      await new Promise<void>((res) => requestAnimationFrame(() => res()));
+      // 2) Finish global DEM (cached IndexedDB first, or streamed & decoded tiles)
+      const failedTiles = await mercPromise;
       if (this.disposed) return;
 
       const isMobile = (window.innerWidth || 1280) < 768;
@@ -3597,8 +3754,8 @@ export class EarthEngine {
     }
   }
 
-  private async fetchMerc(): Promise<number> {
-    const cached = await loadGlobalDemCache();
+  private async fetchMerc(demCachePromise?: Promise<Awaited<ReturnType<typeof loadGlobalDemCache>>>): Promise<number> {
+    const cached = await (demCachePromise ?? loadGlobalDemCache());
     if (this.disposed) return 0;
     if (cached && cached.merc.length === MERC_W * MERC_W) {
       this.merc = cached.merc;
@@ -3607,9 +3764,14 @@ export class EarthEngine {
       return 0;
     }
 
-    const cv = document.createElement('canvas');
-    cv.width = cv.height = MERC_W;
-    const cx = cv.getContext('2d')!;
+    // Small 256x256 tile decoder canvas avoids allocating & reading back a 16.8 MB 2048x2048 canvas
+    // and spreads pixel decoding incrementally as each tile finishes downloading.
+    const tileCv = document.createElement('canvas');
+    tileCv.width = 256;
+    tileCv.height = 256;
+    const tileCx = tileCv.getContext('2d', { willReadFrequently: true })!;
+    const out = new Float32Array(MERC_W * MERC_W);
+
     const hosts = [
       'https://s3.amazonaws.com/elevation-tiles-prod',
       'https://elevation-tiles-prod.s3.amazonaws.com',
@@ -3635,9 +3797,10 @@ export class EarthEngine {
       for (let a = 0; a < 2; a++) {
         if (this.disposed) return;
         const controller = new AbortController();
-        const timer = window.setTimeout(() => controller.abort(), 6000);
+        const timer = window.setTimeout(() => controller.abort(), 3500);
         try {
-          const r = await fetch(`${hosts[a % 2]}/terrarium/${TILE_Z}/${x}/${y}.png`, {
+          const host = hosts[(x + y + a) % hosts.length];
+          const r = await fetch(`${host}/terrarium/${TILE_Z}/${x}/${y}.png`, {
             mode: 'cors',
             signal: controller.signal,
           });
@@ -3646,12 +3809,25 @@ export class EarthEngine {
             colorSpaceConversion: 'none',
             premultiplyAlpha: 'none',
           });
-          if (this.disposed) {
+          try {
+            if (this.disposed) return;
+            tileCx.clearRect(0, 0, 256, 256);
+            tileCx.drawImage(bmp, 0, 0, 256, 256);
+            const px = tileCx.getImageData(0, 0, 256, 256).data;
+            const baseX = x * 256;
+            const baseY = y * 256;
+            for (let row = 0; row < 256; row++) {
+              const outRowOff = (baseY + row) * MERC_W + baseX;
+              const pxRowOff = row * 1024;
+              for (let col = 0; col < 256; col++) {
+                const p = pxRowOff + col * 4;
+                out[outRowOff + col] =
+                  px[p + 3] === 0 ? 0 : px[p] * 256 + px[p + 1] + px[p + 2] / 256 - 32768;
+              }
+            }
+          } finally {
             bmp.close();
-            return;
           }
-          cx.drawImage(bmp, x * 256, y * 256);
-          bmp.close();
           done++;
           const nowMs = performance.now();
           if (done === totalTiles || nowMs - lastProgressEmitMs >= 260) {
@@ -3662,13 +3838,13 @@ export class EarthEngine {
           return;
         } catch {
           if (a === 0) {
-            await new Promise((res) => setTimeout(res, 220));
+            await new Promise((res) => setTimeout(res, 120));
           }
         } finally {
           window.clearTimeout(timer);
         }
       }
-      // Graceful per-tile sea-level fallback so one flaky tile never locks the app
+      // Graceful per-tile sea-level fallback (Float32Array starts zero-initialized)
       failedTiles++;
       done++;
       const nowMs = performance.now();
@@ -3680,7 +3856,7 @@ export class EarthEngine {
     };
 
     const isMobile = (window.innerWidth || 1280) < 768;
-    const concurrency = isMobile ? 6 : 10;
+    const concurrency = isMobile ? 10 : 16;
     await Promise.all(
       Array.from({ length: concurrency }, async () => {
         let t: [number, number] | undefined;
@@ -3692,18 +3868,6 @@ export class EarthEngine {
     );
     if (this.disposed) return failedTiles;
 
-    this.loadingText = 'Decoding elevation…';
-    this.emitSnapshot();
-    await new Promise<void>((res) => requestAnimationFrame(() => res()));
-    if (this.disposed) return failedTiles;
-
-    const px = cx.getImageData(0, 0, MERC_W, MERC_W).data;
-    const out = new Float32Array(MERC_W * MERC_W);
-    for (let i = 0; i < out.length; i++) {
-      // Unfilled canvas pixels (failed tile fallback) default to sea level (0m)
-      const alpha = px[i * 4 + 3];
-      out[i] = alpha === 0 ? 0 : px[i * 4] * 256 + px[i * 4 + 1] + px[i * 4 + 2] / 256 - 32768;
-    }
     this.merc = out;
 
     const polarAvg = (lat: number) => {
@@ -3862,26 +4026,9 @@ export class EarthEngine {
     return { lat: 90 - 180 * r, lon: Math.atan2(x, -y) / RAD_DEG };
   }
 
-  public buildTerrain(detail: number, allowLowDetail = false) {
-    const safeDetail = allowLowDetail ? Math.max(64, detail) : Math.max(512, detail);
-    this.buildHeights(safeDetail);
-    if (this.mesh && this.wire) {
-      this.disk.remove(this.mesh, this.wire);
-      this.mesh.geometry.dispose();
-      this.wire.geometry.dispose();
-      this.heightTex?.dispose();
-    }
-    this.heightTex = new THREE.DataTexture(this.H, this.N, this.N, THREE.RedFormat, THREE.FloatType);
-    this.heightTex.minFilter = this.heightTex.magFilter = THREE.NearestFilter;
-    this.heightTex.needsUpdate = true;
-
-    this.uniforms.uTex.value = this.heightTex;
-    this.uniforms.uN.value = this.N;
-    this.uniforms.uCell.value = PLANE_W / this.N;
-
-    const geo = new THREE.PlaneGeometry(PLANE_W, PLANE_W, this.N - 1, this.N - 1);
-
-    // Build disk-clipped wireframe index buffer using direct TypedArray access
+  private ensureWireframeMesh() {
+    if (this.wire || !this.mesh) return;
+    const geo = this.mesh.geometry;
     const srcPos = geo.attributes.position as THREE.BufferAttribute;
     const srcPosArr = srcPos.array as Float32Array;
     const vertCount = srcPos.count;
@@ -3913,14 +4060,45 @@ export class EarthEngine {
     wireGeo.setAttribute('uv', geo.attributes.uv);
     wireGeo.setIndex(new THREE.BufferAttribute(wireIdx.subarray(0, wi), 1));
 
-    this.mesh = new THREE.Mesh(geo, this.terrainMat);
     this.wire = new THREE.Mesh(wireGeo, this.wireMat);
-    for (const m of [this.mesh, this.wire]) {
-      m.rotation.x = -Math.PI / 2;
-      m.frustumCulled = false;
-      this.disk.add(m);
-    }
+    this.wire.rotation.x = -Math.PI / 2;
+    this.wire.frustumCulled = false;
     this.wire.visible = this.layers.wireframe;
+    this.disk.add(this.wire);
+  }
+
+  public buildTerrain(detail: number, allowLowDetail = false) {
+    const safeDetail = allowLowDetail ? Math.max(64, detail) : Math.max(512, detail);
+    this.buildHeights(safeDetail);
+    if (this.mesh) {
+      this.disk.remove(this.mesh);
+      this.mesh.geometry.dispose();
+      this.mesh = null;
+    }
+    if (this.wire) {
+      this.disk.remove(this.wire);
+      this.wire.geometry.dispose();
+      this.wire = null;
+    }
+    this.heightTex?.dispose();
+    this.heightTex = new THREE.DataTexture(this.H, this.N, this.N, THREE.RedFormat, THREE.FloatType);
+    this.heightTex.minFilter = this.heightTex.magFilter = THREE.NearestFilter;
+    this.heightTex.needsUpdate = true;
+
+    this.uniforms.uTex.value = this.heightTex;
+    this.uniforms.uN.value = this.N;
+    this.uniforms.uCell.value = PLANE_W / this.N;
+
+    const geo = new THREE.PlaneGeometry(PLANE_W, PLANE_W, this.N - 1, this.N - 1);
+    this.mesh = new THREE.Mesh(geo, this.terrainMat);
+    this.mesh.rotation.x = -Math.PI / 2;
+    this.mesh.frustumCulled = false;
+    this.disk.add(this.mesh);
+
+    // Only construct the dense disk-clipped wireframe buffer when wireframe is actually active
+    if (this.layers.wireframe) {
+      this.ensureWireframeMesh();
+    }
     if (!this.minimapCanvas || (!this.minimapHasDem && Boolean(this.merc))) {
       this.buildMinimapCanvas();
       this.minimapHasDem = Boolean(this.merc);
@@ -7190,7 +7368,10 @@ export class EarthEngine {
     if (key === 'dayNight') this.uniforms.uDN.value = value ? 1 : 0;
     if (key === 'terminatorLine') this.uniforms.uTermLine.value = value ? 1 : 0;
     if (key === 'faceted') this.uniforms.uFacet.value = value ? 1 : 0;
-    if (key === 'wireframe' && this.wire) this.wire.visible = Boolean(value);
+    if (key === 'wireframe') {
+      if (value && !this.wire) this.ensureWireframeMesh();
+      if (this.wire) this.wire.visible = Boolean(value);
+    }
     if (key === 'seasonalSnow') this.uniforms.uSnow.value = value ? 1 : 0;
     if (key === 'flatOceans') {
       this.prevFlatOceansBeforeYacht = null;
@@ -7243,6 +7424,12 @@ export class EarthEngine {
     }
     if (key === 'historyMap') {
       this.syncHistoryOverlay();
+    }
+    if (key === 'radialTimeZones' || key === 'actualTimeZones') {
+      this.timeZonesOverlay.setVisible(this.layers.radialTimeZones, this.layers.actualTimeZones);
+    }
+    if (key === 'visionDome') {
+      this.tfeLastRingKey = '';
     }
     this.emitSnapshot();
   }
@@ -7994,7 +8181,6 @@ export class EarthEngine {
   public setAnalemmaForegroundLock(enabled: boolean) {
     this.analemmaForegroundLock = enabled;
     if (enabled) {
-      if (this.gTarget) this.toggleGlobe(false);
       this.animateFlipTo(0);
       this.analemmaTiltUnlocked = true;
       this.controls.enabled = true;
@@ -8008,7 +8194,6 @@ export class EarthEngine {
   }
 
   public setAnalemmaEarthSpinDeg(deg: number) {
-    if (this.gTarget) this.toggleGlobe(false);
     this.animateFlipTo(0);
     this.analemmaTiltUnlocked = true;
     this.analemmaForegroundLock = true;
@@ -8018,7 +8203,6 @@ export class EarthEngine {
 
   public setAnalemmaEarthSpinAuto(enabled: boolean) {
     if (enabled) {
-      if (this.gTarget) this.toggleGlobe(false);
       this.animateFlipTo(0);
       this.analemmaTiltUnlocked = true;
       this.analemmaForegroundLock = true;
@@ -8029,7 +8213,14 @@ export class EarthEngine {
 
   public activateAnalemmaCleanPreset(opts?: {
     target?: 'sun' | 'moon' | 'both';
-    viewPreset?: 'top' | 'oblique' | 'groundUp' | 'horizon' | 'fromEurope' | 'foregroundSpin';
+    viewPreset?:
+      | 'top'
+      | 'oblique'
+      | 'groundUp'
+      | 'horizon'
+      | 'fromEurope'
+      | 'foregroundSpin'
+      | 'globeShowcase';
     heightKey?: 'ground' | '1km' | '10km' | '50km' | '400km' | 'space';
     clearDistractions?: boolean;
   }) {
@@ -8046,7 +8237,12 @@ export class EarthEngine {
     if (this.eyeView) this.toggleEyeView(false, true);
     this.stopRide();
     this.animateFlipTo(0);
-    if (this.gTarget) this.toggleGlobe(false);
+    const vp = opts?.viewPreset;
+    if (vp === 'globeShowcase') {
+      if (!this.gTarget) this.toggleGlobe(true);
+    } else if (vp !== 'foregroundSpin' && this.gTarget) {
+      this.toggleGlobe(false);
+    }
 
     if (opts?.clearDistractions !== false) {
       this.setMagnetismEnabled(false);
@@ -8089,6 +8285,7 @@ export class EarthEngine {
     }
 
     this.layers.sunMoon = true;
+    this.layers.tropicLabels = true;
     this.analemmaTiltUnlocked = true;
     this.controls.enabled = true;
 
@@ -8103,8 +8300,34 @@ export class EarthEngine {
           ? 'Moon Analemma (24h50m)'
           : 'Sun Analemma';
 
-    const vp = opts?.viewPreset;
     const hk = opts?.heightKey;
+
+    if (vp === 'globeShowcase') {
+      this.layers.sunTrack = true;
+      this.layers.moonTrack = false;
+      this.layers.dayNight = true;
+      this.uniforms.uDN.value = 1;
+      this.anaMode = true;
+      this.moonAnaMode = false;
+      this.speed = 0;
+      this.speedValue = 'ana';
+      this.analemmaForegroundLock = true;
+      this.analemmaEarthSpinAuto = true;
+      this.lastAnaKey = '';
+      const aNow = astro(this.simT);
+      const rGlobe = DISK_RAD / Math.PI;
+      const bodyDir = sphDir(0, aNow.sLon, new THREE.Vector3());
+      const camPos = new THREE.Vector3(bodyDir.x * 920, rGlobe + 245, bodyDir.z * 920);
+      this.lastLockCamAzDeg = Math.atan2(camPos.x, camPos.z) / RAD_DEG;
+      this.goal = {
+        pos: camPos,
+        tgt: new THREE.Vector3(0, rGlobe + 16, 0),
+        n: 0,
+      };
+      this.activePresetLabel = 'Globe Analemma Showcase · Sun Locked · Earth Rotating';
+      this.emitSnapshot();
+      return;
+    }
 
     if (vp === 'fromEurope') {
       this.analemmaForegroundLock = false;
@@ -8134,14 +8357,23 @@ export class EarthEngine {
     if (vp === 'foregroundSpin') {
       this.analemmaForegroundLock = true;
       this.analemmaEarthSpinAuto = true;
-      const camAzRad = Math.atan2(bodyPt.x, bodyPt.z);
-      this.lastLockCamAzDeg = camAzRad / RAD_DEG;
-      this.goal = {
-        pos: bodyOut.clone().multiplyScalar(1260).add(new THREE.Vector3(0, 540, 0)),
-        tgt: bodyOut.clone().multiplyScalar(180).add(new THREE.Vector3(0, bodyHeight * 0.48, 0)),
-        n: 0,
-      };
-      this.activePresetLabel = `${labelPrefix} · Earth Spins Beneath ⟳`;
+      if (this.gTarget) {
+        const rGlobe = DISK_RAD / Math.PI;
+        const bodyDir = sphDir(0, bodyLon, new THREE.Vector3());
+        const camPos = new THREE.Vector3(bodyDir.x * 920, rGlobe + 245, bodyDir.z * 920);
+        this.lastLockCamAzDeg = Math.atan2(camPos.x, camPos.z) / RAD_DEG;
+        this.goal = { pos: camPos, tgt: new THREE.Vector3(0, rGlobe + 16, 0), n: 0 };
+        this.activePresetLabel = `${labelPrefix} · Globe Rotating Beneath ⟳`;
+      } else {
+        const camAzRad = Math.atan2(bodyPt.x, bodyPt.z);
+        this.lastLockCamAzDeg = camAzRad / RAD_DEG;
+        this.goal = {
+          pos: bodyOut.clone().multiplyScalar(1260).add(new THREE.Vector3(0, 540, 0)),
+          tgt: bodyOut.clone().multiplyScalar(180).add(new THREE.Vector3(0, bodyHeight * 0.48, 0)),
+          n: 0,
+        };
+        this.activePresetLabel = `${labelPrefix} · Earth Spins Beneath ⟳`;
+      }
       this.emitSnapshot();
       return;
     }
@@ -9301,12 +9533,73 @@ export class EarthEngine {
     this.moonAnaMode = false;
   }
 
+  private getStationCoords(station: VisionDomeStationId): {
+    lat: number;
+    lon: number;
+    label: string;
+  } {
+    return station === 'puntaArenas'
+      ? { lat: PUNTA_ARENAS_LAT, lon: PUNTA_ARENAS_LON, label: 'Punta Arenas' }
+      : { lat: UNION_GLACIER_LAT, lon: UNION_GLACIER_LON, label: 'Union Glacier Camp' };
+  }
+
+  private frameTfeStation(
+    lat: number,
+    lon: number,
+    station: VisionDomeStationId,
+    eyeView?: boolean
+  ) {
+    if (eyeView !== undefined) {
+      if (eyeView && !this.eyeView) this.toggleEyeView(true);
+      else if (!eyeView && this.eyeView) this.toggleEyeView(false);
+    }
+    if (this.eyeView) {
+      this.obs.agl = 0;
+      this.eyeZoom = 20;
+      this.applyObserver();
+      const a0 = astro(this.simT);
+      const sa = azAlt(lat, lon, a0.sLat, a0.sLon);
+      const dv = this.skyDir(sa.az, Math.max(-6, sa.alt));
+      this.yaw = Math.atan2(-dv.x, -dv.z);
+      this.pitch = THREE.MathUtils.clamp(Math.max(-6, sa.alt) * RAD_DEG, -1.4, 1.4);
+      return;
+    }
+    const m = this.leuchtturm.group.position.clone();
+    const rLen = Math.hypot(m.x, m.z) || 1;
+    const out = new THREE.Vector3(m.x / rLen, 0, m.z / rLen);
+    const east = new THREE.Vector3(m.z / rLen, 0, -m.x / rLen);
+    if (this.gTarget) {
+      const targetDir = sphDir(lat, lon);
+      this.goal = {
+        pos:
+          station === 'puntaArenas'
+            ? targetDir.clone().multiplyScalar(540).add(new THREE.Vector3(85, -80, 95))
+            : targetDir.clone().multiplyScalar(560).add(new THREE.Vector3(90, -120, 90)),
+        tgt: targetDir.clone().multiplyScalar(280),
+        n: 0,
+      };
+    } else {
+      this.goal = {
+        pos: m.clone().addScaledVector(out, -305).addScaledVector(east, 185).add(new THREE.Vector3(0, 275, 0)),
+        tgt: m.clone().addScaledVector(out, 110).add(new THREE.Vector3(0, 22, 0)),
+        n: 0,
+      };
+    }
+  }
+
   public setTfeUnionMode(
     enabled: boolean,
-    opts?: { eyeView?: boolean; utcIso?: string }
+    opts?: {
+      eyeView?: boolean;
+      utcIso?: string;
+      station?: VisionDomeStationId;
+      phase?: 'sunrise' | 'noon' | 'sunset' | 'midnight' | 'now';
+    }
   ) {
     this.tfeUnionMode = enabled;
     if (enabled) {
+      const station = opts?.station ?? this.tfeStationId ?? 'unionGlacier';
+      this.tfeStationId = station;
       if (this.localGroundState.active) this.exitLocalGroundExplorer();
       this.stopRide();
       if (this.flightSystem.getStateSnapshot((lon, lat) => this.hAt(lon, lat)).cockpitView) {
@@ -9320,53 +9613,123 @@ export class EarthEngine {
       this.layers.sunMoon = true;
       this.layers.dayNight = true;
       this.layers.sunTrack = true;
-      this.layers.secondSunCusp = true;
+      this.layers.visionDome = true;
+      this.layers.secondSunCusp = station === 'unionGlacier';
       this.layers.kobayashiOuter = true;
       this.layers.antarcticaPins = true;
-      this.selectedAntarcticaStationId = 'union-glacier';
+      this.selectedAntarcticaStationId = station === 'unionGlacier' ? 'union-glacier' : null;
       this.uniforms.uDN.value = 1;
       this.anaMode = false;
       this.moonAnaMode = false;
-      this.simT = opts?.utcIso ? Date.parse(opts.utcIso) : TFE_EVENT_UTC_MS;
-      this.setObserver(UNION_GLACIER_LON, UNION_GLACIER_LAT, null, 'Union Glacier Camp');
-      this.activeEclipseId = null;
-      this.activePresetLabel = 'Union Glacier TFE Dec 14 Anniversary';
 
-      if (opts?.eyeView !== undefined) {
-        if (opts.eyeView && !this.eyeView) this.toggleEyeView(true);
-        else if (!opts.eyeView && this.eyeView) this.toggleEyeView(false);
-      }
-      if (this.eyeView) {
-        this.obs.agl = 0;
-        this.eyeZoom = 20;
-        this.applyObserver();
-        const a0 = astro(this.simT);
-        const sa = azAlt(UNION_GLACIER_LAT, UNION_GLACIER_LON, a0.sLat, a0.sLon);
-        const dv = this.skyDir(sa.az, sa.alt);
-        this.yaw = Math.atan2(-dv.x, -dv.z);
-        this.pitch = THREE.MathUtils.clamp(sa.alt * RAD_DEG, -1.4, 1.4);
-      } else {
-        const m = this.leuchtturm.group.position.clone();
-        const rLen = Math.hypot(m.x, m.z) || 1;
-        const out = new THREE.Vector3(m.x / rLen, 0, m.z / rLen);
-        const east = new THREE.Vector3(m.z / rLen, 0, -m.x / rLen);
-        if (this.gTarget) {
-          const targetDir = sphDir(UNION_GLACIER_LAT, UNION_GLACIER_LON);
-          this.goal = {
-            pos: targetDir.clone().multiplyScalar(560).add(new THREE.Vector3(90, -120, 90)),
-            tgt: targetDir.clone().multiplyScalar(280),
-            n: 0,
-          };
+      const coords = this.getStationCoords(station);
+      if (opts?.utcIso) {
+        this.simT = Date.parse(opts.utcIso);
+      } else if (station === 'unionGlacier' && !opts?.phase) {
+        this.simT = TFE_EVENT_UTC_MS;
+      } else if (opts?.phase && opts.phase !== 'now') {
+        const ev = findStationSolarEvents(coords.lat, coords.lon, this.simT);
+        if (opts.phase === 'sunrise') {
+          this.simT = ev.sunriseUtcMs ?? ev.solarNoonUtcMs;
+        } else if (opts.phase === 'sunset') {
+          this.simT = ev.sunsetUtcMs ?? ev.solarNoonUtcMs;
+        } else if (opts.phase === 'midnight') {
+          this.simT = ev.solarMidnightUtcMs;
         } else {
-          this.goal = {
-            pos: m.clone().addScaledVector(out, -310).addScaledVector(east, 185).add(new THREE.Vector3(0, 290, 0)),
-            tgt: m.clone().addScaledVector(out, 160).add(new THREE.Vector3(0, 24, 0)),
-            n: 0,
-          };
+          this.simT = ev.solarNoonUtcMs;
         }
       }
+
+      this.tfeLastRingKey = '';
+      this.tfeShadowCacheKey = '';
+      this.setObserver(coords.lon, coords.lat, null, coords.label);
+      this.activeEclipseId = null;
+      this.activePresetLabel =
+        station === 'puntaArenas'
+          ? 'Punta Arenas Atmospheric Vision Dome'
+          : 'Union Glacier TFE Dec 14 Anniversary';
+      this.frameTfeStation(coords.lat, coords.lon, station, opts?.eyeView);
     } else {
       this.stripDaylightForStars = false;
+    }
+    this.emitSnapshot();
+  }
+
+  public activateVisionDomeStation(
+    station: VisionDomeStationId,
+    opts?: {
+      phase?: 'sunrise' | 'noon' | 'sunset' | 'midnight' | 'now';
+      datePreset?: 'today' | 'equinox' | 'dec14' | 'solstice';
+      eyeView?: boolean;
+    }
+  ) {
+    const yr = new Date(this.simT).getUTCFullYear();
+    let utcIso: string | undefined;
+    if (opts?.datePreset === 'dec14') {
+      utcIso = new Date(TFE_EVENT_UTC_MS).toISOString();
+    } else if (opts?.datePreset === 'equinox') {
+      utcIso = new Date(Date.UTC(yr, 2, 20, 15, 0, 0)).toISOString();
+    } else if (opts?.datePreset === 'solstice') {
+      utcIso = new Date(Date.UTC(yr, 11, 21, 15, 0, 0)).toISOString();
+    } else if (opts?.datePreset === 'today') {
+      utcIso = new Date(Date.now()).toISOString();
+    }
+    if (utcIso) this.simT = Date.parse(utcIso);
+
+    const defaultPhase =
+      opts?.phase ?? (station === 'puntaArenas' ? 'sunrise' : opts?.datePreset ? 'now' : undefined);
+    this.setTfeUnionMode(true, {
+      station,
+      eyeView: opts?.eyeView,
+      phase: defaultPhase,
+    });
+  }
+
+  public jumpTfePhase(
+    phase: 'sunrise' | 'noon' | 'sunset' | 'midnight',
+    datePreset?: 'today' | 'equinox' | 'dec14' | 'solstice'
+  ) {
+    this.tfeUnionMode = true;
+    this.layers.visionDome = true;
+    this.anaMode = false;
+    this.moonAnaMode = false;
+    if (datePreset === 'dec14') {
+      this.simT = TFE_EVENT_UTC_MS;
+    } else if (datePreset === 'equinox') {
+      this.simT = Date.UTC(new Date(this.simT).getUTCFullYear(), 2, 20, 15, 0, 0);
+    } else if (datePreset === 'solstice') {
+      this.simT = Date.UTC(new Date(this.simT).getUTCFullYear(), 11, 21, 15, 0, 0);
+    } else if (datePreset === 'today') {
+      this.simT = Date.now();
+    }
+
+    const coords = this.getStationCoords(this.tfeStationId);
+    const ev = findStationSolarEvents(coords.lat, coords.lon, this.simT);
+    if (phase === 'sunrise') this.simT = ev.sunriseUtcMs ?? ev.solarNoonUtcMs;
+    else if (phase === 'sunset') this.simT = ev.sunsetUtcMs ?? ev.solarNoonUtcMs;
+    else if (phase === 'midnight') this.simT = ev.solarMidnightUtcMs;
+    else this.simT = ev.solarNoonUtcMs;
+
+    this.speed = 0;
+    this.speedValue = '0';
+    this.tfeLastRingKey = '';
+    this.tfeShadowCacheKey = '';
+    this.setObserver(coords.lon, coords.lat, null, coords.label);
+    const phaseLabel =
+      phase === 'sunrise'
+        ? 'Sunrise'
+        : phase === 'sunset'
+          ? 'Sunset'
+          : phase === 'midnight'
+            ? 'Solar Midnight'
+            : 'Solar Noon';
+    this.activePresetLabel = `${coords.label} · ${phaseLabel}`;
+    if (this.eyeView) {
+      const a0 = astro(this.simT);
+      const sa = azAlt(coords.lat, coords.lon, a0.sLat, a0.sLon);
+      const dv = this.skyDir(sa.az, Math.max(-6, sa.alt));
+      this.yaw = Math.atan2(-dv.x, -dv.z);
+      this.pitch = THREE.MathUtils.clamp(Math.max(-6, sa.alt) * RAD_DEG, -1.4, 1.4);
     }
     this.emitSnapshot();
   }
@@ -9442,21 +9805,25 @@ export class EarthEngine {
 
   public jumpTfeCheckpoint(utcHour: 0 | 6 | 12 | 18, solsticeDec21 = false) {
     this.tfeUnionMode = true;
+    this.layers.visionDome = true;
     this.anaMode = false;
     this.moonAnaMode = false;
     this.simT = Date.UTC(2024, 11, solsticeDec21 ? 21 : 14, utcHour, 0, 0);
     this.speed = 0;
     this.speedValue = '0';
-    this.setObserver(UNION_GLACIER_LON, UNION_GLACIER_LAT, null, 'Union Glacier Camp');
+    this.tfeLastRingKey = '';
+    this.tfeShadowCacheKey = '';
+    const coords = this.getStationCoords(this.tfeStationId);
+    this.setObserver(coords.lon, coords.lat, null, coords.label);
     this.activePresetLabel = solsticeDec21
-      ? `Union Glacier Dec 21 Solstice (${String(utcHour).padStart(2, '0')}:00 UTC)`
-      : `Union Glacier TFE Dec 14 (${String(utcHour).padStart(2, '0')}:00 UTC)`;
+      ? `${coords.label} Dec 21 Solstice (${String(utcHour).padStart(2, '0')}:00 UTC)`
+      : `${coords.label} Dec 14 (${String(utcHour).padStart(2, '0')}:00 UTC)`;
     if (this.eyeView) {
       const a0 = astro(this.simT);
-      const sa = azAlt(UNION_GLACIER_LAT, UNION_GLACIER_LON, a0.sLat, a0.sLon);
-      const dv = this.skyDir(sa.az, sa.alt);
+      const sa = azAlt(coords.lat, coords.lon, a0.sLat, a0.sLon);
+      const dv = this.skyDir(sa.az, Math.max(-6, sa.alt));
       this.yaw = Math.atan2(-dv.x, -dv.z);
-      this.pitch = THREE.MathUtils.clamp(sa.alt * RAD_DEG, -1.4, 1.4);
+      this.pitch = THREE.MathUtils.clamp(Math.max(-6, sa.alt) * RAD_DEG, -1.4, 1.4);
     }
     this.emitSnapshot();
   }
@@ -10522,9 +10889,26 @@ export class EarthEngine {
     const dtUtc = new Date(this.simT);
     const tod = ((this.simT % 864e5) + 864e5) % 864e5;
     const year = dtUtc.getUTCFullYear();
-    const anaKey = `${year}:${Math.floor(tod / 60000)}`;
+    const gkKey = Math.round(this.gK * 1e5);
+    const anaKey = `${year}:${Math.floor(tod / 60000)}:${gkKey}`;
     if (anaKey === this.lastAnaKey) return;
     this.lastAnaKey = anaKey;
+
+    const skyH = THREE.MathUtils.lerp(HSUN, 108, this.gm);
+    const surfLiftAdd = this.gm > 0.05 ? 4.2 : 2.2;
+    const tropicLats = [23.44, 0, -23.44];
+    for (let rIdx = 0; rIdx < this.anaTropicRings.length; rIdx++) {
+      const ring = this.anaTropicRings[rIdx];
+      const lat = tropicLats[rIdx];
+      const sRing = ((90 - lat) / 180) * DISK_RAD;
+      const rAttr = ring.geometry.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i <= 128; i++) {
+        const lon = -180 + (i / 128) * 360;
+        morphPos(sRing, lon, skyH, this.gK, this.gY, this._v3);
+        rAttr.setXYZ(i, this._v3.x, this._v3.y, this._v3.z);
+      }
+      rAttr.needsUpdate = true;
+    }
 
     const t0 = utcYearStartMs(year) + tod;
     const a = this.anaL.geometry.attributes.position as THREE.BufferAttribute;
@@ -10536,12 +10920,15 @@ export class EarthEngine {
     let dotIdx = 0;
     for (let i = 0; i < 366; i++) {
       const q = astro(t0 + i * 864e5);
-      gpos(q.sLon, q.sLat, HSUN, p);
+      const sSun = ((90 - q.sLat) / 180) * DISK_RAD;
+      morphPos(sSun, q.sLon, skyH, this.gK, this.gY, p);
       a.setXYZ(i, p.x, p.y, p.z);
-      const groundY = Math.max(3.0, this.effectiveH(this.hAt(q.sLon, q.sLat)) * uHS + 2.2);
-      g.setXYZ(i, p.x, groundY, p.z);
+      const groundLift = Math.max(3.0, this.effectiveH(this.hAt(q.sLon, q.sLat)) * uHS + surfLiftAdd);
+      morphPos(sSun, q.sLon, groundLift, this.gK, this.gY, p);
+      g.setXYZ(i, p.x, p.y, p.z);
       if (i % 7 === 0 && dotIdx < 53) {
-        dPos.setXYZ(dotIdx, p.x, groundY + 0.5, p.z);
+        morphPos(sSun, q.sLon, groundLift + 0.6, this.gK, this.gY, p);
+        dPos.setXYZ(dotIdx, p.x, p.y, p.z);
         dotIdx++;
       }
     }
@@ -10563,11 +10950,12 @@ export class EarthEngine {
     ];
     keyEntries.forEach((ke, idx) => {
       const q = astro(ke.ms);
-      gpos(q.sLon, q.sLat, HSUN, p);
-      const gy = Math.max(3.2, this.effectiveH(this.hAt(q.sLon, q.sLat)) * uHS + 3.0);
-      kPos.setXYZ(idx, p.x, gy, p.z);
+      const sNode = ((90 - q.sLat) / 180) * DISK_RAD;
+      const gy = Math.max(3.2, this.effectiveH(this.hAt(q.sLon, q.sLat)) * uHS + surfLiftAdd + 1.0);
+      morphPos(sNode, q.sLon, gy, this.gK, this.gY, p);
+      kPos.setXYZ(idx, p.x, p.y, p.z);
       if (this.anaKeyMeta[idx]) {
-        this.anaKeyMeta[idx].pos.set(p.x, gy + 2, p.z);
+        morphPos(sNode, q.sLon, gy + 2.5, this.gK, this.gY, this.anaKeyMeta[idx].pos);
         this.anaKeyMeta[idx].label = ke.label;
         this.anaKeyMeta[idx].dateStr = ke.dateStr;
       }
@@ -10904,10 +11292,10 @@ export class EarthEngine {
       const flipRad = this.flipDeg * RAD_DEG;
       this.disk.rotation.x = this.flipAxis === 'x' ? flipRad : 0;
       this.disk.rotation.z = this.flipAxis === 'z' ? flipRad : 0;
-      if (this.analemmaEarthSpinAuto && this.gm < 0.001 && !raceActive) {
-        this.analemmaEarthSpinDeg = (this.analemmaEarthSpinDeg + 14 * dt) % 360;
+      if (this.analemmaEarthSpinAuto && !raceActive) {
+        this.analemmaEarthSpinDeg = (this.analemmaEarthSpinDeg + (this.gm > 0.3 ? 18 : 14) * dt) % 360;
       }
-      const useSpin = this.gm < 0.001 && Math.abs(this.flipDeg) < 1 && !raceActive;
+      const useSpin = Math.abs(this.flipDeg) < 1 && !raceActive;
       this.disk.rotation.y = useSpin ? this.analemmaEarthSpinDeg * RAD_DEG : 0;
       let pivotRelDeg = 0;
       if (useSpin && this.analemmaForegroundLock) {
@@ -11935,12 +12323,12 @@ export class EarthEngine {
       const a = astro(this.simT);
       this.uniforms.uDecLag.value = astro(this.simT - 30 * 864e5).sLat * RAD_DEG;
       this.uniforms.uSnow.value = this.layers.seasonalSnow && !isMagOnly ? 1 : 0;
-      this.trackG.visible = this.layers.sunTrack && !isMagOnly && this.gm < 0.001;
+      this.trackG.visible = this.layers.sunTrack && !isMagOnly && !underside;
       if (this.trackG.visible) this.updateAnalemma();
       this.moonTrackG.visible = this.layers.moonTrack && !isMagOnly && this.gm < 0.001;
       if (this.moonTrackG.visible) this.updateMoonAnalemma();
 
-      const shaderLonOff = this.gm < 0.001 ? pivotRelDeg : 0;
+      const shaderLonOff = useSpin ? pivotRelDeg : 0;
       this.uniforms.uSun.value.set(a.sLat * RAD_DEG, (a.sLon + shaderLonOff) * RAD_DEG);
       this.uniforms.uMoon.value.set(a.mLat * RAD_DEG, (a.mLon + shaderLonOff) * RAD_DEG);
       this.uniforms.uMoonK.value = a.k;
@@ -12062,18 +12450,43 @@ export class EarthEngine {
 
       // Pulse live Sun ground hotspot along the Analemma & project Cancer / Equinox / Capricorn date labels
       if (this.trackG.visible) {
-        const hsGroundY = Math.max(3.2, this.effectiveH(this.hAt(a.sLon, a.sLat)) * this.uniforms.uHS.value + 3.2);
-        this.anaSunHotspot.position.set(this._sunPos.x, hsGroundY + 1.5, this._sunPos.z);
+        const hsSurfAdd = this.gm > 0.05 ? 4.8 : 3.2;
+        const hsGroundLift = Math.max(3.2, this.effectiveH(this.hAt(a.sLon, a.sLat)) * this.uniforms.uHS.value + hsSurfAdd);
+        const sSunNow = ((90 - a.sLat) / 180) * DISK_RAD;
+        morphPos(sSunNow, a.sLon, hsGroundLift + 1.5, this.gK, this.gY, this._v3);
+        this.anaSunHotspot.position.copy(this._v3);
         const hsPulse = 1 + 0.26 * Math.sin(timeSec * 5.2);
         this.anaSunHotspot.scale.set(28 * hsPulse, 28 * hsPulse, 1);
-        this.anaSunHotspotRing.position.set(this._sunPos.x, hsGroundY, this._sunPos.z);
+        morphPos(sSunNow, a.sLon, hsGroundLift, this.gK, this.gY, this._v3);
+        this.anaSunHotspotRing.position.copy(this._v3);
+        morphNormal(sSunNow, a.sLon, this.gK, this._v3b);
+        this.anaSunHotspotRing.quaternion.setFromUnitVectors(this._up, this._v3b);
         this.anaSunHotspotRing.scale.setScalar(1 + 0.22 * Math.sin(timeSec * 5.2));
+
+        const skyHNow = THREE.MathUtils.lerp(HSUN, 108, this.gm);
+        morphPos(sSunNow, a.sLon, skyHNow, this.gK, this.gY, this._v3c);
+        const showGlobeSunBeacon = this.gm > 0.12 && this.layers.sunMoon;
+        this.anaGlobeSun.visible = showGlobeSunBeacon;
+        this.anaGlobeRay.visible = this.gm > 0.04 && this.layers.sunMoon;
+        if (this.anaGlobeSun.visible) {
+          this.anaGlobeSun.position.copy(this._v3c);
+        }
+        if (this.anaGlobeRay.visible) {
+          const rayAttr = this.anaGlobeRay.geometry.attributes.position as THREE.BufferAttribute;
+          rayAttr.setXYZ(0, this._v3c.x, this._v3c.y, this._v3c.z);
+          rayAttr.setXYZ(1, this._v3.x, this._v3.y, this._v3.z);
+          rayAttr.needsUpdate = true;
+        }
 
         const tropicNow = computeAnalemmaTropicState(this.simT, a.sLat);
         this.celestialPivot.updateMatrixWorld();
-        const showAnaMetaByZoom = (curCamDist <= 2200 || this.anaMode) && this.layers.tropicLabels;
-        const anaHudMinY = 102;
+        const showAnaMetaByZoom = (curCamDist <= 2200 || this.anaMode || this.gm > 0.3) && this.layers.tropicLabels;
+        const anaHudMinY = 98;
         const anaHudMaxY = window.innerHeight - 58;
+        const isGlobe = this.gm > 0.25;
+        if (isGlobe) {
+          this._v3b.set(0, this.gY, 0).applyMatrix4(this.disk.matrixWorld);
+        }
         for (let ki = 0; ki < this.anaKeyMeta.length; ki++) {
           const km = this.anaKeyMeta[ki];
           const isFlashing =
@@ -12085,11 +12498,17 @@ export class EarthEngine {
             continue;
           }
           this._v3.copy(km.pos).applyMatrix4(this.celestialPivot.matrixWorld);
+          let frontOk = true;
+          if (isGlobe) {
+            this._v3c.copy(this._v3).sub(this._v3b).normalize();
+            this._v3d.copy(this.camera.position).sub(this._v3).normalize();
+            frontOk = this._v3c.dot(this._v3d) > -0.1;
+          }
           this._v3.project(this.camera);
           const px = (this._v3.x * 0.5 + 0.5) * window.innerWidth;
           const py = (-this._v3.y * 0.5 + 0.5) * window.innerHeight;
           const inV =
-            this.gm < 0.001 &&
+            frontOk &&
             this._v3.z < 1 &&
             Math.abs(this._v3.x) < 1.02 &&
             Math.abs(this._v3.y) < 1.02 &&
@@ -12262,19 +12681,30 @@ export class EarthEngine {
         this.npcVitDRing.visible = false;
       }
 
-      // Update Dec 14 Union Glacier TFE Anniversary 3D Camp Sundial, Pole, 24h Ellipse & Dual Shadows
+      // Update Atmospheric Dome of Vision + Union Glacier / Punta Arenas 3D Camp Sundial, 24h Solar Arc & Sunrise/Sunset Rim Markers
       const showTfe = this.tfeUnionMode && !isMagOnly && !underside && !raceActive;
-      this.tfeGroup.visible = showTfe;
-      if (showTfe) {
-        const sUnion = ((90 - UNION_GLACIER_LAT) / 180) * DISK_RAD;
-        const hUnion =
-          Math.max(0, this.effectiveH(this.hAt(UNION_GLACIER_LON, UNION_GLACIER_LAT))) *
-          this.uniforms.uHS.value;
-        const campAnchor = morphPos(sUnion, UNION_GLACIER_LON, hUnion + 1.5, this.gK, this.gY, this._v3);
-        const surfN = morphNormal(sUnion, UNION_GLACIER_LON, this.gK, this._v3b).normalize();
-        const lonR = UNION_GLACIER_LON * RAD_DEG;
-        const thU = this.gK * sUnion;
-        const nLoc = this._v3c.set(-Math.cos(thU) * Math.sin(lonR), Math.sin(thU), -Math.cos(thU) * Math.cos(lonR));
+      const showVisionDome =
+        (this.tfeUnionMode || this.layers.visionDome) && !isMagOnly && !underside && !raceActive;
+      this.tfeGroup.visible = showVisionDome;
+      if (showVisionDome) {
+        const gObsDome = this.obsGeo();
+        const stCoords = showTfe
+          ? this.getStationCoords(this.tfeStationId)
+          : { lat: gObsDome.lat, lon: gObsDome.lon, label: '' };
+        const anchorLat = stCoords.lat;
+        const anchorLon = stCoords.lon;
+        const sAnchor = ((90 - anchorLat) / 180) * DISK_RAD;
+        const hAnchor =
+          Math.max(0, this.effectiveH(this.hAt(anchorLon, anchorLat))) * this.uniforms.uHS.value;
+        const campAnchor = morphPos(sAnchor, anchorLon, hAnchor + 1.5, this.gK, this.gY, this._v3);
+        const surfN = morphNormal(sAnchor, anchorLon, this.gK, this._v3b).normalize();
+        const lonR = anchorLon * RAD_DEG;
+        const thU = this.gK * sAnchor;
+        const nLoc = this._v3c.set(
+          -Math.cos(thU) * Math.sin(lonR),
+          Math.sin(thU),
+          -Math.cos(thU) * Math.cos(lonR)
+        );
         nLoc.addScaledVector(surfN, -nLoc.dot(surfN));
         if (nLoc.lengthSq() < 1e-6) nLoc.set(0, 0, -1);
         else nLoc.normalize();
@@ -12296,14 +12726,21 @@ export class EarthEngine {
           this.domeConvexity,
           this.firmamentShape,
           this.firmamentWaterIor,
-          this.firmamentShellThickness
+          this.firmamentShellThickness,
+          anchorLat,
+          anchorLon
         );
         const obsAzRad = telem.obsSunAz * RAD_DEG;
-        const obsAltRad = Math.max(0, telem.obsSunAlt) * RAD_DEG;
-        const rayLen = this.eyeView ? 185 : 148;
-        const tipX = rayLen * Math.cos(obsAltRad) * Math.sin(obsAzRad);
-        const tipY = rayLen * Math.sin(obsAltRad);
-        const tipZ = -rayLen * Math.cos(obsAltRad) * Math.cos(obsAzRad);
+        const obsAltRad = Math.max(-5, telem.obsSunAlt) * RAD_DEG;
+        const domeR = 112;
+        const domeYScale = this.eyeView ? 1.0 : 0.44;
+        this.tfeVisionDomeGroup.scale.set(1, domeYScale, 1);
+        this.tfeVisionDomeGroup.visible = this.layers.visionDome || showTfe;
+
+        const clampedAltRad = Math.max(0, telem.obsSunAlt) * RAD_DEG;
+        const tipX = domeR * Math.cos(clampedAltRad) * Math.sin(obsAzRad);
+        const tipY = domeR * domeYScale * Math.sin(clampedAltRad);
+        const tipZ = -domeR * Math.cos(clampedAltRad) * Math.cos(obsAzRad);
 
         const obsAttr = this.tfeObservedBeam.geometry.attributes.position as THREE.BufferAttribute;
         obsAttr.setXYZ(0, 0, 0.4, 0);
@@ -12314,23 +12751,53 @@ export class EarthEngine {
         this.tfeObsOrb.visible = this.gm < 0.12 || !this.eyeView;
         this.tfeObsOrb.children[1].rotation.y = timeSec * 1.1;
 
-        if (Math.abs(a.sLat - this.tfeLastRingLat) > 0.08) {
-          this.tfeLastRingLat = a.sLat;
+        const ringKey = `${anchorLat.toFixed(2)}_${anchorLon.toFixed(2)}_${a.sLat.toFixed(2)}_${this.eyeView ? 1 : 0}`;
+        if (ringKey !== this.tfeLastRingKey) {
+          this.tfeLastRingKey = ringKey;
           const ringAttr = this.tfeObsOrbitRing.geometry.attributes.position as THREE.BufferAttribute;
           const baseMs = this.simT;
           for (let i = 0; i <= 64; i++) {
             const sampleA = astro(baseMs + (i / 64) * 864e5);
-            const sa = azAlt(UNION_GLACIER_LAT, UNION_GLACIER_LON, sampleA.sLat, sampleA.sLon);
+            const sa = azAlt(anchorLat, anchorLon, sampleA.sLat, sampleA.sLon);
             const rAz = sa.az * RAD_DEG;
-            const rAlt = Math.max(-5, sa.alt) * RAD_DEG;
+            const rAlt = THREE.MathUtils.clamp(sa.alt, -12, 89) * RAD_DEG;
+            const yScaleNow = sa.alt >= 0 ? domeYScale : domeYScale * 0.45;
             ringAttr.setXYZ(
               i,
-              rayLen * Math.cos(rAlt) * Math.sin(rAz),
-              rayLen * Math.sin(rAlt),
-              -rayLen * Math.cos(rAlt) * Math.cos(rAz)
+              domeR * Math.cos(rAlt) * Math.sin(rAz),
+              domeR * yScaleNow * Math.sin(rAlt),
+              -domeR * Math.cos(rAlt) * Math.cos(rAz)
             );
           }
           ringAttr.needsUpdate = true;
+
+          const ev = findStationSolarEvents(anchorLat, anchorLon, this.simT);
+          this.tfeRingSunriseAz = ev.sunriseAzDeg;
+          this.tfeRingSunsetAz = ev.sunsetAzDeg;
+          this.tfeRingSunriseUtcMs = ev.sunriseUtcMs;
+          this.tfeRingSunsetUtcMs = ev.sunsetUtcMs;
+          if (ev.sunriseAzDeg !== null) {
+            const srRad = ev.sunriseAzDeg * RAD_DEG;
+            this.tfeSunriseMarker.position.set(
+              domeR * Math.sin(srRad),
+              0.9,
+              -domeR * Math.cos(srRad)
+            );
+            this.tfeSunriseMarker.visible = true;
+          } else {
+            this.tfeSunriseMarker.visible = false;
+          }
+          if (ev.sunsetAzDeg !== null) {
+            const ssRad = ev.sunsetAzDeg * RAD_DEG;
+            this.tfeSunsetMarker.position.set(
+              domeR * Math.sin(ssRad),
+              0.9,
+              -domeR * Math.cos(ssRad)
+            );
+            this.tfeSunsetMarker.visible = true;
+          } else {
+            this.tfeSunsetMarker.visible = false;
+          }
         }
 
         const TFE_POLE_H = 18;
@@ -12361,8 +12828,8 @@ export class EarthEngine {
         secShAttr.setXYZ(1, -secShLen * Math.sin(secAzRad), 0.48, secShLen * Math.cos(secAzRad));
         secShAttr.needsUpdate = true;
 
-        const shKey = `${this.firmamentShape}_${a.sLat.toFixed(2)}_${Math.round(this.domeHeight)}_${this.domeConvexity.toFixed(2)}_${this.firmamentWaterIor.toFixed(3)}_${Math.round(this.firmamentShellThickness)}`;
-        if (shKey !== this.tfeShadowCacheKey) {
+        const shKey = `${showTfe ? 1 : 0}_${anchorLat.toFixed(2)}_${anchorLon.toFixed(2)}_${this.firmamentShape}_${a.sLat.toFixed(2)}_${Math.round(this.domeHeight)}_${this.domeConvexity.toFixed(2)}_${this.firmamentWaterIor.toFixed(3)}_${Math.round(this.firmamentShellThickness)}`;
+        if (showTfe && shKey !== this.tfeShadowCacheKey) {
           this.tfeShadowCacheKey = shKey;
           const obsLoopAttr = this.tfeObsShadowLoop.geometry.attributes.position as THREE.BufferAttribute;
           const flatArcAttr = this.tfeFlatShadowArc.geometry.attributes.position as THREE.BufferAttribute;
@@ -12377,7 +12844,7 @@ export class EarthEngine {
 
           for (let i = 0; i <= 72; i++) {
             const sA = astro(this.simT + (i / 72) * 864e5);
-            const sObs24 = azAlt(UNION_GLACIER_LAT, UNION_GLACIER_LON, sA.sLat, sA.sLon);
+            const sObs24 = azAlt(anchorLat, anchorLon, sA.sLat, sA.sLon);
             const oLen = calcDialShadowLen(sObs24.alt);
             const oAz = sObs24.az * RAD_DEG;
             if (i < 72) {
@@ -12385,13 +12852,7 @@ export class EarthEngine {
             }
 
             const sunP = gpos(sA.sLon, sA.sLat, HSUN, this._v3f);
-            const fSight = computeFlatDiskSightline(
-              UNION_GLACIER_LAT,
-              UNION_GLACIER_LON,
-              sunP.x,
-              sunP.y,
-              sunP.z
-            );
+            const fSight = computeFlatDiskSightline(anchorLat, anchorLon, sunP.x, sunP.y, sunP.z);
             const fLen = calcDialShadowLen(fSight.elevDeg);
             const fAz = fSight.azDeg * RAD_DEG;
             const fx = -fLen * Math.sin(fAz);
@@ -12416,8 +12877,8 @@ export class EarthEngine {
               this.firmamentShellThickness
             );
             const hSight = computeFlatDiskSightline(
-              UNION_GLACIER_LAT,
-              UNION_GLACIER_LON,
+              anchorLat,
+              anchorLon,
               dFocus.hotX,
               Math.min(260, Math.max(26, dFocus.hotY)),
               dFocus.hotZ
@@ -12443,21 +12904,32 @@ export class EarthEngine {
         }
 
         const isFlatView = this.gm < 0.08;
-        this.tfeFlatBeam.visible = isFlatView;
-        this.tfeCuspBeam.visible = isFlatView;
-        this.tfeBendArc.visible = isFlatView && !this.eyeView;
-        this.tfeRimStarRing.visible = isFlatView && this.stripDaylightForStars && !this.eyeView;
-        this.tfeDialRing.visible = !this.eyeView;
-        this.tfeDialCross.visible = !this.eyeView;
-        this.tfeShadowBeam.visible = !this.eyeView;
-        this.tfeFlatShadowBeam.visible = isFlatView && !this.eyeView;
-        this.tfeSecondSunShadowBeam.visible = isFlatView && !this.eyeView;
-        this.tfeObsShadowLoop.visible = !this.eyeView;
-        this.tfeFlatShadowArc.visible = isFlatView && !this.eyeView;
-        this.tfeSecondSunShadowArc.visible = isFlatView && !this.eyeView;
-        this.tfePoleGroup.visible = !this.eyeView;
+        this.tfeFlatBeam.visible = showTfe && isFlatView;
+        this.tfeCuspBeam.visible = showTfe && isFlatView && this.tfeStationId === 'unionGlacier';
+        this.tfeSunToDomeRay.visible = isFlatView && !this.eyeView;
+        this.tfeBendArc.visible = showTfe && isFlatView && !this.eyeView;
+        this.tfeRimStarRing.visible = showTfe && isFlatView && this.stripDaylightForStars && !this.eyeView;
+        this.tfeDialRing.visible = showTfe && !this.eyeView;
+        this.tfeDialCross.visible = showTfe && !this.eyeView;
+        this.tfeObservedBeam.visible = showTfe || obsAltRad >= -0.05;
+        this.tfeShadowBeam.visible = showTfe && !this.eyeView;
+        this.tfeFlatShadowBeam.visible = showTfe && isFlatView && !this.eyeView;
+        this.tfeSecondSunShadowBeam.visible = showTfe && isFlatView && !this.eyeView && this.tfeStationId === 'unionGlacier';
+        this.tfeObsShadowLoop.visible = showTfe && !this.eyeView;
+        this.tfeFlatShadowArc.visible = showTfe && isFlatView && !this.eyeView;
+        this.tfeSecondSunShadowArc.visible = showTfe && isFlatView && !this.eyeView && this.tfeStationId === 'unionGlacier';
+        this.tfePoleGroup.visible = showTfe && !this.eyeView;
 
         if (isFlatView) {
+          this.tfeCampPivot.updateMatrixWorld();
+          this._v3g.copy(this.tfeObsOrb.position).applyMatrix4(this.tfeCampPivot.matrixWorld);
+          const domeRayAttr = this.tfeSunToDomeRay.geometry.attributes.position as THREE.BufferAttribute;
+          domeRayAttr.setXYZ(0, this._sunPos.x, this._sunPos.y, this._sunPos.z);
+          domeRayAttr.setXYZ(1, this._v3g.x, this._v3g.y, this._v3g.z);
+          domeRayAttr.needsUpdate = true;
+        }
+
+        if (showTfe && isFlatView) {
           const flatAttr = this.tfeFlatBeam.geometry.attributes.position as THREE.BufferAttribute;
           flatAttr.setXYZ(0, campAnchor.x, campAnchor.y, campAnchor.z);
           flatAttr.setXYZ(1, this._sunPos.x, this._sunPos.y, this._sunPos.z);
@@ -12478,7 +12950,7 @@ export class EarthEngine {
           arcAttr.needsUpdate = true;
         }
 
-        // Update 3D TFE DOM badges cleanly
+        // Update 3D TFE & Vision Dome DOM badges cleanly
         this.disk.updateMatrixWorld();
         const projBadge = (localPos: THREE.Vector3, pivotSpace: boolean, el: HTMLDivElement, showCond: boolean) => {
           if (!showCond) {
@@ -12498,20 +12970,46 @@ export class EarthEngine {
             '18'
           );
         };
-        this.tfeObsLabelEl.textContent = `◎ 360° Filmed Sun (${Math.round(telem.obsSunAz)}° · +${telem.obsSunAlt.toFixed(1)}°)`;
+        const altPrefix = telem.obsSunAlt >= 0 ? '+' : '';
+        this.tfeObsLabelEl.textContent = `◎ Sun (${Math.round(telem.obsSunAz)}° · ${altPrefix}${telem.obsSunAlt.toFixed(1)}°)`;
         this.tfeFlatLabelEl.textContent = `⟶ Flat Ray (${Math.round(telem.flatSunAz)}° · Δ${Math.round(Math.abs(telem.bendDeltaAzDeg))}°)`;
-        projBadge(this._v3g.set(0, 1.2, -56), true, this.tfeNorthEl, !this.eyeView);
-        projBadge(this._v3g.set(0, 1.2, 52), true, this.tfeSouthEl, !this.eyeView);
+        const fmtUtcHm = (ms: number | null) => {
+          if (ms === null) return '';
+          const d = new Date(ms);
+          return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')} UTC`;
+        };
+        if (this.tfeRingSunriseAz !== null) {
+          this.tfeEastEl.textContent = `🌅 Sunrise ${Math.round(this.tfeRingSunriseAz)}° · ${fmtUtcHm(this.tfeRingSunriseUtcMs)}`;
+        }
+        if (this.tfeRingSunsetAz !== null) {
+          this.tfeWestEl.textContent = `🌇 Sunset ${Math.round(this.tfeRingSunsetAz)}° · ${fmtUtcHm(this.tfeRingSunsetUtcMs)}`;
+        }
+        projBadge(this._v3g.set(0, 1.2, -domeR - 4), true, this.tfeNorthEl, !this.eyeView);
+        projBadge(this._v3g.set(0, 1.2, domeR + 4), true, this.tfeSouthEl, !this.eyeView);
+        projBadge(
+          this.tfeSunriseMarker.position,
+          true,
+          this.tfeEastEl,
+          this.tfeSunriseMarker.visible && this.tfeRingSunriseAz !== null
+        );
+        projBadge(
+          this.tfeSunsetMarker.position,
+          true,
+          this.tfeWestEl,
+          this.tfeSunsetMarker.visible && this.tfeRingSunsetAz !== null
+        );
         projBadge(this.tfeObsOrb.position, true, this.tfeObsLabelEl, !this.eyeView || isFlatView);
         projBadge(
           this._v3g.lerpVectors(campAnchor, this._sunPos, 0.36),
           false,
           this.tfeFlatLabelEl,
-          isFlatView && !this.eyeView
+          showTfe && isFlatView && !this.eyeView
         );
       } else {
         this.syncLabelDom(this.tfeNorthEl, false, 0, 0, 'translate(-50%,-50%)', 0.9, '');
         this.syncLabelDom(this.tfeSouthEl, false, 0, 0, 'translate(-50%,-50%)', 0.9, '');
+        this.syncLabelDom(this.tfeEastEl, false, 0, 0, 'translate(-50%,-50%)', 0.9, '');
+        this.syncLabelDom(this.tfeWestEl, false, 0, 0, 'translate(-50%,-50%)', 0.9, '');
         this.syncLabelDom(this.tfeObsLabelEl, false, 0, 0, 'translate(-50%,-50%)', 0.9, '');
         this.syncLabelDom(this.tfeFlatLabelEl, false, 0, 0, 'translate(-50%,-50%)', 0.9, '');
       }
@@ -12703,6 +13201,29 @@ export class EarthEngine {
           }
         }
       }
+
+      const showTimeZones =
+        !isMagOnly &&
+        !underside &&
+        !this.localGroundState.active &&
+        !this.freeFlightSystem.isActive() &&
+        !raceActive &&
+        (this.layers.radialTimeZones || this.layers.actualTimeZones);
+      this.timeZonesOverlay.setVisible(
+        showTimeZones && this.layers.radialTimeZones,
+        showTimeZones && this.layers.actualTimeZones
+      );
+      this.timeZonesOverlay.update(
+        this.gK,
+        this.gY,
+        normLon(a.sLon + shaderLonOff),
+        this.camera,
+        this.disk.matrixWorld,
+        winW,
+        winH,
+        underside || !showTimeZones,
+        a.sLat
+      );
 
       const geoOpts = this.geoOverlay3D?.getOptions();
       const geoOverlayVisible = Boolean(this.geoOverlay3D?.group.visible);
@@ -13076,10 +13597,14 @@ export class EarthEngine {
       // Update Kobayashi Outer 32 Lands, glacial ice sheet, cold 2nd-Sun hotspot & caustic chord fan
       const showKobayashi =
         this.layers.kobayashiOuter && !isMagOnly && this.gm < 0.001 && !underside && !raceActive;
-      const sUnionK = ((90 - UNION_GLACIER_LAT) / 180) * DISK_RAD;
-      const unionLocal = showKobayashi && showTfe
-        ? morphPos(sUnionK, UNION_GLACIER_LON, 4, this.gK, this.gY, this._v3b)
-        : this._v3b.set(0, 0, 0);
+      const activeDomeCoords = showTfe
+        ? this.getStationCoords(this.tfeStationId)
+        : { lat: UNION_GLACIER_LAT, lon: UNION_GLACIER_LON };
+      const sUnionK = ((90 - activeDomeCoords.lat) / 180) * DISK_RAD;
+      const unionLocal =
+        showKobayashi && showTfe
+          ? morphPos(sUnionK, activeDomeCoords.lon, 4, this.gK, this.gY, this._v3b)
+          : this._v3b.set(0, 0, 0);
       this.kobayashiSystem.update({
         visible: showKobayashi,
         sunLocalPos: this._sunPos,
@@ -13356,7 +13881,7 @@ export class EarthEngine {
             this.syncLabelDom(kEntry.el, false, 0, 0, 'translate(-50%,-125%)', 1, '');
             continue;
           }
-          this._v3.set(kEntry.pos.x, kEntry.pos.y + 28 * pinScale, kEntry.pos.z).applyMatrix4(this.disk.matrixWorld);
+          this._v3.set(kEntry.pos.x, kEntry.pos.y + 15 * pinScale, kEntry.pos.z).applyMatrix4(this.disk.matrixWorld);
           const worldP = this._v3b.copy(this._v3);
           this._v3.project(this.camera);
           const ktx = (this._v3.x * 0.5 + 0.5) * winW;
@@ -13689,8 +14214,10 @@ export class EarthEngine {
       return t * t * (3 - 2 * t);
     };
 
-    const ds = sphDir(a.sLat, a.sLon, this._ds).applyQuaternion(this.disk.quaternion);
-    const dm = sphDir(a.mLat, a.mLon, this._dm).applyQuaternion(this.disk.quaternion);
+    this.celestialPivot.updateMatrixWorld();
+    this.celestialPivot.matrixWorld.decompose(this._v3b, this._q2, this._v3c);
+    const ds = sphDir(a.sLat, a.sLon, this._ds).applyQuaternion(this._q2);
+    const dm = sphDir(a.mLat, a.mLon, this._dm).applyQuaternion(this._q2);
     const fs = sstep(0.75, 1, this.gm);
     const fm = sstep(0.55, 1, this.gm);
 
@@ -13751,6 +14278,9 @@ export class EarthEngine {
     const moonParDeg = computeLunarParallacticAngleDeg(g.lat, g.lon, a.mLat, a.mLon);
     const pvAlign = computePolarVortexAlignment(this.simT, a, eclState);
     const solState = computeSolarEclipseState(this.simT, g.lat, g.lon, a);
+    const todH = (((this.simT % 864e5) + 864e5) % 864e5) / 36e5;
+    const meanSunLon = normLon(180 - todH * 15);
+    const solarEotMin = Math.round(normLon(a.sLon - meanSunLon) * 4 * 10) / 10;
 
     this.callbacks.onSnapshot({
       loaded: this.loaded,
@@ -13839,6 +14369,7 @@ export class EarthEngine {
       analemmaTropicPhase: tropicState.phaseLabel,
       analemmaFlashKind: tropicState.flashKind,
       analemmaFlashDateLabel: tropicState.flashDateLabel,
+      solarEotMin,
       dataMin: this.stats.min,
       dataMax: this.stats.max,
       compassDeg: telem.compassDeg,
@@ -13867,6 +14398,7 @@ export class EarthEngine {
       selectedAntarcticaStationId: this.selectedAntarcticaStationId,
       selectedKobayashiLandId: this.selectedKobayashiLandId,
       tfeUnionMode: this.tfeUnionMode,
+      tfeStationId: this.tfeStationId,
       stripDaylightForStars: this.stripDaylightForStars,
       domeHeight: this.domeHeight,
       domeConvexity: this.domeConvexity,
@@ -13963,6 +14495,7 @@ export class EarthEngine {
     this.kobayashiSystem.dispose();
     this.freeFlightSystem.dispose();
     this.geoOverlay3D?.dispose();
+    this.timeZonesOverlay.dispose();
     for (const kEntry of this.kobayashiPinEntries) {
       kEntry.el.remove();
       kEntry.holder.traverse((obj) => {
@@ -14026,6 +14559,8 @@ export class EarthEngine {
     });
     this.tfeNorthEl.remove();
     this.tfeSouthEl.remove();
+    this.tfeEastEl.remove();
+    this.tfeWestEl.remove();
     this.tfeObsLabelEl.remove();
     this.tfeFlatLabelEl.remove();
     if (this.obsWeatherDebounceTimer !== null) {

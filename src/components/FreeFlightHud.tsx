@@ -12,12 +12,16 @@ import {
   Globe2,
   Landmark,
   MapPin,
+  Maximize2,
+  Minimize2,
   Mountain,
   Navigation,
   Pause,
   Plane,
   Play,
   Rocket,
+  RotateCcw,
+  Smartphone,
   Snowflake,
   Sparkles,
   Sun,
@@ -35,6 +39,7 @@ import {
   QUEST_BY_ID,
   STARTER_HUB_QUESTS,
 } from '../data/flightCatalog';
+import { useMobileFlightGyro } from '../hooks/useMobileFlightGyro';
 import {
   EngineSnapshot,
   FreeFlightAircraftId,
@@ -49,6 +54,8 @@ import { RotateWideButton } from './RotateWideButton';
 interface FreeFlightHudProps {
   snap: EngineSnapshot;
   progress: FreeFlightProgress;
+  isFullscreen?: boolean;
+  onToggleFullscreen?: () => void;
   onExitFlight: () => void;
   onTogglePause: () => void;
   onSelectAircraft: (id: FreeFlightAircraftId) => void;
@@ -111,6 +118,8 @@ function renderBadgeIcon(iconKey: FreeFlightBadgeDef['iconKey'], className = 'w-
 export const FreeFlightHud: React.FC<FreeFlightHudProps> = ({
   snap,
   progress,
+  isFullscreen = false,
+  onToggleFullscreen,
   onExitFlight,
   onTogglePause,
   onSelectAircraft,
@@ -130,6 +139,12 @@ export const FreeFlightHud: React.FC<FreeFlightHudProps> = ({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<'quests' | 'badges'>('quests');
   const [catFilter, setCatFilter] = useState<'all' | FreeFlightQuestCategory>('all');
+
+  const gyro = useMobileFlightGyro({
+    active: ff.active,
+    paused: ff.paused,
+    onGyroInput: ({ steer, pitch }) => onSetInput({ steer, pitch }),
+  });
 
   const activeSpec = AIRCRAFT_BY_ID[ff.aircraftId];
   const activeQuest = QUEST_BY_ID[ff.activeQuestId] ?? FREE_FLIGHT_QUESTS[0];
@@ -213,15 +228,15 @@ export const FreeFlightHud: React.FC<FreeFlightHudProps> = ({
       )}
 
       {/* Top Slim Quest & Telemetry Bar */}
-      <div className="pt-safe pl-safe pr-safe absolute top-2 inset-x-2 flex items-start justify-between gap-2">
+      <div className="pt-safe pl-safe pr-safe absolute top-2 inset-x-2 flex items-start justify-between gap-1.5">
         {/* Quest Target Strip */}
-        <div className="pointer-events-auto flex items-center gap-2 bg-[#070d19]/90 border border-cyan-400/40 rounded-xl px-2.5 py-1.5 shadow-lg max-w-[66vw] sm:max-w-md">
+        <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2 bg-[#070d19]/90 border border-cyan-400/40 rounded-xl px-2 sm:px-2.5 py-1.5 shadow-lg min-w-0 max-w-[46vw] sm:max-w-md">
           <div
-            className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border border-amber-300/50 bg-amber-500/15 text-amber-300"
+            className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg flex items-center justify-center shrink-0 border border-amber-300/50 bg-amber-500/15 text-amber-300"
             style={{ transform: `rotate(${relBearing}deg)` }}
             title="Direction to active landmark"
           >
-            <Navigation className="w-4 h-4 fill-amber-300/80" />
+            <Navigation className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-amber-300/80" />
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
@@ -232,20 +247,21 @@ export const FreeFlightHud: React.FC<FreeFlightHudProps> = ({
                 {distLabel}
               </span>
             </div>
-            <div className="text-[10px] font-mono-tabular text-slate-300 truncate">
-              {Math.round(ff.speedKmh)} km/h · ALT {altLabel} · {activeSpec.shortLabel} · <span className="text-cyan-200">{activeSpec.detailLabel}</span>
+            <div className="text-[9.5px] sm:text-[10px] font-mono-tabular text-slate-300 truncate">
+              {Math.round(ff.speedKmh)} km/h · ALT {altLabel} · {activeSpec.shortLabel}
+              <span className="hidden sm:inline text-cyan-200"> · {activeSpec.detailLabel}</span>
             </div>
           </div>
         </div>
 
-        {/* Right Quick Controls */}
-        <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
+        {/* Right Quick Controls (Pause, XP, Gyro, Fullscreen, Sound, X Exit) */}
+        <div className="pointer-events-auto flex items-center gap-1 sm:gap-1.5 shrink-0">
           <button
             type="button"
             onClick={onTogglePause}
             aria-label={ff.paused ? 'Resume flight' : 'Pause flight and explore map'}
             title={ff.paused ? 'Resume Flight (P)' : 'Pause & Explore Map (P)'}
-            className={`inline-flex items-center gap-1 min-h-[38px] sm:min-h-[36px] px-2.5 rounded-lg border text-[11px] font-bold cursor-pointer ${
+            className={`inline-flex items-center gap-1 min-h-[36px] px-2 sm:px-2.5 rounded-lg border text-[11px] font-bold cursor-pointer ${
               ff.paused
                 ? 'bg-emerald-400 hover:bg-emerald-300 border-emerald-200 text-slate-950'
                 : 'bg-amber-400/95 hover:bg-amber-300 border-amber-200 text-slate-950'
@@ -270,18 +286,58 @@ export const FreeFlightHud: React.FC<FreeFlightHudProps> = ({
               setDrawerTab('badges');
               setDrawerOpen(true);
             }}
-            className="inline-flex items-center gap-1 min-h-[36px] px-2.5 rounded-lg bg-[#070d19]/90 hover:bg-slate-800 border border-amber-400/40 text-amber-200 text-[11px] font-mono-tabular cursor-pointer"
+            className="inline-flex items-center gap-1 min-h-[36px] px-2 rounded-lg bg-[#070d19]/90 hover:bg-slate-800 border border-amber-400/40 text-amber-200 text-[11px] font-mono-tabular cursor-pointer"
             title="Explorer XP and collectible badges"
           >
             <Trophy className="w-3.5 h-3.5 text-amber-300" />
             <span>{ff.xp}</span>
-            <span className="hidden sm:inline text-slate-400">·</span>
-            <span className="hidden sm:inline text-cyan-200">
+            <span className="hidden md:inline text-slate-400">·</span>
+            <span className="hidden md:inline text-cyan-200">
               {ff.unlockedBadgeCount}/{ff.totalBadges}
             </span>
           </button>
 
-          <RotateWideButton compact />
+          {gyro.supported && (
+            <button
+              type="button"
+              onClick={() => void gyro.toggleGyro()}
+              aria-pressed={gyro.enabled}
+              aria-label={gyro.enabled ? 'Disable phone tilt gyroscope steering' : 'Enable phone tilt gyroscope steering'}
+              title={gyro.enabled ? 'Gyro Steering ON (tap to turn off)' : 'Steer by tilting phone (vertical or horizontal)'}
+              className={`inline-flex items-center gap-1 min-h-[36px] px-2 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                gyro.enabled
+                  ? 'bg-emerald-400 hover:bg-emerald-300 border-emerald-200 text-slate-950'
+                  : 'bg-[#070d19]/90 hover:bg-slate-800 border-cyan-400/45 text-cyan-200'
+              }`}
+            >
+              <Smartphone className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Gyro</span>
+            </button>
+          )}
+
+          <RotateWideButton compact className="hidden sm:inline-flex" />
+
+          {onToggleFullscreen && (
+            <button
+              type="button"
+              onClick={onToggleFullscreen}
+              aria-pressed={isFullscreen}
+              aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+              title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen View'}
+              className={`inline-flex items-center justify-center gap-1 min-w-[36px] min-h-[36px] px-2 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                isFullscreen
+                  ? 'bg-amber-500 hover:bg-amber-400 border-amber-200 text-slate-950'
+                  : 'bg-[#070d19]/90 hover:bg-slate-800 border-slate-500/60 text-slate-100'
+              }`}
+            >
+              {isFullscreen ? (
+                <Minimize2 className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <Maximize2 className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span className="hidden lg:inline">{isFullscreen ? 'Exit FS' : 'Full'}</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -295,20 +351,71 @@ export const FreeFlightHud: React.FC<FreeFlightHudProps> = ({
 
           <button
             type="button"
-            onClick={onExitFlight}
+            onClick={() => {
+              gyro.disable();
+              onExitFlight();
+            }}
             aria-label="Exit GTAiroplane 6 flight mode"
             title="Exit Flight Mode (Esc)"
-            className="inline-flex items-center gap-1 min-h-[36px] px-2.5 rounded-lg bg-rose-600/90 hover:bg-rose-500 border border-rose-400 text-white text-[11px] font-bold cursor-pointer"
+            className="inline-flex items-center justify-center gap-1 min-w-[36px] min-h-[36px] px-2 sm:px-2.5 rounded-lg bg-rose-600 hover:bg-rose-500 border border-rose-300 text-white text-[11px] font-bold shadow-md cursor-pointer"
           >
-            <X className="w-3.5 h-3.5" />
+            <X className="w-4 h-4 shrink-0" />
             <span className="hidden sm:inline">Exit</span>
           </button>
         </div>
       </div>
 
+      {/* Live Mobile Gyro Status & Recenter Bar (works in Vertical & Horizontal orientation) */}
+      {(gyro.enabled || gyro.statusNote) && (
+        <div className="pointer-events-auto fixed top-[96px] md:top-[58px] right-2 z-30 flex flex-col items-end gap-1">
+          {gyro.enabled && (
+            <div className="flex items-center gap-1.5 bg-[#071124]/92 border border-emerald-400/55 rounded-xl px-2.5 py-1 shadow-lg">
+              <div
+                className="relative w-6 h-6 rounded-full border border-emerald-400/60 bg-slate-950/90 flex items-center justify-center overflow-hidden shrink-0"
+                title="Live tilt bank & climb indicator"
+              >
+                <div className="w-4 h-px bg-slate-600/70" />
+                <div
+                  className="w-2 h-2 rounded-full bg-emerald-300 shadow-[0_0_6px_#34d399]"
+                  style={{
+                    transform: `translate(${(gyro.steer * 8).toFixed(1)}px, ${(-gyro.pitch * 8).toFixed(1)}px)`,
+                  }}
+                />
+              </div>
+              <div className="text-[10px] leading-tight">
+                <div className="font-bold text-emerald-300 flex items-center gap-1">
+                  <span>GYRO</span>
+                  <span className="px-1 py-px rounded bg-emerald-500/20 border border-emerald-400/40 text-[8.5px] uppercase font-mono-tabular">
+                    {gyro.orientationMode === 'landscape' ? 'Horiz' : 'Vert'}
+                  </span>
+                </div>
+                <div className="font-mono-tabular text-slate-300 text-[9px]">
+                  Tilt {Math.round(gyro.bankDeg)}° · Pit {Math.round(gyro.pitchDeg)}°
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={gyro.recenter}
+                title="Set current phone tilt as level flight"
+                aria-label="Recenter gyroscope level"
+                className="inline-flex items-center gap-0.5 px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-cyan-400/50 text-[9.5px] font-bold text-cyan-200 cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>Zero</span>
+              </button>
+            </div>
+          )}
+          {gyro.statusNote && (
+            <div className="bg-amber-950/95 border border-amber-400/60 text-amber-100 rounded-lg px-2.5 py-1 text-[10px] font-medium shadow-lg max-w-[230px]">
+              {gyro.statusNote}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Left Thumb Arcade Controls (Boost / Climb / Descend / Throttle) */}
-      <div className="pl-safe pb-safe absolute left-2 bottom-2 sm:bottom-3 flex flex-col gap-1.5 pointer-events-auto">
-        <div className="flex items-center gap-1.5">
+      <div className="pl-safe pb-safe absolute left-2 bottom-2 sm:bottom-3 flex flex-col gap-1 sm:gap-1.5 pointer-events-auto">
+        <div className="flex items-center gap-1 sm:gap-1.5">
           <button
             type="button"
             onPointerDown={() => onSetInput({ pitch: 1 })}
@@ -316,10 +423,10 @@ export const FreeFlightHud: React.FC<FreeFlightHudProps> = ({
             onPointerLeave={() => onSetInput({ pitch: 0 })}
             onPointerCancel={() => onSetInput({ pitch: 0 })}
             aria-label="Climb altitude"
-            className="min-w-[44px] min-h-[44px] rounded-xl bg-[#070d19]/90 active:bg-cyan-500/35 border border-cyan-400/45 text-cyan-200 flex flex-col items-center justify-center cursor-pointer"
+            className="min-w-[38px] sm:min-w-[44px] min-h-[38px] sm:min-h-[44px] rounded-xl bg-[#070d19]/90 active:bg-cyan-500/35 border border-cyan-400/45 text-cyan-200 flex flex-col items-center justify-center cursor-pointer"
           >
-            <ChevronUp className="w-4 h-4" />
-            <span className="text-[9px] font-bold leading-none">UP</span>
+            <ChevronUp className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            <span className="text-[8.5px] sm:text-[9px] font-bold leading-none">UP</span>
           </button>
           <button
             type="button"
@@ -328,10 +435,10 @@ export const FreeFlightHud: React.FC<FreeFlightHudProps> = ({
             onPointerLeave={() => onSetInput({ pitch: 0 })}
             onPointerCancel={() => onSetInput({ pitch: 0 })}
             aria-label="Descend altitude"
-            className="min-w-[44px] min-h-[44px] rounded-xl bg-[#070d19]/90 active:bg-cyan-500/35 border border-cyan-400/45 text-cyan-200 flex flex-col items-center justify-center cursor-pointer"
+            className="min-w-[38px] sm:min-w-[44px] min-h-[38px] sm:min-h-[44px] rounded-xl bg-[#070d19]/90 active:bg-cyan-500/35 border border-cyan-400/45 text-cyan-200 flex flex-col items-center justify-center cursor-pointer"
           >
-            <ChevronDown className="w-4 h-4" />
-            <span className="text-[9px] font-bold leading-none">DN</span>
+            <ChevronDown className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            <span className="text-[8.5px] sm:text-[9px] font-bold leading-none">DN</span>
           </button>
           <button
             type="button"
@@ -340,21 +447,21 @@ export const FreeFlightHud: React.FC<FreeFlightHudProps> = ({
             onPointerLeave={() => onSetInput({ boost: false })}
             onPointerCancel={() => onSetInput({ boost: false })}
             aria-label="Boost speed"
-            className={`min-w-[52px] min-h-[44px] px-2 rounded-xl border font-bold text-[10px] flex flex-col items-center justify-center cursor-pointer ${
+            className={`min-w-[44px] sm:min-w-[52px] min-h-[38px] sm:min-h-[44px] px-1.5 sm:px-2 rounded-xl border font-bold text-[9px] sm:text-[10px] flex flex-col items-center justify-center cursor-pointer ${
               ff.boosting
                 ? 'bg-amber-400 text-slate-950 border-amber-200'
                 : 'bg-[#070d19]/90 text-amber-300 border-amber-400/55 active:bg-amber-400 active:text-slate-950'
             }`}
           >
-            <Flame className="w-4 h-4" />
+            <Flame className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             <span className="leading-none">BOOST</span>
           </button>
         </div>
 
         {/* Compact Throttle Slider + 1x/2x/4x Speed Scale */}
-        <div className="bg-[#070d19]/90 border border-slate-600/55 rounded-xl px-2.5 py-1.5 flex flex-col gap-1 w-[166px]">
-          <div className="flex items-center gap-2">
-            <span className="text-[9px] font-bold text-slate-300 uppercase">Thr</span>
+        <div className="bg-[#070d19]/90 border border-slate-600/55 rounded-xl px-2 py-1 sm:px-2.5 sm:py-1.5 flex flex-col gap-1 w-[128px] sm:w-[166px]">
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            <span className="text-[8.5px] sm:text-[9px] font-bold text-slate-300 uppercase">Thr</span>
             <input
               type="range"
               min={0}
@@ -364,7 +471,7 @@ export const FreeFlightHud: React.FC<FreeFlightHudProps> = ({
               aria-label="Aircraft throttle"
               className="w-full accent-cyan-400 h-1.5 cursor-pointer"
             />
-            <span className="text-[10px] font-mono-tabular text-cyan-200 w-7 text-right">
+            <span className="text-[9.5px] sm:text-[10px] font-mono-tabular text-cyan-200 w-7 text-right">
               {Math.round(ff.throttle * 100)}%
             </span>
           </div>
@@ -374,7 +481,7 @@ export const FreeFlightHud: React.FC<FreeFlightHudProps> = ({
                 key={mult}
                 type="button"
                 onClick={() => onSetSpeedScale(mult)}
-                className={`flex-1 py-0.5 rounded text-[9.5px] font-bold cursor-pointer border ${
+                className={`flex-1 py-0.5 rounded text-[9px] sm:text-[9.5px] font-bold cursor-pointer border ${
                   Math.abs(ff.speedScale - mult) < 0.1
                     ? 'bg-amber-400 text-slate-950 border-amber-200'
                     : 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
@@ -387,7 +494,7 @@ export const FreeFlightHud: React.FC<FreeFlightHudProps> = ({
         </div>
 
         {/* Educational Map Detail Toggles (Borders / Rivers / City Pop Bars / Labels) */}
-        <div className="flex items-center gap-1 flex-wrap max-w-[178px]">
+        <div className="flex items-center gap-1 flex-wrap max-w-[132px] sm:max-w-[178px]">
           {[
             { key: 'showBorders' as const, label: 'Borders', active: ff.showBorders, cls: 'bg-amber-400 text-slate-950 border-amber-200' },
             { key: 'showRivers' as const, label: 'Rivers', active: ff.showRivers, cls: 'bg-cyan-400 text-slate-950 border-cyan-200' },

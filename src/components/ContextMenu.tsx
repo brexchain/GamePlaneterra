@@ -92,6 +92,7 @@ import {
   RaceDifficulty,
   RaceTrackId,
   TerrainMode,
+  VisionDomeStationId,
   WasdTarget,
 } from '../types/earth';
 import { BottomNavTab, SkySubTab } from './IosBottomDock';
@@ -157,6 +158,14 @@ interface ContextMenuProps {
   }) => void;
   onViewConstellationHemisphere: (hemi: 'north' | 'south') => void;
   onOpenTfeUnion?: () => void;
+  onActivateVisionDome?: (
+    station: VisionDomeStationId,
+    opts?: {
+      phase?: 'sunrise' | 'noon' | 'sunset' | 'midnight' | 'now';
+      datePreset?: 'today' | 'equinox' | 'dec14' | 'solstice';
+      eyeView?: boolean;
+    }
+  ) => void;
   onOpenSkySubTab: (subTab: SkySubTab) => void;
   onSetDomeParams?: (opts: {
     height?: number;
@@ -336,12 +345,15 @@ const LABELS_AND_OPTICS_LAYERS: Array<[keyof LayerToggles, string]> = [
   ['sunTrack', 'Sun Analemma'],
   ['tropicLabels', 'Tropics & Equator Text'],
   ['moonTrack', 'Moon Analemma'],
+  ['radialTimeZones', 'Radial Zones (Flat)'],
+  ['actualTimeZones', 'Actual Time Zones'],
   ['constellations', 'Constellations (N & S)'],
   ['wanderingStars', 'Wandering Stars (5)'],
   ['coffeeCup', 'Coffee Cup'],
   ['secondSunCusp', '2nd Sun Cusp'],
   ['kobayashiOuter', 'Kobayashi 32 Lands'],
   ['antarcticaPins', 'Antarctica Stations (34)'],
+  ['visionDome', 'Atmospheric Vision Dome'],
   ['cityLabels', 'City Names (Walk & Map)'],
   ['lidarLabels', 'LiDAR Sites'],
   ['peakLabels', 'Peak Names'],
@@ -433,6 +445,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   onAnalemmaPreset,
   onViewConstellationHemisphere,
   onOpenTfeUnion,
+  onActivateVisionDome,
   onOpenSkySubTab,
   onSetDomeParams,
   onJumpTfeCheckpoint,
@@ -2160,6 +2173,38 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                   2nd Sun Rays
                 </button>
               </div>
+              {onActivateVisionDome && (
+                <div className="grid grid-cols-2 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onActivateVisionDome('unionGlacier', { datePreset: 'dec14' });
+                      onClose();
+                    }}
+                    className={`py-1 px-1.5 rounded text-[9.5px] font-semibold border cursor-pointer ${
+                      snap.tfeUnionMode && snap.tfeStationId === 'unionGlacier'
+                        ? 'bg-cyan-500/30 border-cyan-400 text-cyan-100'
+                        : 'bg-slate-800/85 border-slate-700 text-cyan-200 hover:border-cyan-400/60'
+                    }`}
+                  >
+                    Union Vision Dome
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onActivateVisionDome('puntaArenas', { phase: 'sunrise' });
+                      onClose();
+                    }}
+                    className={`py-1 px-1.5 rounded text-[9.5px] font-semibold border cursor-pointer ${
+                      snap.tfeUnionMode && snap.tfeStationId === 'puntaArenas'
+                        ? 'bg-amber-500/30 border-amber-400 text-amber-100'
+                        : 'bg-slate-800/85 border-slate-700 text-amber-200 hover:border-amber-400/60'
+                    }`}
+                  >
+                    Punta Arenas Dome
+                  </button>
+                </div>
+              )}
               <div className="grid grid-cols-5 gap-1">
                 {(
                   [
@@ -2861,11 +2906,19 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
               <>
                 <span className="font-semibold text-slate-100 inline-flex items-center gap-1.5">
                   <Move className="w-3 h-3 text-slate-400 shrink-0" />
-                  <Compass className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                  Map Options
+                  {snap.eyeView ? (
+                    <LighthouseIcon className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                  ) : (
+                    <Compass className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  )}
+                  {snap.eyeView ? 'Lighthouse Options' : 'Map Options'}
                 </span>
                 <span className="font-mono-tabular text-[10px] text-slate-400 truncate">
-                  {menu.hitValid ? `${menu.lat.toFixed(1)}°, ${menu.lon.toFixed(1)}°` : 'Space View'}
+                  {snap.eyeView
+                    ? `${snap.obsLocationLabel}`
+                    : menu.hitValid
+                      ? `${menu.lat.toFixed(1)}°, ${menu.lon.toFixed(1)}°`
+                      : 'Space View'}
                 </span>
               </>
             )}
@@ -2946,6 +2999,62 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                   </button>
                 </div>
               </div>
+
+              {/* Quick Lighthouse View Bar when inside Eye View */}
+              {snap.eyeView && (
+                <div className="rounded-lg bg-emerald-950/35 border border-emerald-400/40 p-1.5 space-y-1">
+                  <div className="flex items-center justify-between text-[9.5px] font-semibold uppercase tracking-wider text-emerald-300">
+                    <span>Lighthouse Quick Actions</span>
+                    <span className="font-mono-tabular text-slate-300">
+                      {formatAglReadout(snap.agl)} AGL
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-5 gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onToggleEyeView();
+                        onClose();
+                      }}
+                      className="col-span-2 py-1 px-1.5 rounded bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/55 text-[9.5px] font-semibold text-emerald-100 cursor-pointer"
+                    >
+                      Exit to Orbit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onSetAgl(0)}
+                      className="py-1 px-1 rounded bg-slate-800/85 hover:border-amber-400 border border-slate-700 text-[9.5px] font-mono-tabular text-slate-200 cursor-pointer"
+                    >
+                      0m
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onSetAgl(1000)}
+                      className="py-1 px-1 rounded bg-slate-800/85 hover:border-amber-400 border border-slate-700 text-[9.5px] font-mono-tabular text-slate-200 cursor-pointer"
+                    >
+                      1km
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onSetAgl(10000)}
+                      className="py-1 px-1 rounded bg-slate-800/85 hover:border-amber-400 border border-slate-700 text-[9.5px] font-mono-tabular text-slate-200 cursor-pointer"
+                    >
+                      10km
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onSetLayer('visionDome', !snap.layers.visionDome)}
+                    className={`w-full py-1 px-2 rounded border text-[9.5px] font-semibold cursor-pointer ${
+                      snap.layers.visionDome
+                        ? 'bg-cyan-500/30 border-cyan-400 text-cyan-100'
+                        : 'bg-slate-900/75 border-slate-700 text-slate-300 hover:border-cyan-400/60'
+                    }`}
+                  >
+                    {snap.layers.visionDome ? 'Atmospheric Vision Dome · ON' : 'Show Atmospheric Vision Dome'}
+                  </button>
+                </div>
+              )}
 
               {/* Clicked Spot Actions (Set NPC, 28m HD, Route, Ruler, Copy) */}
               {(menu.hitValid ||

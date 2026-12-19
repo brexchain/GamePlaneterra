@@ -276,6 +276,14 @@ interface ControlDrawerProps {
   onSetDisasterFilters: (opts: { ringOfFire?: boolean; earthquakes?: boolean; volcanoes?: boolean }) => void;
   onSelectDisaster: (id: string) => void;
   onFocusRingOfFire: () => void;
+  onActivateVisionDome?: (
+    station: import('../types/earth').VisionDomeStationId,
+    opts?: {
+      phase?: 'sunrise' | 'noon' | 'sunset' | 'midnight' | 'now';
+      datePreset?: 'today' | 'equinox' | 'dec14' | 'solstice';
+      eyeView?: boolean;
+    }
+  ) => void;
   onUseMyGps?: () => void;
   gpsBusy?: boolean;
 }
@@ -436,6 +444,7 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
   onSetDisasterFilters,
   onSelectDisaster,
   onFocusRingOfFire,
+  onActivateVisionDome,
   onUseMyGps,
   gpsBusy = false,
 }) => {
@@ -1099,6 +1108,8 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                   ['seasonalSnow', 'Seasonal Snow'],
                   ['sunTrack', 'Sun Analemma'],
                   ['moonTrack', 'Moon Analemma'],
+                  ['radialTimeZones', 'Radial Zones (Flat)'],
+                  ['actualTimeZones', 'Actual Time Zones'],
                   ['constellations', 'Constellations (N & S)'],
                   ['wanderingStars', 'Wandering Stars (5)'],
                   ['secondSunCusp', '2nd Sun Cusp'],
@@ -1260,6 +1271,22 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
               >
                 ☀ Union Glacier Dec 14 TFE · 24h Sun vs Flat Disk
               </button>
+              {onActivateVisionDome && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    onActivateVisionDome('puntaArenas', { phase: 'sunrise' });
+                    blurOnDone(e);
+                  }}
+                  className={`w-full py-1.5 px-2 rounded border text-[10.5px] font-semibold cursor-pointer text-left transition-colors ${
+                    snap.tfeUnionMode && snap.tfeStationId === 'puntaArenas'
+                      ? 'bg-amber-400 text-slate-950 border-amber-200'
+                      : 'border-amber-400/55 bg-amber-950/45 hover:bg-amber-900/60 text-amber-100'
+                  }`}
+                >
+                  ◐ Punta Arenas · Atmospheric Vision Dome (Rise / Set)
+                </button>
+              )}
             </div>
 
             <div className="pt-2 border-t border-slate-700/40 space-y-1.5">
@@ -1971,6 +1998,8 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                   ['sunMoon', 'Sun & moon'],
                   ['seasonalSnow', 'Seasonal snow'],
                   ['sunTrack', 'Sun year track'],
+                  ['radialTimeZones', 'Radial time zones'],
+                  ['actualTimeZones', 'Actual time zones'],
                   ['constellations', 'Constellations'],
                   ['magDots', 'Magnetic dots'],
                   ['magLines', 'Magnetic lines'],

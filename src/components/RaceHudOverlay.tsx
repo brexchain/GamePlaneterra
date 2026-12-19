@@ -627,6 +627,7 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
     if (id === 'subsea-trenches') return <Waves className="w-4 h-4 text-purple-300" />;
     if (id === 'telecom-cables') return <Cable className="w-4 h-4 text-cyan-300" />;
     if (id === 'yacht-current') return <Anchor className="w-4 h-4 text-teal-300" />;
+    if (id === 'river-current') return <Waves className="w-4 h-4 text-cyan-300" />;
     return <Orbit className="w-4 h-4 text-sky-300" />;
   };
 
@@ -1102,6 +1103,7 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
                   ['tropics-bus', 'triple-belt-grand', '3-Belt'],
                   ['analemma-africa', 'africa-analemma-plane', 'Analemma'],
                   ['eclipse-chase', 'eclipse-2027-luxor', 'Eclipse'],
+                  ['river-current', 'river-nile', 'Rivers'],
                 ] as Array<[RaceTrackId, string, string]>
               ).map(([tId, sId, label]) => {
                 const isCur = race.trackId === tId && race.subRouteId === sId;
@@ -1337,6 +1339,20 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
                 {race.trackId === 'yacht-current' && (
                   <div className="font-mono-tabular text-[9.5px] text-slate-400">
                     {coveredNm.toLocaleString('en-US')} / {totalNm.toLocaleString('en-US')} nm
+                  </div>
+                )}
+                {race.isRiverCurrent && (
+                  <div className="flex items-center justify-between text-[9.5px] font-mono-tabular">
+                    <span className="text-cyan-300">Current Flow</span>
+                    <span
+                      className={`font-bold ${
+                        (race.riverCurrentBoostPct ?? 0) > 0 ? 'text-emerald-300' : 'text-slate-400'
+                      }`}
+                    >
+                      {(race.riverCurrentBoostPct ?? 0) > 0
+                        ? `+${race.riverCurrentBoostPct}% Boost`
+                        : 'Edge Drag'}
+                    </span>
                   </div>
                 )}
                 <div className="h-1.5 bg-slate-800 rounded-md overflow-hidden">

@@ -723,6 +723,15 @@ export function createGeoOverlay3D(
       famousSite: peakMeta?.famousSite ?? `${name} towering mountain peak (${elevM.toLocaleString()} m)`,
       animals: peakMeta?.animals ?? 'Mountain goats, eagles & hardy alpine wildlife',
       funFact: peakMeta?.funFact ?? `${name} rises ${elevM.toLocaleString()} meters above sea level!`,
+      webcamType: peakMeta?.webcamType,
+      webcamUrl: peakMeta?.webcamUrl,
+      webcamLabel: peakMeta?.webcamLabel,
+      webcamPreviewUrl: peakMeta?.webcamPreviewUrl,
+      secondaryWebcamUrl: peakMeta?.secondaryWebcamUrl,
+      secondaryWebcamLabel: peakMeta?.secondaryWebcamLabel,
+      liveNote: peakMeta?.liveNote,
+      wikipediaUrl: peakMeta?.wikipediaUrl,
+      photoGalleryUrl: peakMeta?.photoGalleryUrl,
     };
     el.innerHTML =
       `<span style="color:${pColor.css};margin-right:3px">▲</span>${peakMeta?.country ? makeFlagImgHtml(peakMeta.country, peakMeta.country) : ''}${name} <span style="color:#cbd5e1;font-family:'JetBrains Mono',monospace;font-size:9.5px;">${elevM.toLocaleString()}m</span>`;
@@ -1075,8 +1084,9 @@ export function createGeoOverlay3D(
         c.a.el.style.display = 'block';
         c.a.el.style.left = `${c.sx.toFixed(1)}px`;
         c.a.el.style.top = `${c.sy.toFixed(1)}px`;
-        c.a.el.style.pointerEvents = overviewMode ? 'auto' : 'none';
-        c.a.el.style.cursor = overviewMode ? 'pointer' : 'default';
+        const interactive = overviewMode || c.a.kind === 'peak';
+        c.a.el.style.pointerEvents = interactive ? 'auto' : 'none';
+        c.a.el.style.cursor = interactive ? 'pointer' : 'default';
         shown += 1;
       }
     },

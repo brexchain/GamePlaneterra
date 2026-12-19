@@ -13,7 +13,14 @@ import {
   Sun,
   X,
 } from 'lucide-react';
-import { computeTfeUnionTelemetry } from '../engine/astronomy';
+import {
+  PUNTA_ARENAS_LAT,
+  PUNTA_ARENAS_LON,
+  UNION_GLACIER_LAT,
+  UNION_GLACIER_LON,
+  computeTfeUnionTelemetry,
+  findStationSolarEvents,
+} from '../engine/astronomy';
 import {
   FirmamentShapeMode,
   MAX_DOME_CONVEXITY,
@@ -26,13 +33,19 @@ import {
   MIN_WATER_IOR,
 } from '../engine/domeRaytracer';
 import { useDraggablePanel } from '../hooks/useDraggablePanel';
-import { EngineSnapshot } from '../types/earth';
+import { EngineSnapshot, VisionDomeStationId } from '../types/earth';
 
 interface TfeUnionCardProps {
   snap: EngineSnapshot;
   rightDockOpen?: boolean;
   onClose: () => void;
+  onSelectStation?: (station: VisionDomeStationId) => void;
+  onJumpPhase?: (
+    phase: 'sunrise' | 'noon' | 'sunset' | 'midnight',
+    datePreset?: 'today' | 'equinox' | 'dec14' | 'solstice'
+  ) => void;
   onJumpCheckpoint: (utcHour: 0 | 6 | 12 | 18, solsticeDec21?: boolean) => void;
+  onToggleVisionDome?: (enabled: boolean) => void;
   onToggleEyeView: () => void;
   onToggleSecondSun: (enabled: boolean) => void;
   onToggleKobayashiOuter?: (enabled: boolean) => void;
@@ -81,7 +94,10 @@ export const TfeUnionCard: React.FC<TfeUnionCardProps> = ({
   snap,
   rightDockOpen = false,
   onClose,
+  onSelectStation,
+  onJumpPhase,
   onJumpCheckpoint,
+  onToggleVisionDome,
   onToggleEyeView,
   onToggleSecondSun,
   onToggleKobayashiOuter,
@@ -92,8 +108,16 @@ export const TfeUnionCard: React.FC<TfeUnionCardProps> = ({
   onSetPlaying,
 }) => {
   const [minimized, setMinimized] = useState(false);
+  const [activeDatePreset, setActiveDatePreset] = useState<'today' | 'equinox' | 'dec14' | 'solstice'>(
+    snap.tfeStationId === 'puntaArenas' ? 'today' : 'dec14'
+  );
   const radarRef = useRef<HTMLCanvasElement | null>(null);
   const { setPanelRef, dragStyle, isDragging, dragHandleProps } = useDraggablePanel();
+
+  const stationId: VisionDomeStationId = snap.tfeStationId ?? 'unionGlacier';
+  const isPunta = stationId === 'puntaArenas';
+  const obsLat = isPunta ? PUNTA_ARENAS_LAT : UNION_GLACIER_LAT;
+  const obsLon = isPunta ? PUNTA_ARENAS_LON : UNION_GLACIER_LON;
 
   const telem = computeTfeUnionTelemetry(
     snap.simTimeMs,
@@ -102,13 +126,22 @@ export const TfeUnionCard: React.FC<TfeUnionCardProps> = ({
     snap.domeConvexity,
     snap.firmamentShape,
     snap.firmamentWaterIor,
-    snap.firmamentShellThickness
+    snap.firmamentShellThickness,
+    obsLat,
+    obsLon
   );
+  const events = findStationSolarEvents(obsLat, obsLon, snap.simTimeMs);
   const utcDate = new Date(snap.simTimeMs);
   const activeHour = utcDate.getUTCHours();
   const isDec21 = utcDate.getUTCMonth() === 11 && utcDate.getUTCDate() === 21;
   const isPlaying = Math.abs(snap.timeSpeed) >= 60;
   const shadowAz = telem.obsShadowAz;
+
+  const fmtUtcHm = (ms: number | null) => {
+    if (ms === null || !Number.isFinite(ms)) return '—';
+    const d = new Date(ms);
+    return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')} UTC`;
+  };
 
   const blurOnDone = (e: React.SyntheticEvent<HTMLElement>) => {
     (e.currentTarget as HTMLElement).blur();
@@ -352,13 +385,15 @@ export const TfeUnionCard: React.FC<TfeUnionCardProps> = ({
           <div className="inline-flex items-center gap-1.5 text-[10.5px] uppercase tracking-wider font-semibold text-cyan-300">
             <Move className="w-3 h-3 text-slate-400 shrink-0" />
             <Compass className="w-3.5 h-3.5 shrink-0" />
-            <span>Dec 14, 2024 · TFE 2-Yr Check</span>
+            <span>{isPunta ? 'Atmospheric Vision Dome' : 'Dec 14, 2024 · TFE 2-Yr Check'}</span>
           </div>
           <h2 className="text-sm font-bold text-slate-100 leading-snug truncate mt-0.5">
-            Union Glacier · 24h Sun vs Flat Disk
+            {isPunta
+              ? 'Punta Arenas · Sunrise & Sunset'
+              : 'Union Glacier · 24h Sun vs Flat Disk'}
           </h2>
           <div className="text-[10.5px] text-slate-400 font-mono-tabular truncate">
-            79.77° S, 83.27° W · {formatUtcStamp(snap.simTimeMs)}
+            {Math.abs(obsLat).toFixed(2)}° S, {Math.abs(obsLon).toFixed(2)}° W · {formatUtcStamp(snap.simTimeMs)}
           </div>
         </div>
         <div className="flex items-center gap-1 shrink-0">
@@ -391,6 +426,72 @@ export const TfeUnionCard: React.FC<TfeUnionCardProps> = ({
 
       {!minimized && (
         <>
+          {/* 2-Tab Station Switcher + Sunrise / Sunset Events */}
+          {onSelectStation && (
+            <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-900/90 border border-slate-700/60 p-1">
+              <button
+                type="button"
+                aria-pressed={!isPunta}
+                onClick={(e) => {
+                  onSelectStation('unionGlacier');
+                  blurOnDone(e);
+                }}
+                className={`py-1 px-2 rounded-md text-[10.5px] font-semibold cursor-pointer transition-colors ${
+                  !isPunta
+                    ? 'bg-cyan-500 text-slate-950 shadow'
+                    : 'text-slate-300 hover:bg-slate-800'
+                }`}
+              >
+                Union Glacier · 79.8°S
+              </button>
+              <button
+                type="button"
+                aria-pressed={isPunta}
+                onClick={(e) => {
+                  onSelectStation('puntaArenas');
+                  blurOnDone(e);
+                }}
+                className={`py-1 px-2 rounded-md text-[10.5px] font-semibold cursor-pointer transition-colors ${
+                  isPunta
+                    ? 'bg-amber-400 text-slate-950 shadow'
+                    : 'text-slate-300 hover:bg-slate-800'
+                }`}
+              >
+                Punta Arenas · 53.2°S
+              </button>
+            </div>
+          )}
+
+          {/* Solar Event & Daylight Readout */}
+          <div className="rounded-lg bg-slate-900/85 border border-slate-700/60 px-2 py-1.5 font-mono-tabular text-[10px] space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-slate-400 uppercase text-[9.5px] font-semibold">
+                {events.regime === 'midnightSun'
+                  ? '24h Midnight Sun Regime'
+                  : events.regime === 'polarNight'
+                    ? 'Polar Night Regime'
+                    : `${events.daylightHours.toFixed(1)}h Daylight Cycle`}
+              </span>
+              <span className="text-amber-300 font-semibold">{telem.localSolarTimeLabel}</span>
+            </div>
+            <div className="grid grid-cols-2 gap-x-2 text-slate-200">
+              <span>
+                Rise:{' '}
+                <strong className="text-emerald-300">
+                  {events.sunriseUtcMs !== null ? fmtUtcHm(events.sunriseUtcMs) : 'None'}
+                </strong>
+                {events.sunriseAzDeg !== null && ` (${Math.round(events.sunriseAzDeg)}°)`}
+              </span>
+              <span className="text-right">
+                Set:{' '}
+                <strong className="text-orange-300">
+                  {events.sunsetUtcMs !== null ? fmtUtcHm(events.sunsetUtcMs) : 'None'}
+                </strong>
+                {events.sunsetAzDeg !== null && ` (${Math.round(events.sunsetAzDeg)}°)`}
+              </span>
+            </div>
+          </div>
+
           {/* Radar + Legend */}
           <div className="flex items-center gap-2.5 rounded-lg bg-slate-900/90 border border-slate-700/60 p-2">
             <canvas
@@ -648,6 +749,67 @@ export const TfeUnionCard: React.FC<TfeUnionCardProps> = ({
             </div>
           )}
 
+          {/* Date Presets & Solar Phase Jumps */}
+          {onJumpPhase && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-1 text-[10px] font-semibold uppercase tracking-wide text-slate-300">
+                <span>Date &amp; Horizon Phases</span>
+                <span className="text-slate-400 font-normal">
+                  {telem.phaseLabel.split(' · ')[0]}
+                </span>
+              </div>
+              <div className="grid grid-cols-4 gap-1">
+                {(
+                  [
+                    ['today', 'Today'],
+                    ['equinox', 'Equinox'],
+                    ['dec14', 'Dec 14'],
+                    ['solstice', 'Dec 21'],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={(e) => {
+                      setActiveDatePreset(id);
+                      onJumpPhase('noon', id);
+                      blurOnDone(e);
+                    }}
+                    className={`py-1 px-1 rounded-md border text-[10px] font-semibold cursor-pointer transition-colors ${
+                      activeDatePreset === id
+                        ? 'bg-amber-500 text-slate-950 border-amber-300'
+                        : 'bg-slate-800/80 hover:border-amber-400/70 border-slate-700/60 text-slate-200'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="grid grid-cols-4 gap-1">
+                {(
+                  [
+                    ['sunrise', 'Sunrise'],
+                    ['noon', 'Noon'],
+                    ['sunset', 'Sunset'],
+                    ['midnight', 'Midnight'],
+                  ] as const
+                ).map(([phase, label]) => (
+                  <button
+                    key={phase}
+                    type="button"
+                    onClick={(e) => {
+                      onJumpPhase(phase, activeDatePreset);
+                      blurOnDone(e);
+                    }}
+                    className="py-1 px-1 rounded-md border border-slate-700/60 bg-slate-800/85 hover:border-cyan-400/70 text-[10px] font-semibold text-cyan-100 cursor-pointer transition-colors"
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* 4 TFE Checkpoints + Dec 21 + Playback */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-1 text-[10px] font-semibold uppercase tracking-wide text-slate-300">
@@ -709,8 +871,26 @@ export const TfeUnionCard: React.FC<TfeUnionCardProps> = ({
             </div>
           </div>
 
-          {/* 4 Geometry & Sky Comparison Toggles */}
+          {/* Geometry & Sky Comparison Toggles */}
           <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-slate-700/50">
+            {onToggleVisionDome && (
+              <button
+                type="button"
+                aria-pressed={snap.layers.visionDome}
+                onClick={(e) => {
+                  onToggleVisionDome(!snap.layers.visionDome);
+                  blurOnDone(e);
+                }}
+                className={`col-span-2 inline-flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md border text-[10.5px] font-semibold cursor-pointer transition-colors ${
+                  snap.layers.visionDome
+                    ? 'bg-cyan-500/30 text-cyan-100 border-cyan-400'
+                    : 'bg-slate-800/85 hover:border-cyan-400/70 border-slate-700/60 text-slate-200'
+                }`}
+              >
+                <Compass className="w-3.5 h-3.5 shrink-0" />
+                <span>{snap.layers.visionDome ? 'Atmospheric Vision Dome 3D · ON' : 'Show Atmospheric Vision Dome 3D'}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={(e) => {
@@ -724,7 +904,7 @@ export const TfeUnionCard: React.FC<TfeUnionCardProps> = ({
               }`}
             >
               <Eye className="w-3.5 h-3.5 shrink-0" />
-              <span>{snap.eyeView ? 'Eye View · ON' : 'Camp Eye View'}</span>
+              <span>{snap.eyeView ? 'Eye View · ON' : isPunta ? 'City Eye View' : 'Camp Eye View'}</span>
             </button>
 
             <button

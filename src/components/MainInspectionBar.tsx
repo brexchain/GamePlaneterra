@@ -29,6 +29,7 @@ import {
   Moon,
   Mountain,
   Orbit,
+  Pause,
   Plane,
   Play,
   Plus,
@@ -48,8 +49,10 @@ import {
   aglToSliderValue,
   formatAglDistance,
   formatSimUtc,
+  formatTimeSpeedLabel,
   sliderValueToAgl,
 } from '../engine/astronomy';
+import { describeSubsolarClock } from '../engine/solarClock';
 import { useDraggablePanel } from '../hooks/useDraggablePanel';
 import {
   CityPairEndpoint,
@@ -57,6 +60,7 @@ import {
   EyeAltitudePreset,
   ObsWeatherInfo,
   TerrainMode,
+  VisionDomeStationId,
   WasdTarget,
 } from '../types/earth';
 import { LighthouseIcon } from './LighthouseIcon';
@@ -81,7 +85,14 @@ interface MainInspectionBarProps {
   onToggleMode: (mode: TerrainMode) => void;
   onAnalemmaPreset?: (opts?: {
     target?: 'sun' | 'moon' | 'both';
-    viewPreset?: 'top' | 'oblique' | 'groundUp' | 'horizon' | 'fromEurope' | 'foregroundSpin';
+    viewPreset?:
+      | 'top'
+      | 'oblique'
+      | 'groundUp'
+      | 'horizon'
+      | 'fromEurope'
+      | 'foregroundSpin'
+      | 'globeShowcase';
     clearDistractions?: boolean;
   }) => void;
   onToggleGlobe: () => void;
@@ -97,6 +108,18 @@ interface MainInspectionBarProps {
   onSetAgl?: (agl: number) => void;
   onSetWasdTarget?: (target: WasdTarget) => void;
   onFocusNpcOrbit?: () => void;
+  onSetTimePlayback?: (action: 'play' | 'pause' | 'reverse') => void;
+  onSetTimeWarpSpeed?: (speedMag: number, dir?: 1 | -1) => void;
+  onSetSpeed?: (val: string) => void;
+  onToggleSunClockZones?: () => void;
+  onActivateVisionDome?: (
+    station: VisionDomeStationId,
+    opts?: {
+      phase?: 'sunrise' | 'noon' | 'sunset' | 'midnight' | 'now';
+      datePreset?: 'today' | 'equinox' | 'dec14' | 'solstice';
+      eyeView?: boolean;
+    }
+  ) => void;
 }
 
 interface SearchPlaceItem {
@@ -134,6 +157,25 @@ const VIEW_ALTITUDE_PRESETS: Array<{
   { id: 'moon', label: 'Moon', title: 'Moon orbit height (~4,003 km AGL)', agl: NPC_MOON_AGL_M },
   { id: 'sun', label: 'Sun', title: 'Sun orbit height (~4,804 km AGL)', agl: NPC_SUN_AGL_M },
 ];
+
+const TIME_WARP_PRESETS: Array<{ label: string; mag: number; title: string }> = [
+  { label: '1× Clock', mag: 1, title: 'Real-time 24h Sun Clock (1× · 15°/h · ~1,670 km/h at Equator)' },
+  { label: '1m/s', mag: 60, title: '1 minute per second' },
+  { label: '15m/s', mag: 900, title: '15 minutes per second' },
+  { label: '1h/s', mag: 3600, title: '1 hour per second (default)' },
+  { label: '6h/s', mag: 21600, title: '6 hours per second' },
+  { label: '12h/s', mag: 43200, title: '12 hours per second' },
+  { label: '1d/s', mag: 86400, title: '1 day per second' },
+  { label: '7d/s', mag: 604800, title: '7 days (1 week) per second' },
+  { label: '30d/s', mag: 2592000, title: '30 days (1 month) per second' },
+];
+
+function formatCompactSpeedChip(mag: number): string {
+  if (mag === 1) return '1× Clock';
+  const match = TIME_WARP_PRESETS.find((p) => p.mag === mag);
+  if (match) return match.label;
+  return formatTimeSpeedLabel(mag, 1, false).replace(/^[▶◀\s−]+/, '');
+}
 
 function degToCompass(deg: number): string {
   const dirs = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
@@ -278,9 +320,18 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
   onSetAgl,
   onSetWasdTarget,
   onFocusNpcOrbit,
+  onSetTimePlayback,
+  onSetTimeWarpSpeed,
+  onSetSpeed,
+  onToggleSunClockZones,
+  onActivateVisionDome,
 }) => {
   const [jumpOpen, setJumpOpen] = useState(false);
   const [pairOpen, setPairOpen] = useState(false);
+  const [speedMenuOpen, setSpeedMenuOpen] = useState(false);
+  const [locationMenuOpen, setLocationMenuOpen] = useState(false);
+  const [viewsMenuOpen, setViewsMenuOpen] = useState(false);
+  const [cameraMenuOpen, setCameraMenuOpen] = useState(false);
   const [draftStops, setDraftStops] = useState<Array<CityPairEndpoint | null>>(() =>
     snap.cityPair.stops.length >= 2
       ? snap.cityPair.stops
@@ -298,6 +349,10 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const searchInputRef = useRef<HTMLInputElement>(null);
   const jumpContainerRef = useRef<HTMLDivElement>(null);
+  const speedMenuRef = useRef<HTMLDivElement>(null);
+  const locationMenuRef = useRef<HTMLDivElement>(null);
+  const viewsMenuRef = useRef<HTMLDivElement>(null);
+  const cameraMenuRef = useRef<HTMLDivElement>(null);
   const {
     setPanelRef: setPairPanelRef,
     dragStyle: pairDragStyle,
@@ -394,15 +449,23 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setPairOpen(false);
+        setSpeedMenuOpen(false);
+        setLocationMenuOpen(false);
+        setViewsMenuOpen(false);
+        setCameraMenuOpen(false);
         setJumpOpen((prev) => !prev);
       } else if (e.key === 'Escape') {
         if (jumpOpen) setJumpOpen(false);
         if (pairOpen) setPairOpen(false);
+        if (speedMenuOpen) setSpeedMenuOpen(false);
+        if (locationMenuOpen) setLocationMenuOpen(false);
+        if (viewsMenuOpen) setViewsMenuOpen(false);
+        if (cameraMenuOpen) setCameraMenuOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [jumpOpen, pairOpen]);
+  }, [jumpOpen, pairOpen, speedMenuOpen, locationMenuOpen, viewsMenuOpen, cameraMenuOpen]);
 
   useEffect(() => {
     if (jumpOpen) {
@@ -413,16 +476,38 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
   }, [jumpOpen]);
 
   useEffect(() => {
-    if (!jumpOpen && !pairOpen) return;
+    if (
+      !jumpOpen &&
+      !pairOpen &&
+      !speedMenuOpen &&
+      !locationMenuOpen &&
+      !viewsMenuOpen &&
+      !cameraMenuOpen
+    ) {
+      return;
+    }
     const handleOutside = (e: PointerEvent) => {
-      if (jumpContainerRef.current && !jumpContainerRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (jumpContainerRef.current && !jumpContainerRef.current.contains(target)) {
         setJumpOpen(false);
         setPairOpen(false);
+      }
+      if (speedMenuRef.current && !speedMenuRef.current.contains(target)) {
+        setSpeedMenuOpen(false);
+      }
+      if (locationMenuRef.current && !locationMenuRef.current.contains(target)) {
+        setLocationMenuOpen(false);
+      }
+      if (viewsMenuRef.current && !viewsMenuRef.current.contains(target)) {
+        setViewsMenuOpen(false);
+      }
+      if (cameraMenuRef.current && !cameraMenuRef.current.contains(target)) {
+        setCameraMenuOpen(false);
       }
     };
     window.addEventListener('pointerdown', handleOutside);
     return () => window.removeEventListener('pointerdown', handleOutside);
-  }, [jumpOpen, pairOpen]);
+  }, [jumpOpen, pairOpen, speedMenuOpen, locationMenuOpen, viewsMenuOpen, cameraMenuOpen]);
 
   useEffect(() => {
     const stops = snap.cityPair.stops;
@@ -451,6 +536,14 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
   const wxCondition = shortWeatherCondition(wx, snap.obsSunAlt);
   const normFlipDeg = ((snap.flipDeg % 360) + 360) % 360;
   const isFlipped = normFlipDeg > 90 && normFlipDeg < 270;
+  const isTimePaused = snap.speedValue === '0';
+  const isTimeAna = snap.speedValue === 'ana';
+  const isTimeMoonAna = snap.speedValue === 'moonAna';
+  const timeSpeedText = formatTimeSpeedLabel(
+    snap.timeSpeed,
+    snap.timeDir,
+    isTimeMoonAna ? 'moon' : isTimeAna ? 'sun' : false
+  );
 
   const blurOnDone = (e: React.SyntheticEvent<HTMLElement>) => {
     (e.currentTarget as HTMLElement).blur();
@@ -646,6 +739,29 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
           <span className="font-mono-tabular text-emerald-300 hidden sm:inline">
             {localSolar} · {dayState.short}
           </span>
+          {onSetTimePlayback && (
+            <button
+              type="button"
+              title={isTimePaused ? 'Play simulation (1h/s)' : `Pause simulation (${timeSpeedText})`}
+              aria-label={isTimePaused ? 'Play simulation' : 'Pause simulation'}
+              onClick={(e) => {
+                onSetTimePlayback(isTimePaused ? 'play' : 'pause');
+                blurOnDone(e);
+              }}
+              className={`inline-flex items-center gap-1 min-h-[28px] px-2.5 py-0.5 rounded-lg border text-[11px] font-bold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                isTimePaused
+                  ? 'bg-emerald-500 text-slate-950 border-emerald-300 shadow'
+                  : 'bg-emerald-500/20 text-emerald-100 border-emerald-400/70 hover:bg-emerald-500/30'
+              }`}
+            >
+              {isTimePaused ? (
+                <Play className="w-3 h-3 fill-current shrink-0" />
+              ) : (
+                <Pause className="w-3 h-3 fill-current shrink-0" />
+              )}
+              <span>{isTimePaused ? 'Play' : timeSpeedText}</span>
+            </button>
+          )}
           <button
             type="button"
             title="Expand Top Bar, Views & Inspect"
@@ -1228,20 +1344,22 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
 
         {/* Top-Right Compact Telemetry Panel: Location · Weather Icon & Temp · Time & Day/Night · NPC Elev & Coords · Minus + Red X */}
         <div
+          ref={locationMenuRef}
           className="relative flex flex-col items-end pointer-events-auto ml-auto"
           onPointerDown={(e) => e.stopPropagation()}
         >
           <div className="inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1 min-h-[38px] bg-[#0a101d]/94 border border-slate-400/22 rounded-xl shadow-xl max-w-[calc(100vw-16px)] text-[11px]">
-            {/* Location + Lighthouse toggle */}
+            {/* Location + Lighthouse dropdown trigger (DOM path preserved verbatim) */}
             <button
               type="button"
-              title={
-                snap.eyeView
-                  ? 'Lighthouse View Active — click to switch to orbit'
-                  : 'Click to enter Lighthouse View at this location'
-              }
+              aria-haspopup="menu"
+              aria-expanded={locationMenuOpen}
+              title="Location, Lighthouse View, Vision Domes & Altitudes"
               onClick={(e) => {
-                onToggleEyeView();
+                setSpeedMenuOpen(false);
+                setViewsMenuOpen(false);
+                setCameraMenuOpen(false);
+                setLocationMenuOpen((prev) => !prev);
                 blurOnDone(e);
               }}
               className="inline-flex items-center gap-1 min-w-0 cursor-pointer group whitespace-nowrap shrink-0"
@@ -1258,6 +1376,11 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
               >
                 {snap.obsLocationLabel}
               </span>
+              <ChevronDown
+                className={`w-3 h-3 shrink-0 opacity-80 transition-transform ${
+                  locationMenuOpen ? 'rotate-180 text-sky-300' : 'text-slate-400'
+                }`}
+              />
             </button>
 
             <span aria-hidden="true" className="text-slate-600 select-none">·</span>
@@ -1293,6 +1416,232 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
                 </span>
               )}
             </button>
+
+            <span aria-hidden="true" className="text-slate-600 select-none">·</span>
+
+            {/* Prominent Play / Pause + Interactive Speed Selector */}
+            {onSetTimePlayback && (
+              <div ref={speedMenuRef} className="relative inline-flex items-center gap-0.5 shrink-0">
+                <button
+                  type="button"
+                  title={
+                    isTimePaused
+                      ? 'Play Earth & Sky simulation (default 1h/s)'
+                      : `Running at ${timeSpeedText} — click to pause`
+                  }
+                  aria-label={isTimePaused ? 'Play simulation' : 'Pause simulation'}
+                  onClick={(e) => {
+                    onSetTimePlayback(isTimePaused ? 'play' : 'pause');
+                    blurOnDone(e);
+                  }}
+                  className={`inline-flex items-center gap-1 min-h-[28px] px-2.5 py-0.5 rounded-lg border text-[11px] font-bold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                    isTimePaused
+                      ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 border-emerald-300 shadow-md'
+                      : 'bg-emerald-500/25 hover:bg-emerald-500/35 text-emerald-100 border-emerald-400/75'
+                  }`}
+                >
+                  {isTimePaused ? (
+                    <Play className="w-3.5 h-3.5 fill-current shrink-0" />
+                  ) : (
+                    <Pause className="w-3 h-3 fill-current shrink-0" />
+                  )}
+                  <span className="font-mono-tabular">{isTimePaused ? 'Play' : timeSpeedText}</span>
+                </button>
+                {onSetTimeWarpSpeed && (() => {
+                  const activeMag = snap.timeSpeedMag || Math.abs(snap.timeSpeed) || 3600;
+                  const chipLabel = isTimeAna
+                    ? 'Sun Ana'
+                    : isTimeMoonAna
+                      ? 'Moon Ana'
+                      : `${snap.timeDir < 0 ? '−' : ''}${formatCompactSpeedChip(activeMag)}`;
+                  const isNonDefault = isTimeAna || isTimeMoonAna || activeMag !== 3600 || snap.timeDir < 0;
+                  return (
+                    <>
+                      <button
+                        type="button"
+                        aria-haspopup="menu"
+                        aria-expanded={speedMenuOpen}
+                        title="Choose simulation time speed (1×, 1m/s, 1h/s, 6h/s, 1d/s, Analemma…)"
+                        onClick={(e) => {
+                          setSpeedMenuOpen((prev) => !prev);
+                          blurOnDone(e);
+                        }}
+                        className={`inline-flex items-center gap-0.5 min-h-[28px] px-1.5 py-0.5 rounded-lg border text-[10px] font-mono-tabular font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                          speedMenuOpen
+                            ? 'border-sky-400 bg-sky-500/25 text-sky-100'
+                            : isNonDefault
+                              ? 'border-amber-400/70 bg-amber-500/15 hover:border-amber-300 text-amber-200'
+                              : 'border-slate-600/60 bg-slate-800/90 hover:border-sky-400/70 text-slate-200'
+                        }`}
+                      >
+                        <span>{chipLabel}</span>
+                        <ChevronDown className={`w-3 h-3 opacity-80 shrink-0 transition-transform ${speedMenuOpen ? 'rotate-180' : ''}`} />
+                      </button>
+
+                      {speedMenuOpen && (() => {
+                        const subsolar = describeSubsolarClock(snap.sunLon, snap.sunLat);
+                        return (
+                          <div
+                            role="menu"
+                            aria-label="Simulation speed options"
+                            className="absolute right-0 top-full mt-1.5 z-50 w-64 p-2 bg-[#0a101d]/98 border border-slate-400/35 rounded-xl shadow-2xl backdrop-blur-md text-[11px]"
+                          >
+                            <div className="flex items-center justify-between px-1 pb-1.5 mb-1.5 border-b border-slate-700/70">
+                              <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-300">
+                                <Clock className="w-3 h-3 text-sky-300" />
+                                Time Speed
+                              </span>
+                              {isNonDefault && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    onSetTimeWarpSpeed(3600, 1);
+                                    setSpeedMenuOpen(false);
+                                    blurOnDone(e);
+                                  }}
+                                  className="text-[10px] font-semibold text-amber-300 hover:text-amber-200 cursor-pointer"
+                                >
+                                  Reset 1h/s
+                                </button>
+                              )}
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-1 mb-1.5">
+                              <button
+                                type="button"
+                                role="menuitemradio"
+                                aria-checked={snap.timeDir < 0}
+                                onClick={(e) => {
+                                  onSetTimeWarpSpeed(activeMag, -1);
+                                  setSpeedMenuOpen(false);
+                                  blurOnDone(e);
+                                }}
+                                className={`px-2 py-1 rounded-lg border text-[10.5px] font-semibold cursor-pointer transition-colors ${
+                                  snap.timeDir < 0
+                                    ? 'bg-amber-500/25 border-amber-400/80 text-amber-100'
+                                    : 'bg-slate-800/70 border-slate-700/70 text-slate-300 hover:border-slate-500'
+                                }`}
+                              >
+                                ◀ Reverse
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitemradio"
+                                aria-checked={snap.timeDir >= 0}
+                                onClick={(e) => {
+                                  onSetTimeWarpSpeed(activeMag, 1);
+                                  setSpeedMenuOpen(false);
+                                  blurOnDone(e);
+                                }}
+                                className={`px-2 py-1 rounded-lg border text-[10.5px] font-semibold cursor-pointer transition-colors ${
+                                  snap.timeDir >= 0
+                                    ? 'bg-emerald-500/25 border-emerald-400/80 text-emerald-100'
+                                    : 'bg-slate-800/70 border-slate-700/70 text-slate-300 hover:border-slate-500'
+                                }`}
+                              >
+                                Forward ▶
+                              </button>
+                            </div>
+
+                            <div className="grid grid-cols-3 gap-1">
+                              {TIME_WARP_PRESETS.map((preset) => {
+                                const isSelected = !isTimeAna && !isTimeMoonAna && activeMag === preset.mag;
+                                return (
+                                  <button
+                                    key={preset.mag}
+                                    type="button"
+                                    role="menuitemradio"
+                                    aria-checked={isSelected}
+                                    title={preset.title}
+                                    onClick={(e) => {
+                                      onSetTimeWarpSpeed(preset.mag, snap.timeDir);
+                                      setSpeedMenuOpen(false);
+                                      blurOnDone(e);
+                                    }}
+                                    className={`px-1.5 py-1 rounded-lg border font-mono-tabular text-[10.5px] font-semibold cursor-pointer transition-colors ${
+                                      isSelected
+                                        ? 'bg-sky-500/30 border-sky-400 text-sky-100 shadow-sm'
+                                        : 'bg-slate-800/80 border-slate-700/70 text-slate-200 hover:border-sky-400/60 hover:text-white'
+                                    }`}
+                                  >
+                                    {preset.label}
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            {onSetSpeed && (
+                              <div className="grid grid-cols-2 gap-1 mt-1.5 pt-1.5 border-t border-slate-700/70">
+                                <button
+                                  type="button"
+                                  role="menuitemradio"
+                                  aria-checked={isTimeAna}
+                                  title="Step 1 solar day per frame to trace the Sun Analemma"
+                                  onClick={(e) => {
+                                    onSetSpeed('ana');
+                                    setSpeedMenuOpen(false);
+                                    blurOnDone(e);
+                                  }}
+                                  className={`inline-flex items-center justify-center gap-1 px-1.5 py-1 rounded-lg border text-[10.5px] font-semibold cursor-pointer transition-colors ${
+                                    isTimeAna
+                                      ? 'bg-amber-500/30 border-amber-400 text-amber-100'
+                                      : 'bg-slate-800/80 border-slate-700/70 text-slate-200 hover:border-amber-400/60'
+                                  }`}
+                                >
+                                  <Sun className="w-3 h-3 text-amber-300 shrink-0" />
+                                  Sun Ana
+                                </button>
+                                <button
+                                  type="button"
+                                  role="menuitemradio"
+                                  aria-checked={isTimeMoonAna}
+                                  title="Step 1 lunar day per frame to trace the Moon Analemma"
+                                  onClick={(e) => {
+                                    onSetSpeed('moonAna');
+                                    setSpeedMenuOpen(false);
+                                    blurOnDone(e);
+                                  }}
+                                  className={`inline-flex items-center justify-center gap-1 px-1.5 py-1 rounded-lg border text-[10.5px] font-semibold cursor-pointer transition-colors ${
+                                    isTimeMoonAna
+                                      ? 'bg-indigo-500/30 border-indigo-400 text-indigo-100'
+                                      : 'bg-slate-800/80 border-slate-700/70 text-slate-200 hover:border-indigo-400/60'
+                                  }`}
+                                >
+                                  <Moon className="w-3 h-3 text-indigo-300 shrink-0" />
+                                  Moon Ana
+                                </button>
+                              </div>
+                            )}
+
+                            <div className="mt-1.5 pt-1.5 border-t border-slate-700/70 px-0.5 space-y-1 text-[10px]">
+                              <div className="text-amber-200 font-medium leading-snug">
+                                ☀ 12:00 Noon: {subsolar.flag} {subsolar.placeLabel} ({subsolar.utcZoneLabel})
+                              </div>
+                              <div className="text-slate-400 leading-snug">
+                                Real Sun speed: 15°/h (~{subsolar.groundSpeedKmh.toLocaleString('en-US')} km/h · ~1,670 km/h @ Eq)
+                              </div>
+                              {onToggleSunClockZones && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    onToggleSunClockZones();
+                                    setSpeedMenuOpen(false);
+                                    blurOnDone(e);
+                                  }}
+                                  className="w-full py-1 px-2 rounded-lg border border-amber-400/50 bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 font-semibold text-center cursor-pointer transition-colors"
+                                >
+                                  1× Sun Clock + 12h Time Zones
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })()}
+                    </>
+                  );
+                })()}
+              </div>
+            )}
 
             <span aria-hidden="true" className="text-slate-600 select-none">·</span>
 
@@ -1468,6 +1817,128 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
               </div>
             </div>
           )}
+
+          {locationMenuOpen && (
+            <div
+              role="menu"
+              aria-label="Observer location and Lighthouse options"
+              className="absolute right-0 top-full mt-1.5 z-50 w-64 p-2 bg-[#0a101d]/98 border border-slate-400/35 rounded-xl shadow-2xl backdrop-blur-md text-[11px] space-y-1.5"
+            >
+              <div className="flex items-center justify-between px-1 pb-1 border-b border-slate-700/70">
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-amber-200">
+                  <LighthouseIcon className="w-3 h-3 text-amber-300" />
+                  Location &amp; Views
+                </span>
+                <span className="text-[9.5px] font-mono-tabular text-slate-400">
+                  {snap.eyeView ? 'Eye View' : 'Orbit'}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={(e) => {
+                  onToggleEyeView();
+                  setLocationMenuOpen(false);
+                  blurOnDone(e);
+                }}
+                className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg border text-[10.5px] font-semibold cursor-pointer ${
+                  snap.eyeView
+                    ? 'bg-emerald-500/25 border-emerald-400/75 text-emerald-100'
+                    : 'bg-slate-800/85 border-slate-700/70 text-slate-100 hover:border-amber-400/65'
+                }`}
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <LighthouseIcon className="w-3.5 h-3.5 shrink-0" />
+                  {snap.eyeView ? 'Exit Lighthouse → Orbit Map' : 'Enter Lighthouse View'}
+                </span>
+              </button>
+
+              <div className="grid grid-cols-3 gap-1">
+                {VIEW_ALTITUDE_PRESETS.slice(0, 6).map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    role="menuitem"
+                    onClick={(e) => {
+                      onToggleEyeAltitudePreset(p.id);
+                      setLocationMenuOpen(false);
+                      blurOnDone(e);
+                    }}
+                    className="px-1.5 py-1 rounded-md border border-slate-700/70 bg-slate-800/80 hover:border-amber-400/60 text-[10px] font-semibold text-slate-200 truncate cursor-pointer"
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+
+              {onActivateVisionDome && (
+                <div className="pt-1 border-t border-slate-700/70 space-y-1">
+                  <div className="text-[9.5px] font-semibold uppercase tracking-wider text-cyan-300 px-0.5">
+                    Atmospheric Vision Domes
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={(e) => {
+                        onActivateVisionDome('unionGlacier', { datePreset: 'dec14' });
+                        setLocationMenuOpen(false);
+                        blurOnDone(e);
+                      }}
+                      className="px-2 py-1 rounded-md border border-cyan-400/55 bg-cyan-500/15 hover:bg-cyan-500/25 text-[10px] font-semibold text-cyan-100 cursor-pointer"
+                    >
+                      Union Glacier
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={(e) => {
+                        onActivateVisionDome('puntaArenas', { phase: 'sunrise' });
+                        setLocationMenuOpen(false);
+                        blurOnDone(e);
+                      }}
+                      className="px-2 py-1 rounded-md border border-amber-400/55 bg-amber-500/15 hover:bg-amber-500/25 text-[10px] font-semibold text-amber-100 cursor-pointer"
+                    >
+                      Punta Arenas
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-1 pt-1 border-t border-slate-700/70">
+                {onUseMyGps && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={gpsBusy}
+                    onClick={(e) => {
+                      onUseMyGps();
+                      setLocationMenuOpen(false);
+                      blurOnDone(e);
+                    }}
+                    className="inline-flex items-center justify-center gap-1 px-2 py-1 rounded-md border border-slate-700/70 bg-slate-800/80 hover:border-sky-400/60 text-[10px] font-semibold text-sky-200 cursor-pointer disabled:opacity-50"
+                  >
+                    <LocateFixed className="w-3 h-3 shrink-0" />
+                    {gpsBusy ? 'Locating…' : 'My GPS'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={(e) => {
+                    setLocationMenuOpen(false);
+                    setJumpOpen(true);
+                    blurOnDone(e);
+                  }}
+                  className="inline-flex items-center justify-center gap-1 px-2 py-1 rounded-md border border-slate-700/70 bg-slate-800/80 hover:border-amber-400/60 text-[10px] font-semibold text-slate-200 cursor-pointer"
+                >
+                  <Search className="w-3 h-3 shrink-0" />
+                  Search…
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
@@ -1492,10 +1963,10 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
       ) : (
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="pointer-events-auto w-full flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"
+          className="pointer-events-auto w-full flex flex-wrap items-center gap-1.5 pb-0.5"
         >
-          {/* VIEWS Strip (Amber Accent Capsule) */}
-          <div className="inline-flex items-center gap-1 px-1.5 py-1 rounded-xl bg-[#0d1425]/94 border border-amber-400/45 shadow-lg shrink-0">
+          {/* VIEWS Strip (Amber Accent Capsule with Arrow Dropdowns) */}
+          <div className="inline-flex flex-wrap items-center gap-1 px-1.5 py-1 rounded-xl bg-[#0d1425]/94 border border-amber-400/45 shadow-lg shrink-0">
             <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-500/20 border border-amber-400/55 text-[10px] font-extrabold tracking-wider uppercase text-amber-200 shrink-0 select-none">
               <LighthouseIcon className="w-3 h-3 text-amber-300" />
               Views
@@ -1522,51 +1993,99 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
               <span>{snap.eyeView ? 'Lighthouse' : 'Map'}</span>
             </button>
 
-            {VIEW_ALTITUDE_PRESETS.map((p) => {
-              const tol = p.agl >= 1000000 ? 200000 : p.agl >= 10000 ? 2000 : 120;
-              const active =
-                snap.eyeView &&
-                (p.id === 'diver'
-                  ? snap.mode === 'bathymetry' &&
-                    snap.obsGroundAlt < -100 &&
-                    Math.abs(snap.agl - 25) < 40
-                  : p.id === 'ground'
-                    ? snap.agl < 10 && snap.mode !== 'bathymetry'
-                    : Math.abs(snap.agl - p.agl) < tol);
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  aria-pressed={active}
-                  title={p.title}
-                  onClick={(e) => {
-                    onToggleEyeAltitudePreset(p.id);
-                    blurOnDone(e);
-                  }}
-                  className={`inline-flex items-center gap-1 min-h-[30px] px-2 py-1 rounded-lg border text-[10.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
-                    active
-                      ? p.id === 'diver'
-                        ? 'bg-cyan-400 text-slate-950 border-cyan-200'
-                        : 'bg-amber-500 text-slate-950 border-amber-300'
-                      : 'bg-slate-800/80 text-slate-200 border-slate-600/50 hover:border-amber-400/60'
-                  }`}
-                >
-                  {p.id === 'diver' && <Waves className="w-3 h-3 shrink-0" />}
-                  {p.id === 'ground' && <Footprints className="w-3 h-3 shrink-0" />}
-                  {p.id === 'lighthouse' && <LighthouseIcon className="w-3 h-3 shrink-0" />}
-                  {p.id === 'airliner' && <Plane className="w-3 h-3 shrink-0" />}
-                  {p.id === 'stratos35km' && <ArrowUp className="w-3 h-3 shrink-0" />}
-                  {p.id === 'iss' && <Orbit className="w-3 h-3 shrink-0" />}
-                  {p.id === 'moon' && (
-                    <Moon className={`w-3 h-3 shrink-0 ${active ? 'text-slate-950' : 'text-indigo-300'}`} />
-                  )}
-                  {p.id === 'sun' && (
-                    <Sun className={`w-3 h-3 shrink-0 ${active ? 'text-slate-950' : 'text-amber-300'}`} />
-                  )}
-                  <span>{p.label}</span>
-                </button>
-              );
-            })}
+            {/* Altitude Views Arrow Dropdown */}
+            <div ref={viewsMenuRef} className="relative shrink-0">
+              {(() => {
+                const activePreset = VIEW_ALTITUDE_PRESETS.find((p) => {
+                  const tol = p.agl >= 1000000 ? 200000 : p.agl >= 10000 ? 2000 : 120;
+                  return (
+                    snap.eyeView &&
+                    (p.id === 'diver'
+                      ? snap.mode === 'bathymetry' &&
+                        snap.obsGroundAlt < -100 &&
+                        Math.abs(snap.agl - 25) < 40
+                      : p.id === 'ground'
+                        ? snap.agl < 10 && snap.mode !== 'bathymetry'
+                        : Math.abs(snap.agl - p.agl) < tol)
+                  );
+                });
+                return (
+                  <>
+                    <button
+                      type="button"
+                      aria-haspopup="menu"
+                      aria-expanded={viewsMenuOpen}
+                      onClick={(e) => {
+                        setCameraMenuOpen(false);
+                        setLocationMenuOpen(false);
+                        setSpeedMenuOpen(false);
+                        setViewsMenuOpen((prev) => !prev);
+                        blurOnDone(e);
+                      }}
+                      className={`inline-flex items-center gap-1 min-h-[30px] px-2.5 py-1 rounded-lg border text-[10.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                        viewsMenuOpen || activePreset
+                          ? 'bg-amber-500/25 text-amber-100 border-amber-400/75'
+                          : 'bg-slate-800/80 text-slate-200 border-slate-600/50 hover:border-amber-400/60'
+                      }`}
+                    >
+                      <span>{activePreset ? activePreset.label : 'Altitude View'}</span>
+                      <ChevronDown
+                        className={`w-3 h-3 shrink-0 transition-transform ${
+                          viewsMenuOpen ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
+                    {viewsMenuOpen && (
+                      <div
+                        role="menu"
+                        aria-label="Altitude view presets"
+                        className="absolute left-0 top-full mt-1.5 z-50 w-52 p-1.5 bg-[#0a101d]/98 border border-amber-400/45 rounded-xl shadow-2xl backdrop-blur-md space-y-0.5"
+                      >
+                        {VIEW_ALTITUDE_PRESETS.map((p) => {
+                          const active = activePreset?.id === p.id;
+                          return (
+                            <button
+                              key={p.id}
+                              type="button"
+                              role="menuitemradio"
+                              aria-checked={active}
+                              title={p.title}
+                              onClick={(e) => {
+                                onToggleEyeAltitudePreset(p.id);
+                                setViewsMenuOpen(false);
+                                blurOnDone(e);
+                              }}
+                              className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg border text-[10.5px] font-semibold cursor-pointer transition-colors ${
+                                active
+                                  ? p.id === 'diver'
+                                    ? 'bg-cyan-400 text-slate-950 border-cyan-200'
+                                    : 'bg-amber-500 text-slate-950 border-amber-300'
+                                  : 'bg-slate-900/60 border-transparent text-slate-200 hover:bg-slate-800 hover:border-amber-400/45'
+                              }`}
+                            >
+                              <span className="inline-flex items-center gap-1.5">
+                                {p.id === 'diver' && <Waves className="w-3 h-3 shrink-0" />}
+                                {p.id === 'ground' && <Footprints className="w-3 h-3 shrink-0" />}
+                                {p.id === 'lighthouse' && <LighthouseIcon className="w-3 h-3 shrink-0" />}
+                                {p.id === 'airliner' && <Plane className="w-3 h-3 shrink-0" />}
+                                {p.id === 'stratos35km' && <ArrowUp className="w-3 h-3 shrink-0" />}
+                                {p.id === 'iss' && <Orbit className="w-3 h-3 shrink-0" />}
+                                {p.id === 'moon' && <Moon className="w-3 h-3 shrink-0" />}
+                                {p.id === 'sun' && <Sun className="w-3 h-3 shrink-0" />}
+                                <span>{p.label}</span>
+                              </span>
+                              <span className="text-[9.5px] font-mono-tabular opacity-75">
+                                {formatAglDistance(p.agl)}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
+            </div>
 
             {onSetAgl && (
               <div
@@ -1630,73 +2149,116 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
 
             <span aria-hidden="true" className="w-px h-5 bg-slate-700/80 mx-0.5 shrink-0" />
 
-            {!snap.globeMode ? (
-              <>
-                {(['top', 'tilt', 'edge'] as const).map((v) => (
-                  <button
-                    key={v}
-                    type="button"
-                    onClick={(e) => {
-                      onCameraPresetView(v);
-                      blurOnDone(e);
-                    }}
-                    className="min-h-[30px] px-2 py-1 rounded-lg border bg-slate-800/80 border-slate-600/50 hover:border-amber-400 text-[10.5px] font-medium text-slate-200 capitalize whitespace-nowrap cursor-pointer"
-                  >
-                    {v}
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  aria-pressed={isFlipped}
-                  title="Flip Flat Earth Disk to inspect seabed relief"
-                  onClick={(e) => {
-                    onToggleFlip();
-                    blurOnDone(e);
-                  }}
-                  className={`inline-flex items-center gap-1 min-h-[30px] px-2 py-1 rounded-lg border text-[10.5px] font-medium whitespace-nowrap cursor-pointer ${
-                    isFlipped
-                      ? 'bg-indigo-600/90 text-white border-indigo-400'
-                      : 'bg-slate-800/80 text-slate-200 border-slate-600/50 hover:border-indigo-400'
+            {/* Camera Orientation & Tilt Arrow Dropdown */}
+            <div ref={cameraMenuRef} className="relative shrink-0">
+              <button
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={cameraMenuOpen}
+                onClick={(e) => {
+                  setViewsMenuOpen(false);
+                  setLocationMenuOpen(false);
+                  setSpeedMenuOpen(false);
+                  setCameraMenuOpen((prev) => !prev);
+                  blurOnDone(e);
+                }}
+                className={`inline-flex items-center gap-1 min-h-[30px] px-2.5 py-1 rounded-lg border text-[10.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                  cameraMenuOpen || isFlipped
+                    ? 'bg-indigo-500/25 border-indigo-400/75 text-indigo-100'
+                    : 'bg-slate-800/80 border-slate-600/50 hover:border-amber-400 text-slate-200'
+                }`}
+              >
+                <span>{!snap.globeMode ? (isFlipped ? 'Flipped' : 'Top / Tilt') : 'Globe Focus'}</span>
+                <ChevronDown
+                  className={`w-3 h-3 shrink-0 transition-transform ${
+                    cameraMenuOpen ? 'rotate-180' : ''
                   }`}
+                />
+              </button>
+              {cameraMenuOpen && (
+                <div
+                  role="menu"
+                  aria-label="Camera orientation and tilt options"
+                  className="absolute left-0 top-full mt-1.5 z-50 w-44 p-1.5 bg-[#0a101d]/98 border border-slate-400/40 rounded-xl shadow-2xl backdrop-blur-md space-y-1"
                 >
-                  <RefreshCw className="w-3 h-3 shrink-0" />
-                  <span>Flip</span>
-                </button>
-              </>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    onGlobeBodyView('sun');
-                    blurOnDone(e);
-                  }}
-                  className="min-h-[30px] px-2 py-1 rounded-lg border bg-slate-800/80 border-slate-600/50 hover:border-amber-400 text-[10.5px] text-amber-200 whitespace-nowrap cursor-pointer"
-                >
-                  Sun
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    onGlobeBodyView('moon');
-                    blurOnDone(e);
-                  }}
-                  className="min-h-[30px] px-2 py-1 rounded-lg border bg-slate-800/80 border-slate-600/50 hover:border-indigo-400 text-[10.5px] text-indigo-200 whitespace-nowrap cursor-pointer"
-                >
-                  Moon
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    onCameraPresetView('top');
-                    blurOnDone(e);
-                  }}
-                  className="min-h-[30px] px-2 py-1 rounded-lg border bg-slate-800/80 border-slate-600/50 hover:border-sky-400 text-[10.5px] text-slate-200 whitespace-nowrap cursor-pointer"
-                >
-                  Top
-                </button>
-              </>
-            )}
+                  {!snap.globeMode ? (
+                    <>
+                      {(['top', 'tilt', 'edge'] as const).map((v) => (
+                        <button
+                          key={v}
+                          type="button"
+                          role="menuitem"
+                          onClick={(e) => {
+                            onCameraPresetView(v);
+                            setCameraMenuOpen(false);
+                            blurOnDone(e);
+                          }}
+                          className="w-full text-left px-2 py-1.5 rounded-lg bg-slate-900/60 hover:bg-slate-800 border border-transparent hover:border-amber-400/50 text-[10.5px] font-semibold text-slate-200 capitalize cursor-pointer"
+                        >
+                          {v} View
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={(e) => {
+                          onToggleFlip();
+                          setCameraMenuOpen(false);
+                          blurOnDone(e);
+                        }}
+                        className={`w-full inline-flex items-center gap-1.5 px-2 py-1.5 rounded-lg border text-[10.5px] font-semibold cursor-pointer ${
+                          isFlipped
+                            ? 'bg-indigo-600/90 text-white border-indigo-400'
+                            : 'bg-slate-900/60 text-indigo-200 border-transparent hover:bg-slate-800 hover:border-indigo-400/50'
+                        }`}
+                      >
+                        <RefreshCw className="w-3 h-3 shrink-0" />
+                        <span>{isFlipped ? 'Flip Back (Top)' : 'Flip Disk (Seabed)'}</span>
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={(e) => {
+                          onGlobeBodyView('sun');
+                          setCameraMenuOpen(false);
+                          blurOnDone(e);
+                        }}
+                        className="w-full text-left px-2 py-1.5 rounded-lg bg-slate-900/60 hover:bg-slate-800 text-[10.5px] font-semibold text-amber-200 cursor-pointer"
+                      >
+                        Focus Sun
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={(e) => {
+                          onGlobeBodyView('moon');
+                          setCameraMenuOpen(false);
+                          blurOnDone(e);
+                        }}
+                        className="w-full text-left px-2 py-1.5 rounded-lg bg-slate-900/60 hover:bg-slate-800 text-[10.5px] font-semibold text-indigo-200 cursor-pointer"
+                      >
+                        Focus Moon
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={(e) => {
+                          onCameraPresetView('top');
+                          setCameraMenuOpen(false);
+                          blurOnDone(e);
+                        }}
+                        className="w-full text-left px-2 py-1.5 rounded-lg bg-slate-900/60 hover:bg-slate-800 text-[10.5px] font-semibold text-slate-200 cursor-pointer"
+                      >
+                        Top View
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
 
           {/* INSPECT Strip (Emerald Accent Capsule) */}
@@ -1733,12 +2295,13 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
               );
 
               if (m.id === 'infrared' && onAnalemmaPreset) {
+                const globeAnaActive = snap.globeMode && snap.layers.sunTrack && snap.analemmaForegroundLock;
                 return (
                   <React.Fragment key={m.id}>
                     {btn}
                     <button
                       type="button"
-                      aria-pressed={snap.layers.sunTrack}
+                      aria-pressed={snap.layers.sunTrack && !snap.globeMode}
                       title="Sun Analemma Figure-8 projection & tropic turning nodes"
                       onClick={(e) => {
                         onAnalemmaPreset({
@@ -1749,12 +2312,32 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
                         blurOnDone(e);
                       }}
                       className={`min-h-[30px] px-2.5 py-1 rounded-lg border text-[10.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
-                        snap.layers.sunTrack
+                        snap.layers.sunTrack && !globeAnaActive
                           ? 'bg-amber-500 text-slate-950 border-amber-300 shadow'
                           : 'bg-slate-800/80 text-amber-200 border-amber-500/40 hover:border-amber-400'
                       }`}
                     >
                       Analemma
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={globeAnaActive}
+                      title="Globe Analemma Showcase: keep Sun Figure-8 in focus while Earth rotates beneath"
+                      onClick={(e) => {
+                        onAnalemmaPreset({
+                          target: 'sun',
+                          viewPreset: 'globeShowcase',
+                          clearDistractions: true,
+                        });
+                        blurOnDone(e);
+                      }}
+                      className={`min-h-[30px] px-2.5 py-1 rounded-lg border text-[10.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                        globeAnaActive
+                          ? 'bg-cyan-400 text-slate-950 border-cyan-200 shadow'
+                          : 'bg-slate-800/80 text-cyan-200 border-cyan-500/40 hover:border-cyan-400'
+                      }`}
+                    >
+                      Globe Analemma
                     </button>
                   </React.Fragment>
                 );

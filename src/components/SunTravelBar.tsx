@@ -315,6 +315,7 @@ export const SunTravelBar: React.FC<SunTravelBarProps> = ({
 
               <button
                 type="button"
+                title="Real-time 24h Sun Clock (1× · 15°/h · ~1,670 km/h at Equator)"
                 onClick={(e) => {
                   onStartRide('real');
                   blurOnDone(e);
@@ -325,7 +326,7 @@ export const SunTravelBar: React.FC<SunTravelBarProps> = ({
                     : 'bg-slate-800/80 text-slate-200 border-slate-600/50 hover:border-amber-400/60'
                 }`}
               >
-                1×
+                1× Clock
               </button>
               <button
                 type="button"
@@ -473,7 +474,7 @@ export const SunTravelBar: React.FC<SunTravelBarProps> = ({
                   className="bg-slate-900/90 text-slate-100 text-[10px] border border-slate-600/50 rounded px-1 py-0.5 focus:outline-none cursor-pointer"
                 >
                   <option value="0">Paused</option>
-                  <option value="1">1×</option>
+                  <option value="1">1× Clock</option>
                   <option value="60">1m/s</option>
                   <option value="3600">1h/s</option>
                   <option value="2880">1d/30s</option>

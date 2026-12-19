@@ -67,6 +67,7 @@ export const CITIES_BY_CONTINENT: Record<
     ['Lima', -77.04, -12.05],
     ['Bogotá', -74.07, 4.71],
     ['Quito', -78.47, -0.18],
+    ['Punta Arenas', -70.9171, -53.1638],
     ['Ushuaia', -68.3, -54.8],
   ],
   Africa: [

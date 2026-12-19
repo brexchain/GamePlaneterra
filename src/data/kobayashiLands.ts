@@ -15,7 +15,7 @@ export const KOBAYASHI_MAP_REFERENCE = {
     'The Pacific Commercial Advertiser (Jan 9, 1907) & The Hawaiian Gazette (Jan 11, 1907), Honolulu',
   attributedTo: 'Dr. Kobayashi',
   summary:
-    '1907 Honolulu newspaper world chart centering the North Pole inside the known continents and surrounding Antarctica with two staggered outer rings of 32 terra-incognita islands.',
+    '1907 Honolulu newspaper world chart centering the North Pole inside the known continents and surrounding Antarctica with 32 hand-drawn outer terra-incognita islands beyond a double boundary ring.',
 } as const;
 
 export type KobayashiBiome =
@@ -40,6 +40,8 @@ export interface KobayashiLandDef {
   majorRx: number;
   majorRz: number;
   rotDeg: number;
+  /** 48-sector normalized polar silhouette extracted directly from the 1907 Kobayashi Map */
+  contour: readonly number[];
   peakHeight: number;
   elevationM: number;
   seed: number;
@@ -54,51 +56,51 @@ const BIOME_META: Record<
   { label: string; accentHex: string; summaries: string[] }
 > = {
   emerald: {
-    label: 'Boreal Emerald Fjord',
+    label: 'Boreal Ink Fjord',
     accentHex: '#34d399',
     summaries: [
-      'Warm-current coastal lowlands framed by evergreen terraces and deep-cut glacial harbors.',
-      'Sheltered mossy valleys heated by sub-ice geothermal vents beneath high basalt cliffs.',
+      'Deep-cut dark basalt harbors and mossy terraces sketched along Kobayashi’s inner archipelago.',
+      'Sheltered ink-cliff valleys warmed by sub-glacial vents beneath jagged coastal headlands.',
     ],
   },
   ochre: {
-    label: 'Ochre Mesa Highland',
+    label: 'Engraved Mesa Highland',
     accentHex: '#fbbf24',
     summaries: [
-      'Iron-rich amber tablelands rising in broad stepped plateaus above frost-rimmed bays.',
-      'Dry copper-ochre badlands catching grazing outer-sky light along terraced escarpments.',
+      'Stepped charcoal-slate tablelands rising in broad terraced ridges above pale outer ice.',
+      'Hand-charted escarpments catching grazing 2nd-Sun light along weathered coastal bluffs.',
     ],
   },
   volcanic: {
     label: 'Volcanic Basalt Caldera',
     accentHex: '#fb7185',
     summaries: [
-      'Jagged dark-basalt ridges and mineral-stained craters surrounded by steaming ice leads.',
-      'Twin ash-cone massifs piercing bright cyan shelf ice along the outer tectonic belt.',
+      'Jagged pitch-black basalt ridges and ash-rimmed craters charted in the 1907 Kobayashi edition.',
+      'Dark volcanic massifs piercing the pale outer expanse beyond the Antarctic double ring.',
     ],
   },
   alpine: {
-    label: 'Alpine Crown Massif',
+    label: 'Alpine Charcoal Massif',
     accentHex: '#e2e8f0',
     summaries: [
-      'Steep glaciated knife-edge peaks above slate foothills and luminous turquoise coastal shelves.',
-      'Towering snow-crowned spine dividing dark pack-ice channels on the outer sea.',
+      'Steep etched knife-edge peaks rising sharply from dark woodblock-ink shorelines.',
+      'High glaciated rock spine dividing quiet frozen channels on Kobayashi’s outer chart.',
     ],
   },
   tundra: {
-    label: 'Lichen Tundra Ridge',
+    label: 'Woodblock Tundra Ridge',
     accentHex: '#a78bfa',
     summaries: [
-      'Bronze-olive tundra domes criss-crossed by frost-heave ridges and cold-water inlets.',
-      'Wind-scoured heath plateau perched between outer caustic illumination zones.',
+      'Weathered dark-slate heath plateaus criss-crossed by frost-heave ridges and sea inlets.',
+      'Wind-scoured highland island perched between outer caustic illumination zones.',
     ],
   },
   glacier: {
-    label: 'Sapphire Ice Plateau',
+    label: 'Obsidian Shelf Plateau',
     accentHex: '#38bdf8',
     summaries: [
-      'Blue-white firn dome anchored over sunken continental bedrock inside the outer ring.',
-      'Stepped crystalline shelf reflecting the 2nd Sun cold hotspot across quiet pressure leads.',
+      'Dark bedrock massif rimmed by frost shelves inside Dr. Kobayashi’s outer archipelago.',
+      'Stepped crystalline ridge reflecting the 2nd Sun cold hotspot across quiet outer channels.',
     ],
   },
 };
@@ -112,7 +114,7 @@ const BIOME_ROTATION: KobayashiBiome[] = [
   'glacier',
 ];
 
-const BELT1_NAMES = [
+const LAND_NAMES_32 = [
   'Kriosphera',
   'Nivara',
   'Glaciem Terra',
@@ -120,16 +122,13 @@ const BELT1_NAMES = [
   'Thalassia Frost',
   'Boreas Shelf',
   'Solaria Cold',
-  'Vespera Rim',
+  'Vespera Islet',
   'Caelum Icecap',
   'Noctis Plateau',
   'Hyperborea South',
   'Erebus Reach',
   'Okeanos Frost',
   'Selene Terrace',
-];
-
-const BELT2_NAMES = [
   'N1 Outer Arc',
   'Kobayashi Terra',
   'Krystallos',
@@ -143,98 +142,99 @@ const BELT2_NAMES = [
   'Polaris Mirror',
   'Orbis Exterior',
   'Gelida Crown',
-  'Caustica Rise',
+  'Caustica Islet',
   'Alba Frontier',
   'Antichthon Frost',
   'Niveus Gate',
   'Omega Wallland',
+] as const;
+
+interface KobayashiChartTrace {
+  id: number;
+  rU: number;
+  az: number;
+  maxR: number;
+  c: readonly number[];
+}
+
+// Exact 32 island positions, scales & 48-sector silhouettes traced from the 1907 Kobayashi Map
+const KOBAYASHI_CHART_TRACES: readonly KobayashiChartTrace[] = [
+  { id: 1, rU: 1212.6, az: 145.9, maxR: 81.2, c: [0.74,0.528,0.535,0.503,0.512,0.488,0.469,0.535,0.606,0.616,0.695,0.797,0.911,1.0,0.935,0.797,0.78,0.717,0.635,0.592,0.634,0.579,0.453,0.573,0.646,0.566,0.69,0.768,0.805,0.789,0.725,0.642,0.552,0.586,0.597,0.636,0.704,0.8,0.851,0.867,0.808,0.762,0.697,0.66,0.731,0.809,0.823,0.856] },
+  { id: 2, rU: 1290.5, az: 97.6, maxR: 182.6, c: [0.506,0.479,0.476,0.465,0.442,0.453,0.459,0.489,0.599,0.727,0.845,0.905,0.952,0.959,0.895,0.82,0.754,0.694,0.634,0.605,0.603,0.57,0.512,0.45,0.408,0.398,0.382,0.395,0.423,0.461,0.515,0.543,0.603,0.723,0.799,0.909,1.0,0.999,0.9,0.79,0.698,0.653,0.631,0.578,0.536,0.537,0.524,0.516] },
+  { id: 3, rU: 1308.7, az: 56.5, maxR: 84.0, c: [0.912,0.885,0.844,0.84,0.798,0.791,0.689,0.637,0.706,0.8,0.861,0.844,0.754,0.658,0.582,0.575,0.552,0.619,0.626,0.74,0.843,0.913,0.975,0.964,0.897,0.895,0.925,0.952,0.921,0.86,0.836,0.789,0.72,0.579,0.44,0.537,0.558,0.513,0.586,0.649,0.708,0.779,0.831,0.821,0.878,0.944,1.0,0.984] },
+  { id: 4, rU: 1326.6, az: 248.4, maxR: 94.7, c: [0.553,0.562,0.564,0.521,0.548,0.61,0.657,0.649,0.686,0.672,0.647,0.637,0.638,0.667,0.769,0.832,0.87,0.859,0.829,0.871,0.915,0.95,0.94,0.889,0.708,0.477,0.351,0.302,0.377,0.427,0.442,0.424,0.445,0.414,0.521,0.591,0.668,0.839,0.962,1.0,0.978,0.959,0.945,0.898,0.824,0.703,0.639,0.568] },
+  { id: 5, rU: 1332.4, az: 162.7, maxR: 196.1, c: [0.791,0.771,0.765,0.742,0.723,0.701,0.65,0.611,0.567,0.532,0.514,0.504,0.512,0.564,0.628,0.663,0.664,0.682,0.719,0.765,0.801,0.812,0.836,0.893,0.95,1.0,0.969,0.805,0.598,0.529,0.454,0.333,0.276,0.23,0.244,0.396,0.562,0.64,0.666,0.694,0.704,0.737,0.868,0.918,0.918,0.899,0.858,0.81] },
+  { id: 6, rU: 1353.7, az: 294.6, maxR: 102.3, c: [0.519,0.512,0.479,0.545,0.603,0.655,0.705,0.731,0.75,0.733,0.729,0.794,0.87,0.919,1.0,0.981,0.918,0.865,0.767,0.698,0.664,0.681,0.657,0.59,0.558,0.506,0.511,0.525,0.517,0.633,0.735,0.833,0.84,0.86,0.852,0.839,0.836,0.832,0.793,0.741,0.774,0.852,0.888,0.94,0.93,0.744,0.56,0.519] },
+  { id: 7, rU: 1380.7, az: 202.1, maxR: 158.8, c: [0.57,0.54,0.533,0.518,0.534,0.585,0.723,0.84,0.859,0.902,0.936,0.921,0.85,0.744,0.732,0.717,0.706,0.716,0.688,0.665,0.692,0.719,0.725,0.753,0.764,0.766,0.748,0.731,0.749,0.769,0.769,0.749,0.718,0.681,0.66,0.646,0.646,0.672,0.741,0.823,0.96,1.0,0.936,0.861,0.798,0.738,0.657,0.593] },
+  { id: 8, rU: 1394.9, az: 150.1, maxR: 44.6, c: [0.953,0.796,0.601,0.839,0.957,0.797,0.46,0.269,0.324,0.452,0.542,0.346,0.212,0.294,0.43,0.567,0.649,0.583,0.62,0.72,0.769,0.582,0.682,0.527,0.623,0.721,0.585,0.825,0.96,0.915,0.84,0.774,0.674,0.525,0.547,0.349,0.215,0.303,0.381,0.243,0.172,0.336,0.549,0.67,0.587,0.547,0.816,1.0] },
+  { id: 9, rU: 1444.3, az: 230.5, maxR: 157.2, c: [0.916,0.879,0.84,0.803,0.722,0.689,0.672,0.706,0.727,0.7,0.625,0.553,0.506,0.495,0.463,0.412,0.383,0.412,0.394,0.375,0.408,0.426,0.419,0.571,0.803,0.906,0.944,1.0,0.986,0.913,0.845,0.76,0.622,0.275,0.211,0.219,0.195,0.16,0.195,0.199,0.244,0.274,0.307,0.388,0.511,0.71,0.888,0.924] },
+  { id: 10, rU: 1449.5, az: 351.6, maxR: 270.8, c: [0.16,0.16,0.16,0.16,0.16,0.16,0.353,0.559,0.617,0.654,0.735,0.817,0.868,0.913,0.935,0.906,0.835,0.697,0.561,0.492,0.479,0.482,0.483,0.499,0.505,0.515,0.526,0.515,0.5,0.488,0.488,0.495,0.49,0.505,0.545,0.599,0.654,0.763,0.9,1.0,0.995,0.91,0.804,0.677,0.559,0.475,0.362,0.246] },
+  { id: 11, rU: 1502.0, az: 135.9, maxR: 205.2, c: [0.585,0.574,0.515,0.486,0.554,0.676,0.805,0.844,0.847,0.888,0.883,0.83,0.774,0.7,0.623,0.599,0.718,0.789,0.796,0.767,0.718,0.707,0.697,0.683,0.68,0.692,0.717,0.74,0.726,0.686,0.644,0.592,0.567,0.623,0.66,0.662,0.663,0.721,0.909,1.0,0.982,0.921,0.8,0.672,0.608,0.58,0.586,0.585] },
+  { id: 12, rU: 1524.6, az: 113.9, maxR: 63.3, c: [0.739,0.531,0.666,0.738,0.678,0.696,0.719,0.634,0.54,0.704,0.866,0.974,1.0,0.901,0.597,0.62,0.461,0.622,0.651,0.674,0.594,0.587,0.486,0.733,0.88,0.846,0.882,0.714,0.598,0.651,0.699,0.611,0.679,0.779,0.777,0.765,0.764,0.751,0.699,0.807,0.866,0.823,0.852,0.778,0.658,0.7,0.711,0.76] },
+  { id: 13, rU: 1555.3, az: 260.8, maxR: 105.3, c: [0.747,0.746,0.698,0.644,0.645,0.584,0.505,0.507,0.459,0.515,0.67,0.863,0.913,0.931,0.973,1.0,0.985,0.958,0.918,0.897,0.836,0.779,0.7,0.669,0.665,0.658,0.605,0.549,0.548,0.542,0.648,0.702,0.76,0.811,0.854,0.855,0.854,0.852,0.822,0.849,0.922,0.973,0.962,0.886,0.832,0.792,0.755,0.743] },
+  { id: 14, rU: 1560.5, az: 73.1, maxR: 183.7, c: [0.41,0.397,0.371,0.382,0.422,0.464,0.538,0.674,0.849,0.888,0.904,0.868,0.838,0.876,0.899,0.865,0.785,0.751,0.743,0.719,0.668,0.602,0.574,0.561,0.56,0.573,0.609,0.668,0.672,0.65,0.603,0.594,0.605,0.66,0.704,0.744,0.797,0.88,1.0,0.986,0.932,0.894,0.84,0.773,0.63,0.528,0.465,0.44] },
+  { id: 15, rU: 1572.1, az: 181.1, maxR: 142.2, c: [0.717,0.706,0.725,0.707,0.687,0.679,0.691,0.74,0.807,0.852,0.894,0.941,0.985,0.959,0.927,0.902,0.894,0.854,0.815,0.822,0.853,0.845,0.814,0.756,0.743,0.756,0.789,0.821,0.783,0.723,0.683,0.683,0.703,0.744,0.819,0.895,0.99,1.0,0.937,0.918,0.93,0.911,0.872,0.839,0.833,0.852,0.843,0.802] },
+  { id: 16, rU: 1573.3, az: 39.3, maxR: 183.1, c: [0.648,0.514,0.47,0.486,0.548,0.658,0.76,0.886,0.937,0.928,0.938,0.937,0.918,0.873,0.873,0.854,0.816,0.766,0.688,0.573,0.485,0.453,0.434,0.405,0.494,0.892,0.99,0.964,0.933,0.919,0.925,0.937,0.885,0.839,0.78,0.654,0.593,0.593,0.619,0.661,0.715,0.792,0.895,0.916,0.944,1.0,0.95,0.825] },
+  { id: 17, rU: 1588.8, az: 149.2, maxR: 99.6, c: [0.884,0.727,0.551,0.394,0.286,0.202,0.293,0.425,0.533,0.654,0.668,0.659,0.643,0.606,0.65,0.644,0.675,0.72,0.723,0.719,0.823,0.868,0.804,0.776,0.758,0.675,0.568,0.618,0.663,0.67,0.698,0.68,0.686,0.653,0.577,0.555,0.554,0.529,0.439,0.493,0.532,0.507,0.551,0.654,0.84,0.95,1.0,0.978] },
+  { id: 18, rU: 1596.8, az: 19.0, maxR: 197.1, c: [0.439,0.489,0.561,0.636,0.698,0.783,0.874,0.915,0.886,0.845,0.808,0.791,0.79,0.806,0.845,0.895,0.913,0.879,0.84,0.802,0.766,0.703,0.663,0.653,0.655,0.662,0.672,0.688,0.725,0.743,0.724,0.723,0.763,0.787,0.822,0.883,0.891,0.861,0.854,0.921,0.992,1.0,0.902,0.812,0.738,0.623,0.53,0.448] },
+  { id: 19, rU: 1627.8, az: 341.0, maxR: 174.6, c: [0.528,0.545,0.585,0.599,0.645,0.719,0.787,0.744,0.729,0.71,0.721,0.704,0.677,0.714,0.751,0.792,0.818,0.752,0.651,0.591,0.587,0.571,0.546,0.526,0.481,0.433,0.382,0.316,0.321,0.353,0.398,0.514,0.768,0.979,1.0,0.946,0.922,0.859,0.703,0.568,0.484,0.461,0.455,0.44,0.457,0.49,0.496,0.518] },
+  { id: 20, rU: 1691.1, az: 315.5, maxR: 237.4, c: [0.562,0.392,0.333,0.34,0.328,0.337,0.342,0.352,0.385,0.432,0.471,0.52,0.543,0.588,0.645,0.698,0.761,0.847,0.959,0.999,0.982,0.944,0.846,0.685,0.379,0.261,0.279,0.292,0.279,0.252,0.234,0.25,0.256,0.24,0.291,0.372,0.477,0.613,0.858,1.0,0.977,0.863,0.923,0.966,0.885,0.796,0.752,0.689] },
+  { id: 21, rU: 1719.0, az: 278.0, maxR: 234.1, c: [0.657,0.595,0.577,0.605,0.66,0.708,0.706,0.602,0.551,0.559,0.583,0.635,0.676,0.688,0.674,0.682,0.717,0.753,0.781,0.852,0.897,0.891,0.865,0.849,0.83,0.782,0.72,0.587,0.56,0.583,0.596,0.563,0.544,0.593,0.595,0.58,0.554,0.558,0.597,0.69,0.77,0.857,0.925,0.979,1.0,0.904,0.778,0.725] },
+  { id: 22, rU: 1734.5, az: 129.5, maxR: 207.7, c: [0.607,0.576,0.566,0.533,0.513,0.5,0.474,0.459,0.473,0.499,0.586,0.814,0.881,0.89,0.916,1.0,0.963,0.883,0.798,0.677,0.589,0.545,0.513,0.46,0.394,0.377,0.362,0.373,0.396,0.435,0.52,0.622,0.7,0.757,0.822,0.884,0.877,0.791,0.756,0.808,0.815,0.789,0.72,0.686,0.678,0.678,0.668,0.646] },
+  { id: 23, rU: 1768.4, az: 101.8, maxR: 116.6, c: [0.559,0.538,0.51,0.51,0.483,0.513,0.582,0.712,0.891,0.991,0.95,0.909,0.858,0.851,0.81,0.761,0.768,0.74,0.674,0.697,0.717,0.693,0.659,0.642,0.61,0.583,0.592,0.619,0.643,0.648,0.682,0.705,0.721,0.718,0.747,0.78,0.898,0.988,1.0,0.935,0.871,0.826,0.73,0.641,0.595,0.567,0.565,0.597] },
+  { id: 24, rU: 1796.8, az: 192.5, maxR: 108.3, c: [0.694,0.572,0.473,0.487,0.434,0.505,0.629,0.767,0.884,0.901,0.945,0.997,1.0,0.955,0.903,0.876,0.886,0.849,0.836,0.849,0.864,0.825,0.736,0.707,0.709,0.707,0.68,0.7,0.733,0.723,0.697,0.748,0.838,0.886,0.881,0.887,0.944,0.972,0.979,0.931,0.841,0.777,0.765,0.787,0.844,0.904,0.972,0.888] },
+  { id: 25, rU: 1810.4, az: 229.1, maxR: 198.5, c: [0.703,0.707,0.782,0.797,0.849,0.978,1.0,0.955,0.922,0.954,0.947,0.738,0.403,0.325,0.367,0.485,0.521,0.57,0.626,0.648,0.662,0.691,0.773,0.82,0.849,0.927,0.96,0.949,0.949,0.927,0.856,0.82,0.789,0.724,0.711,0.708,0.7,0.679,0.681,0.702,0.751,0.755,0.736,0.728,0.7,0.691,0.684,0.704] },
+  { id: 26, rU: 1820.9, az: 301.2, maxR: 98.4, c: [0.975,0.991,1.0,0.965,0.93,0.902,0.836,0.744,0.69,0.641,0.581,0.619,0.635,0.608,0.515,0.566,0.625,0.667,0.705,0.795,0.827,0.926,0.919,0.84,0.807,0.763,0.752,0.71,0.732,0.785,0.851,0.918,0.948,0.942,0.974,0.887,0.559,0.404,0.321,0.272,0.343,0.39,0.404,0.386,0.459,0.635,0.855,0.955] },
+  { id: 27, rU: 1821.0, az: 211.0, maxR: 223.2, c: [0.726,0.668,0.628,0.59,0.571,0.556,0.525,0.483,0.463,0.467,0.454,0.452,0.478,0.505,0.555,0.614,0.71,0.752,0.775,0.792,0.825,0.849,0.843,0.772,0.727,0.721,0.717,0.71,0.698,0.672,0.597,0.515,0.438,0.376,0.347,0.314,0.305,0.309,0.319,0.328,0.42,0.78,0.929,0.985,1.0,0.891,0.807,0.771] },
+  { id: 28, rU: 1852.7, az: 36.3, maxR: 45.0, c: [0.877,0.849,0.773,0.876,0.823,0.846,0.879,0.787,0.652,0.575,0.675,0.704,0.662,0.495,0.357,0.435,0.562,0.645,0.651,0.498,0.522,0.668,0.936,1.0,0.978,0.909,0.808,0.723,0.838,0.799,0.833,0.887,0.859,0.773,0.552,0.303,0.203,0.357,0.518,0.481,0.455,0.647,0.739,0.615,0.713,0.752,0.484,0.76] },
+  { id: 29, rU: 1946.4, az: 43.0, maxR: 182.8, c: [0.906,0.876,0.837,0.859,0.896,0.921,0.916,0.874,0.857,0.844,0.792,0.765,0.763,0.777,0.817,0.906,0.969,0.956,0.94,0.887,0.769,0.782,0.866,0.96,0.928,0.827,0.783,0.726,0.674,0.692,0.808,0.85,0.856,0.855,0.921,0.992,1.0,0.96,0.905,0.892,0.872,0.826,0.772,0.706,0.7,0.728,0.815,0.874] },
+  { id: 30, rU: 2003.9, az: 323.9, maxR: 72.9, c: [0.634,0.464,0.608,0.507,0.36,0.229,0.234,0.247,0.16,0.16,0.16,0.16,0.199,0.16,0.16,0.17,0.236,0.187,0.257,0.372,0.507,0.746,1.0,0.892,0.549,0.405,0.337,0.277,0.21,0.16,0.16,0.16,0.16,0.16,0.16,0.16,0.16,0.16,0.16,0.263,0.479,0.617,0.608,0.625,0.552,0.588,0.609,0.682] },
+  { id: 31, rU: 2062.7, az: 222.1, maxR: 222.3, c: [0.843,0.855,0.878,0.987,1.0,0.843,0.764,0.709,0.676,0.643,0.613,0.609,0.629,0.613,0.579,0.532,0.509,0.505,0.53,0.572,0.619,0.647,0.669,0.722,0.84,0.891,0.925,0.952,0.953,0.941,0.909,0.837,0.665,0.458,0.372,0.359,0.36,0.375,0.43,0.497,0.559,0.65,0.71,0.719,0.703,0.708,0.746,0.818] },
+  { id: 32, rU: 2141.4, az: 127.9, maxR: 113.4, c: [0.707,0.742,0.73,0.736,0.734,0.772,0.798,0.735,0.665,0.552,0.48,0.513,0.542,0.602,0.636,0.666,0.693,0.69,0.701,0.749,0.775,0.77,0.799,0.816,0.868,0.899,0.937,0.961,0.883,0.627,0.468,0.387,0.404,0.41,0.452,0.473,0.511,0.478,0.481,0.513,0.598,0.796,0.898,0.972,1.0,0.884,0.787,0.745] },
 ];
 
 function buildLandEntry(
-  id: number,
+  trace: KobayashiChartTrace,
   name: string,
-  belt: 1 | 2,
-  radiusU: number,
-  azDeg: number,
-  majorRx: number,
-  majorRz: number,
-  rotDeg: number,
-  peakHeight: number,
-  seed: number,
-  biomeIndex: number
+  idx: number
 ): KobayashiLandDef {
-  const rad = (azDeg * Math.PI) / 180;
-  const wx = Math.sin(rad) * radiusU;
-  const wz = Math.cos(rad) * radiusU;
-  const lonNorm = (((azDeg % 360) + 540) % 360) - 180;
-  const pseudoLatDeg = 90 - (radiusU / DISK_RAD) * 180;
-  const radiusKm = Math.round(radiusU * ((Math.PI * 6371.008) / DISK_RAD));
-  const biome = BIOME_ROTATION[biomeIndex % BIOME_ROTATION.length];
+  const rad = (trace.az * Math.PI) / 180;
+  const wx = Math.sin(rad) * trace.rU;
+  const wz = Math.cos(rad) * trace.rU;
+  const lonNorm = (((trace.az % 360) + 540) % 360) - 180;
+  const pseudoLatDeg = 90 - (trace.rU / DISK_RAD) * 180;
+  const radiusKm = Math.round(trace.rU * ((Math.PI * 6371.008) / DISK_RAD));
+  const belt: 1 | 2 = idx < 14 ? 1 : 2;
+  const biome = BIOME_ROTATION[(idx + (belt === 2 ? 2 : 0)) % BIOME_ROTATION.length];
   const meta = BIOME_META[biome];
-  const elevationM = Math.round(1800 + peakHeight * 72);
+  const peakHeight = 26 + Math.min(42, trace.maxR * 0.14) + (idx % 4) * 3.5;
+  const elevationM = Math.round(1600 + peakHeight * 68);
 
   return {
-    id,
+    id: trace.id,
     name,
     belt,
-    radiusU,
+    radiusU: trace.rU,
     radiusKm,
-    azDeg,
+    azDeg: trace.az,
     lonDeg: Math.round(lonNorm * 10) / 10,
     pseudoLatDeg: Math.round(pseudoLatDeg * 10) / 10,
     wx,
     wz,
-    majorRx,
-    majorRz,
-    rotDeg,
+    majorRx: trace.maxR,
+    majorRz: trace.maxR,
+    rotDeg: 0,
+    contour: trace.c,
     peakHeight,
     elevationM,
-    seed,
+    seed: 101 + idx * 41.7,
     biome,
     biomeLabel: meta.label,
     accentHex: meta.accentHex,
-    summary: meta.summaries[id % meta.summaries.length],
+    summary: meta.summaries[trace.id % meta.summaries.length],
   };
 }
 
-// Deterministic 32 outer continents from the January 1907 Kobayashi Map arranged in two staggered belts beyond Antarctica (r = 1004..2320)
-export const KOBAYASHI_OUTER_LANDS: ReadonlyArray<KobayashiLandDef> = [
-  ...BELT1_NAMES.map((name, i) => {
-    const t = i / BELT1_NAMES.length;
-    const wobbleR = Math.sin(i * 2.17) * 56 + Math.cos(i * 1.43) * 28;
-    const radiusU = 1365 + wobbleR;
-    const azDeg = (t * 360 + Math.sin(i * 1.9) * 4.5 + 360) % 360;
-    return buildLandEntry(
-      i + 1,
-      name,
-      1,
-      radiusU,
-      azDeg,
-      188 + ((i * 37) % 62),
-      118 + ((i * 23) % 44),
-      t * 360 + 82 + Math.sin(i * 2.4) * 20,
-      40 + (i % 5) * 5.6,
-      101 + i * 37.3,
-      i
-    );
-  }),
-  ...BELT2_NAMES.map((name, i) => {
-    const t = (i + 0.5) / BELT2_NAMES.length;
-    const wobbleR = Math.cos(i * 1.93) * 60 + Math.sin(i * 2.71) * 28;
-    const radiusU = 1945 + wobbleR;
-    const azDeg = (t * 360 + Math.cos(i * 2.1) * 4.0 + 360) % 360;
-    return buildLandEntry(
-      15 + i,
-      name,
-      2,
-      radiusU,
-      azDeg,
-      224 + ((i * 41) % 72),
-      134 + ((i * 29) % 48),
-      t * 360 + 90 + Math.cos(i * 1.7) * 22,
-      46 + (i % 6) * 5.8,
-      703 + i * 53.7,
-      i + 2
-    );
-  }),
-];
+// Deterministic 32 outer continents matching the January 1907 Kobayashi Map positions & silhouettes (r = 1004..2320)
+export const KOBAYASHI_OUTER_LANDS: ReadonlyArray<KobayashiLandDef> =
+  KOBAYASHI_CHART_TRACES.map((trace, i) => buildLandEntry(trace, LAND_NAMES_32[i], i));

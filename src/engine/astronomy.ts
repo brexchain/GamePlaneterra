@@ -572,7 +572,121 @@ export function computeAnalemmaTropicState(
 
 export const UNION_GLACIER_LAT = -79.77;
 export const UNION_GLACIER_LON = -83.27;
+export const PUNTA_ARENAS_LAT = -53.1638;
+export const PUNTA_ARENAS_LON = -70.9171;
 export const TFE_EVENT_UTC_MS = Date.UTC(2024, 11, 14, 6, 0, 0); // Dec 14, 2024 06:00 UTC (Southern Midnight Sun)
+
+export interface StationSolarEvents {
+  sunriseUtcMs: number | null;
+  solarNoonUtcMs: number;
+  sunsetUtcMs: number | null;
+  solarMidnightUtcMs: number;
+  sunriseAzDeg: number | null;
+  sunsetAzDeg: number | null;
+  maxAltDeg: number;
+  minAltDeg: number;
+  daylightHours: number;
+  regime: 'sunriseSunset' | 'midnightSun' | 'polarNight';
+}
+
+export function findStationSolarEvents(
+  obsLatDeg: number,
+  obsLonDeg: number,
+  refSimTimeMs: number
+): StationSolarEvents {
+  const solarNoonUtcMs = findLocalSolarNoonMs(obsLatDeg, obsLonDeg, refSimTimeMs, false);
+  const halfDayMs = 12 * 3600000;
+  const noonAstro = astro(solarNoonUtcMs);
+  const noonAzAlt = azAlt(obsLatDeg, obsLonDeg, noonAstro.sLat, noonAstro.sLon);
+  const maxAltDeg = noonAzAlt.alt;
+
+  const midEarlierMs = solarNoonUtcMs - halfDayMs;
+  const midLaterMs = solarNoonUtcMs + halfDayMs;
+  const midEA = astro(midEarlierMs);
+  const midLA = astro(midLaterMs);
+  const altE = azAlt(obsLatDeg, obsLonDeg, midEA.sLat, midEA.sLon).alt;
+  const altL = azAlt(obsLatDeg, obsLonDeg, midLA.sLat, midLA.sLon).alt;
+  const solarMidnightUtcMs = altE <= altL ? midEarlierMs : midLaterMs;
+  const minAltDeg = Math.min(altE, altL);
+
+  const sampleAlt = (tMs: number) => {
+    const aa = astro(tMs);
+    return azAlt(obsLatDeg, obsLonDeg, aa.sLat, aa.sLon);
+  };
+
+  let sunriseUtcMs: number | null = null;
+  let sunriseAzDeg: number | null = null;
+  let prevT = midEarlierMs;
+  let prevAlt = altE;
+  for (let i = 1; i <= 144; i++) {
+    const t = midEarlierMs + (i / 144) * halfDayMs;
+    const alt = sampleAlt(t).alt;
+    if (prevAlt <= 0 && alt >= 0) {
+      let lo = prevT;
+      let hi = t;
+      for (let k = 0; k < 14; k++) {
+        const mid = 0.5 * (lo + hi);
+        if (sampleAlt(mid).alt <= 0) lo = mid;
+        else hi = mid;
+      }
+      sunriseUtcMs = 0.5 * (lo + hi);
+      sunriseAzDeg = sampleAlt(sunriseUtcMs).az;
+      break;
+    }
+    prevT = t;
+    prevAlt = alt;
+  }
+
+  let sunsetUtcMs: number | null = null;
+  let sunsetAzDeg: number | null = null;
+  prevT = solarNoonUtcMs;
+  prevAlt = maxAltDeg;
+  for (let i = 1; i <= 144; i++) {
+    const t = solarNoonUtcMs + (i / 144) * halfDayMs;
+    const alt = sampleAlt(t).alt;
+    if (prevAlt >= 0 && alt <= 0) {
+      let lo = prevT;
+      let hi = t;
+      for (let k = 0; k < 14; k++) {
+        const mid = 0.5 * (lo + hi);
+        if (sampleAlt(mid).alt >= 0) lo = mid;
+        else hi = mid;
+      }
+      sunsetUtcMs = 0.5 * (lo + hi);
+      sunsetAzDeg = sampleAlt(sunsetUtcMs).az;
+      break;
+    }
+    prevT = t;
+    prevAlt = alt;
+  }
+
+  let regime: StationSolarEvents['regime'] = 'sunriseSunset';
+  let daylightHours = 0;
+  if (sunriseUtcMs !== null && sunsetUtcMs !== null) {
+    daylightHours = Math.max(0, Math.min(24, (sunsetUtcMs - sunriseUtcMs) / 3600000));
+  } else if (maxAltDeg > 0 && minAltDeg >= 0) {
+    regime = 'midnightSun';
+    daylightHours = 24;
+  } else if (maxAltDeg <= 0) {
+    regime = 'polarNight';
+    daylightHours = 0;
+  } else {
+    daylightHours = maxAltDeg > 0 ? 12 : 0;
+  }
+
+  return {
+    sunriseUtcMs,
+    solarNoonUtcMs,
+    sunsetUtcMs,
+    solarMidnightUtcMs,
+    sunriseAzDeg,
+    sunsetAzDeg,
+    maxAltDeg,
+    minAltDeg,
+    daylightHours,
+    regime,
+  };
+}
 
 export interface FlatDiskSightline {
   azDeg: number;
@@ -648,13 +762,15 @@ export function computeTfeUnionTelemetry(
   domeConvexity = DEFAULT_DOME_CONVEXITY,
   firmamentShape: FirmamentShapeMode = DEFAULT_FIRMAMENT_SHAPE,
   waterIor = DEFAULT_FIRMAMENT_WATER_IOR,
-  shellThickness = DEFAULT_FIRMAMENT_SHELL_THICKNESS
+  shellThickness = DEFAULT_FIRMAMENT_SHELL_THICKNESS,
+  obsLat = UNION_GLACIER_LAT,
+  obsLon = UNION_GLACIER_LON
 ): TfeUnionTelemetry {
-  const obsSun = azAlt(UNION_GLACIER_LAT, UNION_GLACIER_LON, a.sLat, a.sLon);
+  const obsSun = azAlt(obsLat, obsLon, a.sLat, a.sLon);
   const sun3d = gpos(a.sLon, a.sLat, HSUN);
   const flatSun = computeFlatDiskSightline(
-    UNION_GLACIER_LAT,
-    UNION_GLACIER_LON,
+    obsLat,
+    obsLon,
     sun3d.x,
     sun3d.y,
     sun3d.z,
@@ -666,8 +782,8 @@ export function computeTfeUnionTelemetry(
   const cuspLocalY = HSUN * 0.88;
   const cuspLocalZ = (-sun3d.z / sunHLen) * (DISK_RAD * 0.5);
   const cuspSight = computeFlatDiskSightline(
-    UNION_GLACIER_LAT,
-    UNION_GLACIER_LON,
+    obsLat,
+    obsLon,
     cuspLocalX,
     cuspLocalY,
     cuspLocalZ,
@@ -689,8 +805,8 @@ export function computeTfeUnionTelemetry(
   const outerHotY = Math.min(260, Math.max(26, domeFocus.hotY));
   const outerHotZ = domeFocus.hotZ;
   const outerHotSight = computeFlatDiskSightline(
-    UNION_GLACIER_LAT,
-    UNION_GLACIER_LON,
+    obsLat,
+    obsLon,
     outerHotX,
     outerHotY,
     outerHotZ,
@@ -702,7 +818,7 @@ export function computeTfeUnionTelemetry(
   const secondSunShadowAz = (outerHotSight.azDeg + 180) % 360;
   const domeCausticRadiusKm = Math.round((domeFocus.focusRadiusUnits * M_PER_UNIT) / 1000);
 
-  const localMs = simTimeMs + (UNION_GLACIER_LON / 15) * 3600 * 1000;
+  const localMs = simTimeMs + (obsLon / 15) * 3600 * 1000;
   const ld = new Date(localMs);
   const hh = ld.getUTCHours();
   const mm = ld.getUTCMinutes();

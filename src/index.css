@@ -197,9 +197,7 @@ html, body, #root {
 
 @media (orientation: landscape) and (max-height: 540px) {
   .kugel-compact-pod {
-    bottom: max(0.5rem, env(safe-area-inset-bottom)) !important;
-    right: max(0.5rem, env(safe-area-inset-right)) !important;
-    transform-origin: bottom right;
+    transform-origin: bottom center;
   }
   .flight-dock-bar {
     bottom: max(0.45rem, env(safe-area-inset-bottom)) !important;

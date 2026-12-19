@@ -33,6 +33,15 @@ export interface PeakGeoInfo {
   funFact: string;
   country: string;
   flag: string;
+  webcamType?: 'liveSnapshot' | 'portal' | 'none';
+  webcamUrl?: string;
+  webcamLabel?: string;
+  webcamPreviewUrl?: string;
+  secondaryWebcamUrl?: string;
+  secondaryWebcamLabel?: string;
+  liveNote?: string;
+  wikipediaUrl?: string;
+  photoGalleryUrl?: string;
 }
 
 export interface GeoInfoCardData {
@@ -51,6 +60,15 @@ export interface GeoInfoCardData {
   knownFor?: string;
   animals: string;
   funFact: string;
+  webcamType?: 'liveSnapshot' | 'portal' | 'none';
+  webcamUrl?: string;
+  webcamLabel?: string;
+  webcamPreviewUrl?: string;
+  secondaryWebcamUrl?: string;
+  secondaryWebcamLabel?: string;
+  liveNote?: string;
+  wikipediaUrl?: string;
+  photoGalleryUrl?: string;
 }
 
 export const WORLD_CITY_POPULATIONS: ReadonlyArray<CityPopulationEntry> = [
@@ -850,66 +868,206 @@ export const PEAK_GEO_INFO: Record<string, PeakGeoInfo> = {
     famousSite: 'Highest summit above sea level on Earth (8,849 m)',
     animals: 'Snow leopards, Himalayan tahr & yaks',
     funFact: 'Sea-shell fossils are found near Everest because those rocks used to be under an ancient ocean!',
+    webcamType: 'portal',
+    webcamUrl: 'https://www.panomax.com/',
+    webcamLabel: 'Hotel Everest View (Panomax)',
+    secondaryWebcamUrl: 'https://www.evk2.org/',
+    secondaryWebcamLabel: 'Ev-K2-CNR Pyramid Obs.',
+    liveNote: 'No permanent summit cam exists; free regional cameras operate from Namche Bazaar (3,880 m) and Pyramid Observatory (5,050 m) during daylight.',
+    wikipediaUrl: 'https://en.wikipedia.org/wiki/Mount_Everest',
+    photoGalleryUrl: 'https://commons.wikimedia.org/wiki/Category:Mount_Everest',
   },
   K2: {
     country: 'Pakistan / China', flag: '🇵🇰',
     famousSite: 'Second-highest peak on Earth in the icy Karakoram range',
     animals: 'Marco Polo wild sheep & snow leopards',
     funFact: 'It got its nickname "K2" simply because it was Peak #2 measured in the Karakoram survey!',
+    webcamType: 'none',
+    liveNote: 'No public live webcam available due to extreme Karakoram remoteness and harsh winter weather.',
+    wikipediaUrl: 'https://en.wikipedia.org/wiki/K2',
+    photoGalleryUrl: 'https://commons.wikimedia.org/wiki/Category:K2',
   },
   Kangchenjunga: {
     country: 'India / Nepal', flag: '🇮🇳',
     famousSite: 'Third-highest mountain on Earth ("Five Treasures of Snow")',
     animals: 'Red pandas & snow leopards in misty foothill forests',
     funFact: 'Out of respect for local traditions, mountaineers often stop just shy of the very highest rock.',
+    webcamType: 'none',
+    liveNote: 'No permanent public live summit camera operates on Kangchenjunga.',
+    wikipediaUrl: 'https://en.wikipedia.org/wiki/Kangchenjunga',
+    photoGalleryUrl: 'https://commons.wikimedia.org/wiki/Category:Kangchenjunga',
   },
   Denali: {
     country: 'Alaska, USA', flag: '🇺🇸',
     famousSite: 'Tallest peak in North America ("The High One")',
     animals: 'Grizzly bears, caribou & Dall sheep',
     funFact: 'Measured from its own base to peak, Denali rises even steeper than Mount Everest!',
+    webcamType: 'liveSnapshot',
+    webcamPreviewUrl: 'https://www.nps.gov/featurecontent/ard/webcams/images/DENA.jpg',
+    webcamUrl: 'https://www.nps.gov/dena/learn.htm',
+    webcamLabel: 'NPS Denali Portal',
+    secondaryWebcamUrl: 'https://sheldonairservice.com/',
+    secondaryWebcamLabel: 'Sheldon Air Service',
+    liveNote: 'Free NPS air-quality & visibility snapshot facing the Denali massif (visibility depends on Alaska daylight and cloud cover).',
+    wikipediaUrl: 'https://en.wikipedia.org/wiki/Denali',
+    photoGalleryUrl: 'https://commons.wikimedia.org/wiki/Category:Denali',
   },
   Aconcagua: {
     country: 'Argentina', flag: '🇦🇷',
     famousSite: 'Tallest peak outside Asia and across all the Americas',
     animals: 'Giant Andean condors & guanacos',
     funFact: 'Even without glaciers at the top, freezing winds can drop temperatures below -30°C!',
+    webcamType: 'portal',
+    webcamUrl: 'https://www.aconcaguanow.com/',
+    webcamLabel: 'AconcaguaNow Base Camp',
+    liveNote: 'Seasonal live camera from Plaza de Mulas base camp (~4,300 m) operates mainly December–March.',
+    wikipediaUrl: 'https://en.wikipedia.org/wiki/Aconcagua',
+    photoGalleryUrl: 'https://commons.wikimedia.org/wiki/Category:Aconcagua',
+  },
+  'Ojos del Salado': {
+    country: 'Chile / Argentina', flag: '🇨🇱',
+    famousSite: 'Highest active volcano on Earth (6,893 m) in the dry Atacama Andes',
+    animals: 'Vicuñas, Andean flamingos & vizcachas',
+    funFact: 'Its crater rim shelters the highest known lake on Earth at roughly 6,390 meters!',
+    webcamType: 'none',
+    liveNote: 'No permanent public live webcam operates on this remote high-altitude Atacama volcano.',
+    wikipediaUrl: 'https://en.wikipedia.org/wiki/Ojos_del_Salado',
+    photoGalleryUrl: 'https://commons.wikimedia.org/wiki/Category:Ojos_del_Salado',
+  },
+  Chimborazo: {
+    country: 'Ecuador', flag: '🇪🇨',
+    famousSite: 'Point on Earth’s surface farthest from the center of the planet',
+    animals: 'Wild vicuñas, Andean condors & mountain tapirs',
+    funFact: 'Because Earth bulges slightly at the equator, Chimborazo’s summit sits farther from Earth’s core than Everest!',
+    webcamType: 'none',
+    liveNote: 'No reliable permanent public live summit feed is maintained.',
+    wikipediaUrl: 'https://en.wikipedia.org/wiki/Chimborazo',
+    photoGalleryUrl: 'https://commons.wikimedia.org/wiki/Category:Chimborazo',
+  },
+  'Mt Logan': {
+    country: 'Yukon, Canada', flag: '🇨🇦',
+    famousSite: 'Highest peak in Canada inside Kluane National Park (5,959 m)',
+    animals: 'Dall sheep, grizzly bears & golden eagles',
+    funFact: 'Mount Logan has the largest base circumference of any non-volcanic mountain on Earth!',
+    webcamType: 'none',
+    liveNote: 'No permanent public live camera operates in the remote St. Elias icefields.',
+    wikipediaUrl: 'https://en.wikipedia.org/wiki/Mount_Logan',
+    photoGalleryUrl: 'https://commons.wikimedia.org/wiki/Category:Mount_Logan',
   },
   Kilimanjaro: {
     country: 'Tanzania', flag: '🇹🇿',
     famousSite: 'Tallest mountain in Africa with a snow cap near the equator',
     animals: 'Colobus monkeys, elephants & buffalos in lower rainforests',
     funFact: 'Hiking up Kilimanjaro feels like walking from the warm equator to the icy Arctic in one week!',
+    webcamType: 'portal',
+    webcamUrl: 'https://www.kilicam.com/',
+    webcamLabel: 'Kilicam Live Portal',
+    secondaryWebcamUrl: 'https://zaratanzaniaadventures.com/',
+    secondaryWebcamLabel: 'Zara Tanzania Cam',
+    liveNote: 'Free public summit-facing view portals operate from the Moshi / foothills side during East Africa daylight.',
+    wikipediaUrl: 'https://en.wikipedia.org/wiki/Mount_Kilimanjaro',
+    photoGalleryUrl: 'https://commons.wikimedia.org/wiki/Category:Mount_Kilimanjaro',
   },
   Elbrus: {
     country: 'Russia', flag: '🇷🇺',
     famousSite: 'Highest summit in Europe’s Caucasus Mountains',
     animals: 'Caucasian tur mountain goats & golden eagles',
     funFact: 'Mount Elbrus is actually a massive sleeping volcano topped with 22 sparkling glaciers.',
+    webcamType: 'portal',
+    webcamUrl: 'https://resort-elbrus.ru/',
+    webcamLabel: 'Elbrus Resort Cams',
+    secondaryWebcamUrl: 'https://www.windy.com/',
+    secondaryWebcamLabel: 'Windy Regional Cams',
+    liveNote: 'Resort live cameras overlook Azau Glade, Mir Station, and Gara-Bashi along the southern slope.',
+    wikipediaUrl: 'https://en.wikipedia.org/wiki/Mount_Elbrus',
+    photoGalleryUrl: 'https://commons.wikimedia.org/wiki/Category:Mount_Elbrus',
+  },
+  'Puncak Jaya': {
+    country: 'Papua, Indonesia', flag: '🇮🇩',
+    famousSite: 'Highest peak in Oceania (Carstensz Pyramid, 4,884 m)',
+    animals: 'Tree kangaroos & colorful birds of paradise in surrounding forests',
+    funFact: 'Its razor-sharp limestone rock used to sit alongside rare equatorial tropical glaciers.',
+    webcamType: 'none',
+    liveNote: 'No public live webcam operates due to restricted remote mountain access.',
+    wikipediaUrl: 'https://en.wikipedia.org/wiki/Puncak_Jaya',
+    photoGalleryUrl: 'https://commons.wikimedia.org/wiki/Category:Puncak_Jaya',
   },
   'Mont Blanc': {
     country: 'France / Italy', flag: '🇫🇷',
     famousSite: 'Highest summit of the Alps ("White Mountain")',
     animals: 'Alpine ibex, marmots & golden eagles',
     funFact: 'An 11.6 km highway tunnel lets cars drive straight through the solid rock beneath it!',
+    webcamType: 'liveSnapshot',
+    webcamPreviewUrl: 'https://www.webcam-montblanc.com/2026/api/image.php',
+    webcamUrl: 'https://www.webcam-montblanc.com/',
+    webcamLabel: 'Mont-Blanc Live Network',
+    secondaryWebcamUrl: 'https://www.montblancnaturalresort.com/',
+    secondaryWebcamLabel: 'Compagnie du Mont Blanc',
+    liveNote: 'Direct live Alpine camera snapshot from the Mont-Blanc region network (dark frames occur at night CET).',
+    wikipediaUrl: 'https://en.wikipedia.org/wiki/Mont_Blanc',
+    photoGalleryUrl: 'https://commons.wikimedia.org/wiki/Category:Mont_Blanc',
   },
   'Mauna Kea': {
     country: 'Hawaii, USA', flag: '🇺🇸',
     famousSite: 'Giant stargazing telescopes high above the Pacific clouds',
     animals: 'Hawaiian monk seals & sea turtles along warm beaches below',
     funFact: 'If measured from the deep ocean floor beneath Hawaii, Mauna Kea is the TALLEST mountain on Earth (10,210 m)!',
+    webcamType: 'liveSnapshot',
+    webcamPreviewUrl: 'https://www.naoj.org/allsky/current_thumb.png',
+    webcamUrl: 'https://www.cfht.hawaii.edu/en/observing/CFHTtel/webcams.php',
+    webcamLabel: 'CFHT Summit Webcams',
+    secondaryWebcamUrl: 'https://www.cfht.hawaii.edu/en/gallery/cloudcams/',
+    secondaryWebcamLabel: 'CFHT CloudCams',
+    liveNote: 'Real-time Subaru Telescope (NAOJ) all-sky camera snapshot at the Mauna Kea summit (~4,207 m).',
+    wikipediaUrl: 'https://en.wikipedia.org/wiki/Mauna_Kea',
+    photoGalleryUrl: 'https://commons.wikimedia.org/wiki/Category:Mauna_Kea',
   },
   'Mt Cook': {
     country: 'New Zealand', flag: '🇳🇿',
     famousSite: 'Aoraki / Mount Cook — tallest peak in New Zealand',
     animals: 'Kea (funny clever alpine parrots that love checking out backpacks!)',
     funFact: 'The kea is the world’s only true alpine parrot, living right beside snowy glaciers.',
+    webcamType: 'liveSnapshot',
+    webcamPreviewUrl: 'https://live.immerse.cam/static/t0eef21029aw34.jpg',
+    webcamUrl: 'https://www.hermitage.co.nz/',
+    webcamLabel: 'Hermitage Hotel Cam',
+    secondaryWebcamUrl: 'https://www.glentanner.co.nz/',
+    secondaryWebcamLabel: 'Glentanner View',
+    liveNote: 'Live snapshot looking toward Aoraki / Mount Cook & Hooker Valley (best visibility in NZ daylight).',
+    wikipediaUrl: 'https://en.wikipedia.org/wiki/Aoraki_/_Mount_Cook',
+    photoGalleryUrl: 'https://commons.wikimedia.org/wiki/Category:Aoraki_/_Mount_Cook',
   },
   'Vinson (Antarctica)': {
     country: 'Antarctica', flag: '🇦🇶',
     famousSite: 'Tallest mountain peak in all of Antarctica',
     animals: 'Emperor & Adélie penguins live along Antarctica’s icy coasts!',
     funFact: 'Antarctica is actually the world’s largest icy desert—it gets very little snowfall each year.',
+    webcamType: 'none',
+    liveNote: 'No permanent public summit camera exists in the Sentinel Range; seasonal expeditions relay intermittent updates.',
+    wikipediaUrl: 'https://en.wikipedia.org/wiki/Vinson_Massif',
+    photoGalleryUrl: 'https://commons.wikimedia.org/wiki/Category:Vinson_Massif',
+  },
+  'Dome Argus (Antarctica)': {
+    country: 'Antarctica', flag: '🇦🇶',
+    famousSite: 'Highest ice dome on the East Antarctic Plateau (4,093 m)',
+    animals: 'No permanent wildlife on the frozen interior plateau',
+    funFact: 'Satellite estimates show temperatures near Dome Argus can plunge below -90°C during polar winter!',
+    webcamType: 'none',
+    liveNote: 'No public live webcam operates; nearby Kunlun Station is restricted and unmanned during winter.',
+    wikipediaUrl: 'https://en.wikipedia.org/wiki/Dome_A',
+    photoGalleryUrl: 'https://commons.wikimedia.org/wiki/Category:Dome_A',
+  },
+  'Erebus (Antarctica)': {
+    country: 'Antarctica', flag: '🇦🇶',
+    famousSite: 'Earth’s southernmost active volcano with a rare persistent lava lake',
+    animals: 'Adélie penguins, skuas & seals along Ross Island coasts below',
+    funFact: 'Erebus shoots steam through frozen ice chimneys called fumaroles high above McMurdo Sound!',
+    webcamType: 'portal',
+    webcamUrl: 'https://www.webcamgalore.com/',
+    webcamLabel: 'Regional Cam Index',
+    liveNote: 'Crater cams are operated intermittently by Mount Erebus Volcano Observatory during seasonal satellite windows.',
+    wikipediaUrl: 'https://en.wikipedia.org/wiki/Mount_Erebus',
+    photoGalleryUrl: 'https://commons.wikimedia.org/wiki/Category:Mount_Erebus',
   },
 };
 

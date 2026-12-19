@@ -199,7 +199,7 @@ function slerpGeo(
 }
 
 function createProceduralRoadTexture(
-  kind: 'water' | 'cable' | 'antarctica' | 'iss' | 'subsea' | 'bus' | 'sky',
+  kind: 'water' | 'river' | 'cable' | 'antarctica' | 'iss' | 'subsea' | 'bus' | 'sky',
   primaryHex: string,
   accentHex: string
 ): THREE.CanvasTexture {
@@ -208,7 +208,44 @@ function createProceduralRoadTexture(
   canvas.height = 512;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    if (kind === 'water') {
+    if (kind === 'river') {
+      // Sunlit downstream river current channel with golden-green riverbanks & fast whitewater center chevrons
+      const grad = ctx.createLinearGradient(0, 0, 256, 0);
+      grad.addColorStop(0, 'rgba(16, 185, 129, 0.25)');
+      grad.addColorStop(0.12, 'rgba(14, 116, 144, 0.78)');
+      grad.addColorStop(0.5, 'rgba(34, 211, 238, 0.94)');
+      grad.addColorStop(0.88, 'rgba(14, 116, 144, 0.78)');
+      grad.addColorStop(1, 'rgba(16, 185, 129, 0.25)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 256, 512);
+
+      // Luminous riverbanks
+      ctx.fillStyle = accentHex;
+      ctx.fillRect(4, 0, 7, 512);
+      ctx.fillRect(245, 0, 7, 512);
+
+      // Bright downstream flow chevrons (pointing toward downstream mouth)
+      ctx.strokeStyle = 'rgba(240, 249, 255, 0.78)';
+      ctx.lineWidth = 4.5;
+      for (let y = 24; y < 512; y += 64) {
+        ctx.beginPath();
+        ctx.moveTo(56, y + 28);
+        ctx.lineTo(128, y);
+        ctx.lineTo(200, y + 28);
+        ctx.stroke();
+      }
+      // Dashed fast-current centerline streamlines
+      ctx.strokeStyle = 'rgba(186, 230, 253, 0.56)';
+      ctx.lineWidth = 3;
+      for (const sx of [78, 128, 178]) {
+        ctx.beginPath();
+        ctx.setLineDash([22, 18]);
+        ctx.moveTo(sx, 0);
+        ctx.lineTo(sx, 512);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+    } else if (kind === 'water') {
       // Flowing turquoise ocean current ribbon with directional whitecap chevrons
       const grad = ctx.createLinearGradient(0, 0, 256, 0);
       grad.addColorStop(0, 'rgba(14, 116, 144, 0.08)');
@@ -449,6 +486,51 @@ function buildVehicleMesh(
     const sail = new THREE.Mesh(sailGeo, sailMat);
     sail.position.set(0, 0.65, 0.25);
     g.add(sail);
+  } else if (trackId === 'river-current') {
+    // Sleek River Expedition Hydrofoil / Jet-Boat (V-hull bow, glass explorer cabin, hydrofoil side fins, stern wake glow)
+    const hullMat = new THREE.MeshStandardMaterial({
+      color: isPlayer ? 0xfef3c7 : colorHex,
+      emissive: colorHex,
+      emissiveIntensity: isPlayer ? 0.34 : 0.24,
+      roughness: 0.28,
+      metalness: 0.35,
+    });
+    const deckHull = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.52, 3.3), hullMat);
+    deckHull.position.set(0, 0.42, -0.2);
+    g.add(deckHull);
+
+    const bowGeo = new THREE.ConeGeometry(0.86, 1.85, 6);
+    bowGeo.rotateX(Math.PI / 2);
+    bowGeo.scale(0.92, 0.58, 1);
+    const bow = new THREE.Mesh(bowGeo, hullMat);
+    bow.position.set(0, 0.42, 2.15);
+    g.add(bow);
+
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.66, 1.75), canopyMat);
+    cabin.position.set(0, 0.96, 0.12);
+    g.add(cabin);
+
+    const roofRack = new THREE.Mesh(new THREE.BoxGeometry(1.04, 0.12, 1.25), trimMat);
+    roofRack.position.set(0, 1.34, -0.04);
+    const bowLight = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.14, 0.14), glowMat);
+    bowLight.position.set(0, 1.38, 0.58);
+    g.add(roofRack, bowLight);
+
+    // Side hydrofoil wings + stern jet-nozzles
+    const foilWings = new THREE.Mesh(new THREE.BoxGeometry(2.55, 0.1, 0.56), trimMat);
+    foilWings.position.set(0, 0.22, -0.35);
+    g.add(foilWings);
+
+    const wakeMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe });
+    for (const wx of [-0.52, 0.52]) {
+      const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 0.65, 8), trimMat);
+      nozzle.rotation.x = Math.PI / 2;
+      nozzle.position.set(wx, 0.36, -1.95);
+      const wakeJet = new THREE.Mesh(new THREE.ConeGeometry(0.22, 1.15, 6), wakeMat);
+      wakeJet.rotation.x = -Math.PI / 2;
+      wakeJet.position.set(wx, 0.32, -2.65);
+      g.add(nozzle, wakeJet);
+    }
   } else if (trackId === 'iss-orbit') {
     // Sleek Orbital Spaceplane
     const fuseGeo = new THREE.ConeGeometry(0.65, 4.6, 8);
@@ -872,6 +954,11 @@ export function createRaceSystem(): RaceSystem {
   let roadGeo: THREE.BufferGeometry | null = null;
   let roadMat: THREE.MeshStandardMaterial | null = null;
   let roadTex: THREE.CanvasTexture | null = null;
+  let riverDotsPoints: THREE.Points | null = null;
+  let riverDotsGeo: THREE.BufferGeometry | null = null;
+  let riverDotsMat: THREE.PointsMaterial | null = null;
+  let riverDotsMeta: Array<{ baseProg: number; lane: number; speedMult: number }> = [];
+  let riverFlowTime = 0;
   let gates: GateVisual[] = [];
   let racers: RacerInternal[] = [];
 
@@ -890,6 +977,7 @@ export function createRaceSystem(): RaceSystem {
   let playerHeadingDeg = 90;
   let playerSpeedKmh = 665;
   let playerAvgSpeedKmh = 0;
+  let playerCurrentBoostPct = 0;
   let visibleContinents = computeVisibleContinents(-64.8, -63.0, 0, 1, false);
 
   // Smooth camera filter & look-around offset state
@@ -917,6 +1005,19 @@ export function createRaceSystem(): RaceSystem {
       roadTex.dispose();
       roadTex = null;
     }
+    if (riverDotsPoints) {
+      group.remove(riverDotsPoints);
+      riverDotsPoints = null;
+    }
+    if (riverDotsGeo) {
+      riverDotsGeo.dispose();
+      riverDotsGeo = null;
+    }
+    if (riverDotsMat) {
+      riverDotsMat.dispose();
+      riverDotsMat = null;
+    }
+    riverDotsMeta = [];
     for (const g of gates) {
       group.remove(g.group);
       g.group.traverse((obj) => {
@@ -1081,6 +1182,10 @@ export function createRaceSystem(): RaceSystem {
       }
       return effPlaneM * uHS + (spec.isEclipseChase ? 18.0 : 14.5);
     }
+    if (spec.isRiverCurrent) {
+      const effRiverM = Math.max(0, rawM);
+      return effRiverM * uHS + 1.15;
+    }
     const effM = flatOceans ? Math.max(0, rawM) : Math.max(-200, rawM);
     return effM * uHS + 1.35;
   }
@@ -1108,7 +1213,7 @@ export function createRaceSystem(): RaceSystem {
     }
     // Flat sea current or fixed-altitude orbit need zero terrain smoothing
     if (!spec.isWaterCurrent && !spec.isOrbital) {
-      const passes = 18;
+      const passes = spec.isRiverCurrent ? 8 : 18;
       let tmp = new Float64Array(n);
       for (let p = 0; p < passes; p++) {
         for (let i = 0; i < n; i++) {
@@ -1185,47 +1290,84 @@ export function createRaceSystem(): RaceSystem {
     roadGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
     roadGeo.setIndex(indices);
 
-    const texKind = spec.isWaterCurrent
-      ? 'water'
-      : spec.isUnderside || spec.hasSeabedRelief
-        ? 'subsea'
-        : spec.isCableHighway
-          ? 'cable'
-          : spec.isOrbital
-            ? 'iss'
-            : spec.isBusTour
-              ? 'bus'
-              : spec.isPlaneRace
-                ? 'sky'
-                : 'antarctica';
+    const texKind = spec.isRiverCurrent
+      ? 'river'
+      : spec.isWaterCurrent
+        ? 'water'
+        : spec.isUnderside || spec.hasSeabedRelief
+          ? 'subsea'
+          : spec.isCableHighway
+            ? 'cable'
+            : spec.isOrbital
+              ? 'iss'
+              : spec.isBusTour
+                ? 'bus'
+                : spec.isPlaneRace
+                  ? 'sky'
+                  : 'antarctica';
     roadTex = createProceduralRoadTexture(texKind, spec.roadColor, spec.accentColor);
     roadMat = new THREE.MeshStandardMaterial({
       map: roadTex,
       emissive: new THREE.Color(spec.roadColor),
       emissiveMap: roadTex,
-      emissiveIntensity: spec.isWaterCurrent
-        ? 0.55
-        : spec.isUnderside || spec.hasSeabedRelief
-          ? 0.92
-          : 0.78,
+      emissiveIntensity: spec.isRiverCurrent
+        ? 0.72
+        : spec.isWaterCurrent
+          ? 0.55
+          : spec.isUnderside || spec.hasSeabedRelief
+            ? 0.92
+            : 0.78,
       transparent: true,
-      opacity: spec.isWaterCurrent
-        ? 0.88
-        : spec.flyBelowRoad
-          ? 0.68
-          : spec.isOrbital
-            ? 0.75
-            : 0.94,
-      roughness: spec.isWaterCurrent ? 0.25 : 0.45,
+      opacity: spec.isRiverCurrent
+        ? 0.9
+        : spec.isWaterCurrent
+          ? 0.88
+          : spec.flyBelowRoad
+            ? 0.68
+            : spec.isOrbital
+              ? 0.75
+              : 0.94,
+      roughness: spec.isWaterCurrent || spec.isRiverCurrent ? 0.24 : 0.45,
       metalness: 0.15,
       side: THREE.DoubleSide,
-      depthWrite: !spec.isWaterCurrent && !spec.isOrbital && !spec.flyBelowRoad,
+      depthWrite:
+        !spec.isWaterCurrent && !spec.isRiverCurrent && !spec.isOrbital && !spec.flyBelowRoad,
     });
 
     roadMesh = new THREE.Mesh(roadGeo, roadMat);
     roadMesh.frustumCulled = false;
     roadMesh.renderOrder = 3;
     group.add(roadMesh);
+
+    if (spec.isRiverCurrent) {
+      // Animated AC/DC-style downstream current dots gliding from source to mouth along the river channel
+      const dotCount = 160;
+      const dotPositions = new Float32Array(dotCount * 3);
+      riverDotsMeta = [];
+      for (let di = 0; di < dotCount; di++) {
+        const lane = ((di % 5) - 2) * 0.24; // -0.48 .. +0.48 across center channel
+        const centerSpeedBias = 1.18 - Math.abs(lane) * 0.45;
+        riverDotsMeta.push({
+          baseProg: di / dotCount,
+          lane,
+          speedMult: centerSpeedBias,
+        });
+      }
+      riverDotsGeo = new THREE.BufferGeometry();
+      riverDotsGeo.setAttribute('position', new THREE.BufferAttribute(dotPositions, 3));
+      riverDotsMat = new THREE.PointsMaterial({
+        color: 0xe0f2fe,
+        size: 2.35,
+        sizeAttenuation: true,
+        transparent: true,
+        opacity: 0.95,
+        depthWrite: false,
+      });
+      riverDotsPoints = new THREE.Points(riverDotsGeo, riverDotsMat);
+      riverDotsPoints.frustumCulled = false;
+      riverDotsPoints.renderOrder = 5;
+      group.add(riverDotsPoints);
+    }
 
     // Build checkpoint gates
     for (const cp of spec.checkpoints) {
@@ -1238,7 +1380,8 @@ export function createRaceSystem(): RaceSystem {
         metalness: 0.4,
       });
       const halfW = spec.roadWidthUnits * 0.54;
-      const pillarH = spec.isWaterCurrent ? 2.6 : spec.flyBelowRoad ? 8.8 : 4.2;
+      const pillarH =
+        spec.isWaterCurrent || spec.isRiverCurrent ? 2.6 : spec.flyBelowRoad ? 8.8 : 4.2;
 
       const pillarGeo = new THREE.CylinderGeometry(0.24, 0.34, pillarH, 8);
       const pLeft = new THREE.Mesh(pillarGeo, ringMat);
@@ -1299,11 +1442,17 @@ export function createRaceSystem(): RaceSystem {
                 { id: 'npc-2', name: 'Umbra Chaser', color: '#fde047', pace: 0.986, lane: 0.56, freq: 0.62 },
                 { id: 'npc-3', name: 'Corona Express', color: '#f472b6', pace: 0.958, lane: 0.05, freq: 0.44 },
               ]
-            : [
-                { id: 'npc-1', name: 'Polar Arrow', color: '#38bdf8', pace: 1.015, lane: -0.58, freq: 0.55 },
-                { id: 'npc-2', name: 'Magellan AI', color: '#fb7185', pace: 0.985, lane: 0.55, freq: 0.72 },
-                { id: 'npc-3', name: 'Southern Wind', color: '#a78bfa', pace: 0.955, lane: 0.05, freq: 0.45 },
-              ];
+            : nextTrackId === 'river-current'
+              ? [
+                  { id: 'npc-1', name: 'Nile Felucca', color: '#38bdf8', pace: 1.014, lane: -0.45, freq: 0.48 },
+                  { id: 'npc-2', name: 'Amazon Dolphin', color: '#f472b6', pace: 0.988, lane: 0.42, freq: 0.62 },
+                  { id: 'npc-3', name: 'Murray Paddlewheel', color: '#34d399', pace: 0.958, lane: 0.04, freq: 0.4 },
+                ]
+              : [
+                  { id: 'npc-1', name: 'Polar Arrow', color: '#38bdf8', pace: 1.015, lane: -0.58, freq: 0.55 },
+                  { id: 'npc-2', name: 'Magellan AI', color: '#fb7185', pace: 0.985, lane: 0.55, freq: 0.72 },
+                  { id: 'npc-3', name: 'Southern Wind', color: '#a78bfa', pace: 0.955, lane: 0.05, freq: 0.45 },
+                ];
 
     const playerMesh = buildVehicleMesh(trackId, '#fbbf24', true);
     group.add(playerMesh);
@@ -1354,6 +1503,7 @@ export function createRaceSystem(): RaceSystem {
     elapsedSec = 0;
     playerSpeedKmh = spec.isOrbital ? spec.refSpeedKmh : 0;
     playerAvgSpeedKmh = 0;
+    playerCurrentBoostPct = 0;
     boostPct = 100;
     boosting = false;
     finishRank = null;
@@ -1754,8 +1904,51 @@ export function createRaceSystem(): RaceSystem {
 
       // Scroll procedural road / water current texture smoothly
       if (roadTex && !paused) {
-        const scrollRate = spec.isWaterCurrent ? 1.55 : spec.isCableHighway ? 2.1 : 1.1;
+        const scrollRate = spec.isRiverCurrent
+          ? 2.05
+          : spec.isWaterCurrent
+            ? 1.55
+            : spec.isCableHighway
+              ? 2.1
+              : 1.1;
         roadTex.offset.y = (roadTex.offset.y - dt * scrollRate) % 1;
+      }
+
+      // Animate 3D downstream AC/DC river current stream dots (even during countdown/finish so river flow direction is always visible)
+      if (spec.isRiverCurrent && riverDotsGeo && riverDotsMeta.length > 0) {
+        if (!paused) {
+          riverFlowTime += dt * 0.052;
+        }
+        const dotAttr = riverDotsGeo.attributes.position as THREE.BufferAttribute;
+        const riverHalfW = spec.roadWidthUnits * 0.46;
+        for (let di = 0; di < riverDotsMeta.length; di++) {
+          const dm = riverDotsMeta[di];
+          const p = (dm.baseProg + riverFlowTime * dm.speedMult) % 1;
+          const pNext = Math.min(1, p + 0.008);
+          const pt = samplePointAtProgress(p);
+          const ptA = samplePointAtProgress(pNext);
+          const hC = smoothedHeightAtProgress(p, pt.lon, pt.lat, sampleGroundM, uHS, flatOceans);
+          const hA = smoothedHeightAtProgress(
+            pNext,
+            ptA.lon,
+            ptA.lat,
+            sampleGroundM,
+            uHS,
+            flatOceans
+          );
+          morphPos(pt.sDisk, pt.lon, hC, gK, gY, _pA);
+          morphPos(ptA.sDisk, ptA.lon, hA, gK, gY, _pB);
+          _fwd.copy(_pB).sub(_pA);
+          if (_fwd.lengthSq() < 1e-6) _fwd.set(0, 0, 1);
+          _fwd.normalize();
+          computeTrackUp(pt.sDisk, pt.lon, gK, _up);
+          _right.crossVectors(_fwd, _up);
+          if (_right.lengthSq() < 1e-6) _right.set(1, 0, 0);
+          _right.normalize();
+          _pA.addScaledVector(_right, dm.lane * riverHalfW).addScaledVector(_up, 0.36);
+          dotAttr.setXYZ(di, _pA.x, _pA.y, _pA.z);
+        }
+        dotAttr.needsUpdate = true;
       }
 
       if (paused) {
@@ -1848,9 +2041,20 @@ export function createRaceSystem(): RaceSystem {
           player.laneOffset *= Math.exp(-1.1 * dt);
         }
 
-        const edgePenalty = Math.abs(player.laneOffset) > 0.94 ? 0.91 : 1.0;
+        const edgePenalty = Math.abs(player.laneOffset) > 0.94 ? (spec.isRiverCurrent ? 0.85 : 0.91) : 1.0;
+        let riverCurrentMult = 1.0;
+        if (spec.isRiverCurrent) {
+          // Riding near the center channel rides the strongest downstream river current (+up to 28% with upper rapids)
+          const centerAlign = Math.max(0, 1 - Math.abs(player.laneOffset) / 0.55);
+          const rapidsBonus = player.progress < 0.32 ? 0.08 : 0.02;
+          const currentDelta = centerAlign * 0.2 + (centerAlign > 0.25 ? rapidsBonus : 0);
+          riverCurrentMult = 1 + currentDelta;
+          playerCurrentBoostPct = Math.round(currentDelta * 100);
+        } else {
+          playerCurrentBoostPct = 0;
+        }
         const targetSpeed =
-          baseProgPerSec * throttleFactor * boostMult * edgePenalty;
+          baseProgPerSec * throttleFactor * boostMult * edgePenalty * riverCurrentMult;
         player.speedProgPerSec = THREE.MathUtils.lerp(
           player.speedProgPerSec,
           targetSpeed,
@@ -2334,6 +2538,8 @@ export function createRaceSystem(): RaceSystem {
         lastPassedFact,
         isPlaneRace: Boolean(spec.isPlaneRace),
         flyBelowRoad: Boolean(spec.flyBelowRoad),
+        isRiverCurrent: Boolean(spec.isRiverCurrent),
+        riverCurrentBoostPct: spec.isRiverCurrent ? playerCurrentBoostPct : undefined,
         ...eclipsePhaseFields,
         opponents,
         recordsByTrack: { ...recordsByTrack },

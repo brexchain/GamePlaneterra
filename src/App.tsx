@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Minimize2, Plane } from 'lucide-react';
+import { Minimize2, Plane, Sun } from 'lucide-react';
+import { AntarcticaStationCard } from './components/AntarcticaStationCard';
 import { CernLhcCard } from './components/CernLhcCard';
 import { CityPairFlightHud } from './components/CityPairFlightHud';
 import { CompassAndLegend } from './components/CompassAndLegend';
@@ -24,6 +25,7 @@ import { TfeUnionCard } from './components/TfeUnionCard';
 import { VehicleFrameOverlay } from './components/VehicleFrameOverlay';
 import { WeatherPanel } from './components/WeatherPanel';
 import { YachtJourneyCard } from './components/YachtJourneyCard';
+import { ANTARCTICA_STATIONS } from './data/antarcticaStations';
 import { FREE_FLIGHT_BADGES, FREE_FLIGHT_QUESTS } from './data/flightCatalog';
 import { GeoInfoCardData } from './data/worldGeography';
 import { createDefaultProgress } from './engine/flightProgress';
@@ -33,7 +35,12 @@ import {
   DEFAULT_WIREFRAME_COLOR,
   NPC_MOON_AGL_M,
   NPC_SUN_AGL_M,
+  astro,
 } from './engine/astronomy';
+import {
+  describeSubsolarClock,
+  getUserLocalClockSummary,
+} from './engine/solarClock';
 import {
   DEFAULT_DOME_CONVEXITY,
   DEFAULT_DOME_HEIGHT,
@@ -76,9 +83,9 @@ const INITIAL_SNAPSHOT: EngineSnapshot = {
   eyeView: false,
   wasdTarget: 'lighthouse',
   ride: null,
-  speedValue: '1',
-  timeSpeed: 1,
-  timeSpeedMag: 1,
+  speedValue: '3600',
+  timeSpeed: 3600,
+  timeSpeedMag: 3600,
   timeDir: 1,
   simTimeMs: Date.now(),
   dayOfYear: 1,
@@ -140,6 +147,7 @@ const INITIAL_SNAPSHOT: EngineSnapshot = {
   analemmaTropicPhase: 'Equator → Tropic of Cancer',
   analemmaFlashKind: null,
   analemmaFlashDateLabel: null,
+  solarEotMin: 0,
   dataMin: -11000,
   dataMax: 8849,
   compassDeg: 0,
@@ -158,12 +166,13 @@ const INITIAL_SNAPSHOT: EngineSnapshot = {
   analemmaForegroundLock: false,
   analemmaEarthSpinDeg: 0,
   analemmaEarthSpinAuto: false,
-  activePresetLabel: 'Kobayashi Map (Jan 1907) · 32 Outer Lands',
+  activePresetLabel: 'Live Sky · 1h/s Default',
   activeEclipseId: null,
   activeDiversionId: null,
   selectedAntarcticaStationId: null,
   selectedKobayashiLandId: null,
   tfeUnionMode: false,
+  tfeStationId: 'unionGlacier',
   stripDaylightForStars: false,
   domeHeight: DEFAULT_DOME_HEIGHT,
   domeConvexity: DEFAULT_DOME_CONVEXITY,
@@ -231,12 +240,15 @@ const INITIAL_SNAPSHOT: EngineSnapshot = {
     sunTrack: true,
     tropicLabels: true,
     moonTrack: false,
+    radialTimeZones: false,
+    actualTimeZones: false,
     constellations: false,
     wanderingStars: true,
     coffeeCup: false,
     secondSunCusp: false,
     kobayashiOuter: true,
     antarcticaPins: true,
+    visionDome: false,
     polarEclipseBeam: false,
     altitudeSlice: true,
     faceted: false,
@@ -477,6 +489,7 @@ export default function App() {
   const [issHudOpen, setIssHudOpen] = useState(false);
   const [kugelOpen, setKugelOpen] = useState<boolean>(true);
   const [lidarCardOpen, setLidarCardOpen] = useState(true);
+  const [dismissedAntarcticaId, setDismissedAntarcticaId] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState>(INITIAL_CONTEXT_MENU);
   const [selectedGeoInfo, setSelectedGeoInfo] = useState<GeoInfoCardData | null>(null);
   const [cupSun, setCupSun] = useState({ az: 180, alt: 30 });
@@ -501,6 +514,23 @@ export default function App() {
     document.addEventListener('fullscreenchange', onFsChange);
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
+
+  useEffect(() => {
+    if (
+      dismissedAntarcticaId &&
+      snap.selectedAntarcticaStationId !== dismissedAntarcticaId
+    ) {
+      setDismissedAntarcticaId(null);
+    }
+  }, [snap.selectedAntarcticaStationId, dismissedAntarcticaId]);
+
+  const handleSelectAntarcticaStation = useCallback(
+    (id: string, opts?: { eyeView?: boolean; frameCamera?: boolean }) => {
+      setDismissedAntarcticaId(null);
+      engineRef.current?.selectAntarcticaStation(id, opts);
+    },
+    []
+  );
 
   const handleToggleFullscreen = useCallback(() => {
     if (isFullscreen) {
@@ -978,23 +1008,55 @@ export default function App() {
         globeMode={snap.globeMode}
       />
 
-      {/* Non-blocking background loading / error pill (user can look around immediately) */}
+      {/* Non-blocking Solar Clock loading / error card (user can look around immediately once 3D starts) */}
       {snap.errorText ? (
         <div className="pointer-events-auto fixed top-14 left-1/2 -translate-x-1/2 z-40 rounded-xl bg-rose-950/90 border border-rose-400/60 px-3.5 py-1.5 text-[11px] font-medium text-rose-100 shadow-lg max-w-[90vw] text-center">
           {snap.errorText}
         </div>
-      ) : !snap.loaded ? (
-        <div className="pointer-events-none fixed inset-0 z-40 flex items-center justify-center">
-          <div className="rounded-xl bg-[#050b18]/85 border border-cyan-400/40 px-4 py-2 text-xs font-semibold text-cyan-100 shadow-xl">
-            Starting 3D world…
+      ) : !snap.loaded || snap.loadingText ? (() => {
+        const nowMs = Date.now();
+        const aLive = snap.loaded ? { sLat: snap.sunLat, sLon: snap.sunLon } : astro(nowMs);
+        const subsolar = describeSubsolarClock(aLive.sLon, aLive.sLat);
+        const localClock = getUserLocalClockSummary(nowMs);
+        return (
+          <div
+            className={`pointer-events-none fixed left-1/2 -translate-x-1/2 z-40 w-[min(92vw,420px)] rounded-2xl bg-[#061022]/90 border border-amber-400/45 px-3.5 py-2.5 text-[11px] text-slate-100 shadow-2xl backdrop-blur-md ${
+              !snap.loaded ? 'top-1/2 -translate-y-1/2' : 'top-[58px] sm:top-[64px]'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 pb-1.5 mb-1.5 border-b border-slate-700/70">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-cyan-200">
+                <Sun className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                <span>{snap.loadingText || 'Starting 3D Earth…'}</span>
+              </span>
+              <span className="font-mono-tabular text-[10px] text-slate-300">
+                {localClock.timeStr} · {localClock.tzShort}
+              </span>
+            </div>
+            <div className="space-y-0.5 leading-snug">
+              <div className="text-slate-200">
+                Your area:{' '}
+                <span className="font-semibold text-white">
+                  {localClock.timeStr} ({localClock.tzShort}, {localClock.utcOffsetLabel})
+                </span>
+              </div>
+              <div className="text-amber-100">
+                12:00 Solar Noon:{' '}
+                <span className="font-semibold text-amber-300">
+                  {subsolar.flag} Over {subsolar.placeLabel}
+                </span>{' '}
+                <span className="text-slate-300 font-mono-tabular">
+                  ({subsolar.latStr}, {subsolar.lonStr} · {subsolar.utcZoneLabel})
+                </span>
+              </div>
+              <div className="text-[10.5px] text-sky-200">
+                Apparent Sun speed: <span className="font-mono-tabular font-semibold">15°/h</span> (~
+                {subsolar.groundSpeedKmh.toLocaleString('en-US')} km/h here · ~1,670 km/h @ Eq · 1× Clock = 24h)
+              </div>
+            </div>
           </div>
-        </div>
-      ) : snap.loadingText ? (
-        <div className="pointer-events-none fixed top-[58px] sm:top-[64px] left-1/2 -translate-x-1/2 z-30 inline-flex items-center gap-2 rounded-xl bg-[#061022]/85 border border-cyan-400/40 px-3 py-1 text-[11px] font-medium text-cyan-100 shadow-lg whitespace-nowrap">
-          <span className="w-2 h-2 rounded-full bg-cyan-300 animate-pulse" />
-          <span>{snap.loadingText}</span>
-        </div>
-      ) : null}
+        );
+      })() : null}
 
       {/* All Settings · Earth Disk Controller Drawer */}
       <ControlDrawer
@@ -1140,6 +1202,9 @@ export default function App() {
         onSetDisasterFilters={(opts) => engineRef.current?.setDisasterFilters(opts)}
         onSelectDisaster={(id) => engineRef.current?.selectDisaster(id)}
         onFocusRingOfFire={() => engineRef.current?.focusRingOfFire()}
+        onActivateVisionDome={(station, opts) =>
+          engineRef.current?.activateVisionDomeStation(station, opts)
+        }
         onUseMyGps={handleUseMyGps}
         gpsBusy={gpsBusy}
       />
@@ -1179,6 +1244,17 @@ export default function App() {
           onSetAgl={(agl) => engineRef.current?.setAgl(agl)}
           onSetWasdTarget={(target) => engineRef.current?.setWasdTarget(target)}
           onFocusNpcOrbit={() => engineRef.current?.focusNpcOrbit()}
+          onSetTimePlayback={(action) => engineRef.current?.setTimePlayback(action)}
+          onSetTimeWarpSpeed={(mag, dir) => engineRef.current?.setTimeWarpSpeed(mag, dir)}
+          onSetSpeed={(val) => engineRef.current?.setSpeed(val)}
+          onToggleSunClockZones={() => {
+            engineRef.current?.setTimeWarpSpeed(1, 1);
+            engineRef.current?.setLayer('radialTimeZones', true);
+            engineRef.current?.setLayer('actualTimeZones', true);
+          }}
+          onActivateVisionDome={(station, opts) =>
+            engineRef.current?.activateVisionDomeStation(station, opts)
+          }
         />
       )}
 
@@ -1301,6 +1377,9 @@ export default function App() {
         onSetAnalemmaEarthSpinAuto={(en) => engineRef.current?.setAnalemmaEarthSpinAuto(en)}
         onViewConstellationHemisphere={(h) => engineRef.current?.viewConstellationHemisphere(h)}
         onOpenTfeUnion={() => engineRef.current?.setTfeUnionMode(true)}
+        onActivateVisionDome={(station, opts) =>
+          engineRef.current?.activateVisionDomeStation(station, opts)
+        }
         onJumpTfeCheckpoint={(utcHour, solsticeDec21) =>
           engineRef.current?.jumpTfeCheckpoint(utcHour, solsticeDec21)
         }
@@ -1311,9 +1390,8 @@ export default function App() {
         onFocusAntarcticaOverview={(enablePins = true) =>
           engineRef.current?.focusAntarcticaOverview(enablePins)
         }
-        onSelectAntarcticaStation={(id, opts) =>
-          engineRef.current?.selectAntarcticaStation(id, opts)
-        }
+        onSelectAntarcticaStation={handleSelectAntarcticaStation}
+        onOpenAntarcticaDetails={() => setDismissedAntarcticaId(null)}
         onFocusKobayashiOverview={() => engineRef.current?.focusKobayashiOverview()}
         onSelectKobayashiLand={(id, opts) =>
           engineRef.current?.selectKobayashiLand(id, opts)
@@ -1365,10 +1443,11 @@ export default function App() {
       />
       )}
 
-      {/* Floating Plane-of-Inertia Steuerungskreis (Bottom-Right Corner Only) */}
+      {/* Floating Plane-of-Inertia Steuerungskreis (Bottom-Center) */}
       <Steuerungskugel
         open={kugelOpen}
         variant="floating"
+        dockVisible={!isFullscreen && !snap.cityPair.flight.active && !snap.freeFlight.active && bottomNavVisible}
         snap={snap}
         getMinimapCanvas={() => engineRef.current?.getMinimapCanvas() ?? null}
         onClose={() => setKugelOpen(false)}
@@ -1439,6 +1518,8 @@ export default function App() {
         <FreeFlightHud
           snap={snap}
           progress={engineRef.current?.getFreeFlightProgress() ?? createDefaultProgress()}
+          isFullscreen={isFullscreen}
+          onToggleFullscreen={handleToggleFullscreen}
           onExitFlight={() => {
             setSelectedGeoInfo(null);
             engineRef.current?.stopFreeFlight();
@@ -1626,7 +1707,7 @@ export default function App() {
         />
       )}
 
-      {/* Union Glacier Dec 14 TFE Anniversary 24h Sun vs Flat-Disk Telemetry Card */}
+      {/* Union Glacier Dec 14 TFE Anniversary & Punta Arenas Atmospheric Vision Dome Card */}
       {snap.tfeUnionMode &&
         !snap.race.active &&
         !snap.cityPair.flight.active &&
@@ -1639,9 +1720,16 @@ export default function App() {
             snap={snap}
             rightDockOpen={false}
             onClose={() => engineRef.current?.setTfeUnionMode(false)}
+            onSelectStation={(station) =>
+              engineRef.current?.activateVisionDomeStation(station)
+            }
+            onJumpPhase={(phase, datePreset) =>
+              engineRef.current?.jumpTfePhase(phase, datePreset)
+            }
             onJumpCheckpoint={(utcHour, solsticeDec21) =>
               engineRef.current?.jumpTfeCheckpoint(utcHour, solsticeDec21)
             }
+            onToggleVisionDome={(en) => engineRef.current?.setLayer('visionDome', en)}
             onToggleEyeView={() => engineRef.current?.toggleEyeView()}
             onToggleSecondSun={(en) => engineRef.current?.setLayer('secondSunCusp', en)}
             onToggleKobayashiOuter={(en) => {
@@ -1657,6 +1745,31 @@ export default function App() {
             onSetPlaying={(play) => engineRef.current?.setSpeed(play ? '3600' : '0')}
           />
         )}
+
+      {/* Floating Draggable Antarctica Station Details Card (Official Site, Live Cam, Photos, Wiki, Weather & Sun) */}
+      {snap.selectedAntarcticaStationId &&
+        snap.selectedAntarcticaStationId !== dismissedAntarcticaId &&
+        !snap.race.active &&
+        !snap.cityPair.flight.active &&
+        !snap.freeFlight.active &&
+        !isFullscreen && (() => {
+          const st = ANTARCTICA_STATIONS.find((s) => s.id === snap.selectedAntarcticaStationId);
+          if (!st) return null;
+          return (
+            <AntarcticaStationCard
+              station={st}
+              snap={snap}
+              onClose={() => setDismissedAntarcticaId(st.id)}
+              onSelectStation={handleSelectAntarcticaStation}
+              onAddRouteStop={(stop) => engineRef.current?.addCityPairStop(stop, false)}
+              onOpenVisionDome={() =>
+                engineRef.current?.activateVisionDomeStation('unionGlacier', {
+                  datePreset: 'dec14',
+                })
+              }
+            />
+          );
+        })()}
 
       {/* Compass, Gyroscope, Dynamic Legend & Cup Caustic */}
       {!snap.race.active && !snap.cityPair.flight.active && !snap.freeFlight.active && !isFullscreen && (
@@ -1678,7 +1791,7 @@ export default function App() {
       )}
 
       {/* Non-race / Non-flight Fullscreen Exit Floating Button pinned at Top-Left */}
-      {isFullscreen && !snap.race.active && !snap.cityPair.flight.active && (
+      {isFullscreen && !snap.race.active && !snap.cityPair.flight.active && !snap.freeFlight.active && (
         <button
           type="button"
           onClick={handleToggleFullscreen}
@@ -1802,6 +1915,9 @@ export default function App() {
         onAnalemmaPreset={(opts) => engineRef.current?.activateAnalemmaCleanPreset(opts)}
         onViewConstellationHemisphere={(h) => engineRef.current?.viewConstellationHemisphere(h)}
         onOpenTfeUnion={() => engineRef.current?.setTfeUnionMode(true)}
+        onActivateVisionDome={(station, opts) =>
+          engineRef.current?.activateVisionDomeStation(station, opts)
+        }
         onOpenSkySubTab={handleOpenSkySubTab}
         onSetDomeParams={(opts) => engineRef.current?.setDomeParams(opts)}
         onJumpTfeCheckpoint={(utcHour, solsticeDec21) =>
@@ -1824,9 +1940,7 @@ export default function App() {
         onClearCityPair={() => engineRef.current?.clearCityPairRoute()}
         onFocusAntarcticaOverview={() => engineRef.current?.focusAntarcticaOverview(true)}
         onFocusKobayashiOverview={() => engineRef.current?.focusKobayashiOverview()}
-        onSelectAntarcticaStation={(id, opts) =>
-          engineRef.current?.selectAntarcticaStation(id, opts)
-        }
+        onSelectAntarcticaStation={handleSelectAntarcticaStation}
         onSelectKobayashiLand={(id, opts) => engineRef.current?.selectKobayashiLand(id, opts)}
         onFocusWanderingStar={(id) => engineRef.current?.focusWanderingStar(id)}
         onToggleStripDaylight={(en) => engineRef.current?.setStripDaylightForStars(en)}

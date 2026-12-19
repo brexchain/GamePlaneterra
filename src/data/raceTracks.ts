@@ -47,6 +47,7 @@ export interface RaceTrackSpec {
   isClosedLoop: boolean;
   isOrbital?: boolean;
   isWaterCurrent?: boolean;
+  isRiverCurrent?: boolean;
   isCableHighway?: boolean;
   isUnderside?: boolean;
   isBusTour?: boolean;
@@ -3012,6 +3013,522 @@ function buildEmergencyFlightsSpec(subRouteId: string): RaceTrackSpec {
   };
 }
 
+interface RiverCurrentCheckpointSeed {
+  lon: number;
+  lat: number;
+  name: string;
+  region: string;
+  fact: string;
+}
+
+interface RiverCurrentDef {
+  id: string;
+  continent: string;
+  flag: string;
+  riverName: string;
+  label: string;
+  subtitle: string;
+  lengthKm: number;
+  targetSec: number;
+  roadColor: string;
+  accentColor: string;
+  waypoints: Array<[number, number]>; // [lon, lat] strictly downstream: source -> mouth
+  stations: RiverCurrentCheckpointSeed[];
+}
+
+const RIVER_CURRENT_DEFS: RiverCurrentDef[] = [
+  {
+    id: 'river-nile',
+    continent: 'Africa',
+    flag: '🇪🇬',
+    riverName: 'Nile River',
+    label: 'Africa · Nile River (6,650 km)',
+    subtitle: 'Lake Victoria → Murchison Falls → Khartoum → Aswan → Giza → Med Delta',
+    lengthKm: 6650,
+    targetSec: 65,
+    roadColor: '#0ea5e9',
+    accentColor: '#bae6fd',
+    waypoints: [
+      [33.2, 0.4],
+      [32.6, 2.5],
+      [31.6, 4.8],
+      [30.1, 9.5],
+      [32.5, 15.6],
+      [33.9, 17.7],
+      [31.8, 18.5],
+      [30.5, 19.6],
+      [31.4, 21.8],
+      [32.9, 24.1],
+      [32.6, 25.7],
+      [31.2, 30.0],
+      [30.4, 31.4],
+    ],
+    stations: [
+      {
+        lon: 33.2,
+        lat: 0.4,
+        name: 'Jinja Source · Lake Victoria (0 km)',
+        region: 'Uganda · 1,134 m Elevation',
+        fact: 'Africa’s longest river (6,650 km) begins flowing NORTH at Lake Victoria—ride the current downstream all the way to the Mediterranean!',
+      },
+      {
+        lon: 31.6,
+        lat: 4.8,
+        name: 'Murchison Rapids & Sudd Marshes',
+        region: 'White Nile · South Sudan',
+        fact: 'Fast white-water rapids plunge out of East Africa into vast papyrus wetlands teeming with hippos & Nile crocodiles.',
+      },
+      {
+        lon: 32.5,
+        lat: 15.6,
+        name: 'Khartoum · Blue & White Nile Confluence',
+        region: 'Sudan · Meeting of Two Niles',
+        fact: 'Here the turquoise White Nile joins the fast silt-rich Blue Nile descending from the Ethiopian Highlands!',
+      },
+      {
+        lon: 32.9,
+        lat: 24.1,
+        name: 'Aswan Cataracts & Nubian Bend',
+        region: 'Upper Egypt',
+        fact: 'Granite cataracts once guarded ancient Egypt’s southern frontier; felucca sailboats ride the strong current & wind.',
+      },
+      {
+        lon: 32.6,
+        lat: 25.7,
+        name: 'Luxor Temples & Valley of Kings',
+        region: 'Nile Valley · Egypt',
+        fact: 'Nile floodwaters sustained Karnak, Luxor & Memphis—carrying giant limestone blocks smoothly downstream by barge.',
+      },
+      {
+        lon: 30.4,
+        lat: 31.4,
+        name: 'Giza & Mediterranean Sea Delta (Finish)',
+        region: 'Cairo → Rosetta & Damietta',
+        fact: 'Complete! You rode the world’s longest northward river current 6,650 km past the Pyramids of Giza to the sea!',
+      },
+    ],
+  },
+  {
+    id: 'river-amazon',
+    continent: 'South America',
+    flag: '🇧🇷',
+    riverName: 'Amazon River',
+    label: 'South America · Amazon River (6,400 km)',
+    subtitle: 'Andes Source → Iquitos → Manaus Meeting of Waters → Santarém → Atlantic Delta',
+    lengthKm: 6400,
+    targetSec: 65,
+    roadColor: '#06b6d4',
+    accentColor: '#a7f3d0',
+    waypoints: [
+      [-76.2, -10.5],
+      [-74.6, -7.2],
+      [-73.2, -3.7],
+      [-69.9, -4.2],
+      [-64.8, -3.2],
+      [-60.0, -3.1],
+      [-57.5, -2.6],
+      [-55.0, -2.4],
+      [-52.8, -1.5],
+      [-51.0, -0.5],
+      [-49.2, -0.1],
+    ],
+    stations: [
+      {
+        lon: -76.2,
+        lat: -10.5,
+        name: 'Peruvian Andes Glacial Source',
+        region: 'Peru Highlands · >4,000 m',
+        fact: 'South America’s longest river (6,400 km) erupts from icy Andean peaks and pours downhill toward the Amazon rainforest!',
+      },
+      {
+        lon: -73.2,
+        lat: -3.7,
+        name: 'Iquitos · Deep Rainforest Channel',
+        region: 'Peruvian Amazon Basin',
+        fact: 'Largest city on Earth unreachable by road—only riverboats & planes reach Iquitos, over 3,600 km inland from the Atlantic!',
+      },
+      {
+        lon: -69.9,
+        lat: -4.2,
+        name: 'Leticia & Pink River Dolphins',
+        region: 'Peru / Colombia / Brazil Tri-Border',
+        fact: 'Home to pink Amazon river dolphins, giant river otters, capybaras & colorful macaws beneath the flooded canopy!',
+      },
+      {
+        lon: -60.0,
+        lat: -3.1,
+        name: 'Manaus · Meeting of the Waters',
+        region: 'Rio Negro + Solimões Confluence',
+        fact: 'Tea-black Rio Negro & sandy Solimões currents run side by side for 6 km without mixing due to speed & temperature differences!',
+      },
+      {
+        lon: -55.0,
+        lat: -2.4,
+        name: 'Santarém & Óbidos Bottleneck',
+        region: 'Lower Amazon Floodplain',
+        fact: 'At Óbidos the massive river narrows and deepens over 100 m, roaring downstream faster than a sprinter!',
+      },
+      {
+        lon: -49.2,
+        lat: -0.1,
+        name: 'Macapá Equator & Atlantic Delta (Finish)',
+        region: 'Marajó Island (0° Equator)',
+        fact: 'Complete! The Amazon discharges 209,000 m³/s—more fresh water than the next 7 biggest rivers combined!',
+      },
+    ],
+  },
+  {
+    id: 'river-yangtze',
+    continent: 'Asia',
+    flag: '🇨🇳',
+    riverName: 'Yangtze River',
+    label: 'Asia · Yangtze River (6,300 km)',
+    subtitle: 'Tibetan Plateau → Tiger Leaping Gorge → Chongqing → Three Gorges → Wuhan → Shanghai',
+    lengthKm: 6300,
+    targetSec: 65,
+    roadColor: '#38bdf8',
+    accentColor: '#fde68a',
+    waypoints: [
+      [91.1, 33.4],
+      [97.2, 30.1],
+      [100.1, 27.2],
+      [101.6, 26.8],
+      [104.6, 28.8],
+      [106.5, 29.5],
+      [111.0, 30.8],
+      [111.3, 30.7],
+      [114.3, 30.6],
+      [116.2, 29.8],
+      [118.8, 32.1],
+      [121.6, 31.3],
+    ],
+    stations: [
+      {
+        lon: 91.1,
+        lat: 33.4,
+        name: 'Tibetan Plateau Ice Source',
+        region: 'Geladaindong · ~5,100 m',
+        fact: 'Asia’s longest river (6,300 km) begins as glacial snowmelt high on the Tibetan Plateau—longest river entirely in one country!',
+      },
+      {
+        lon: 100.1,
+        lat: 27.2,
+        name: 'Tiger Leaping Gorge Rapids',
+        region: 'Jinsha Upper Canyon · Yunnan',
+        fact: 'Thundering rapids slice between 5,500 m snow peaks—one of the deepest canyon current runs on the planet!',
+      },
+      {
+        lon: 106.5,
+        lat: 29.5,
+        name: 'Chongqing Mountain Confluence',
+        region: 'Sichuan Basin',
+        fact: 'Rising misty skyscrapers tower directly over the wide Yangtze–Jialing river confluence.',
+      },
+      {
+        lon: 111.0,
+        lat: 30.8,
+        name: 'Three Gorges Canyon & Mega-Dam',
+        region: 'Hubei Gorge Corridor',
+        fact: 'Dramatic limestone cliffs funnel the current through the Qutang, Wu & Xiling gorges past the world’s largest power dam!',
+      },
+      {
+        lon: 114.3,
+        lat: 30.6,
+        name: 'Wuhan & Poyang Lake Basin',
+        region: 'Central Yangtze Plain',
+        fact: 'Habitat of the rare Yangtze finless porpoise & Chinese giant salamander along China’s central lake plain.',
+      },
+      {
+        lon: 121.6,
+        lat: 31.3,
+        name: 'Shanghai · East China Sea Delta (Finish)',
+        region: 'Yangtze Estuary',
+        fact: 'Complete! You rode Asia’s 6,300 km lifeline from Tibetan glaciers all the way down to Shanghai’s sea delta!',
+      },
+    ],
+  },
+  {
+    id: 'river-mississippi',
+    continent: 'North America',
+    flag: '🇺🇸',
+    riverName: 'Mississippi–Missouri',
+    label: 'North America · Mississippi–Missouri (6,275 km)',
+    subtitle: 'Rocky Mountains → Prairies → St. Louis Confluence → Memphis → New Orleans → Gulf Delta',
+    lengthKm: 6275,
+    targetSec: 65,
+    roadColor: '#0284c7',
+    accentColor: '#bae6fd',
+    waypoints: [
+      [-111.5, 45.9],
+      [-108.5, 47.5],
+      [-103.5, 48.1],
+      [-100.8, 46.8],
+      [-96.4, 42.5],
+      [-94.6, 39.1],
+      [-90.2, 38.8],
+      [-89.5, 36.6],
+      [-90.0, 35.1],
+      [-91.2, 32.3],
+      [-90.1, 29.9],
+      [-89.2, 29.1],
+    ],
+    stations: [
+      {
+        lon: -111.5,
+        lat: 45.9,
+        name: 'Three Forks · Rockies Source',
+        region: 'Montana · Missouri Headwaters',
+        fact: 'North America’s longest river system (6,275 km) rises in the Rocky Mountains where the Jefferson, Madison & Gallatin meet!',
+      },
+      {
+        lon: -103.5,
+        lat: 48.1,
+        name: 'Great Plains & Big Muddy Bends',
+        region: 'North & South Dakota',
+        fact: 'Nicknamed the "Big Muddy", it swept along Lewis & Clark’s expedition across wild bison prairies.',
+      },
+      {
+        lon: -90.2,
+        lat: 38.8,
+        name: 'St. Louis · Gateway Arch Confluence',
+        region: 'Missouri + Upper Mississippi',
+        fact: 'The mighty Missouri merges into the Mississippi right below St. Louis—a single water drop takes ~90 days to reach the Gulf!',
+      },
+      {
+        lon: -90.0,
+        lat: 35.1,
+        name: 'Memphis Bluffs & Paddlefish Channel',
+        region: 'Lower Mississippi Alluvial Valley',
+        fact: 'Home to American paddlefish, bald eagles & broad oxbow bends winding southward down the heartland.',
+      },
+      {
+        lon: -90.1,
+        lat: 29.9,
+        name: 'New Orleans Crescent Bend',
+        region: 'Louisiana Bayou',
+        fact: 'Classic riverboats & jazz echo along the deep crescent turn just above the coastal marshes.',
+      },
+      {
+        lon: -89.2,
+        lat: 29.1,
+        name: 'Birdfoot Delta · Gulf of Mexico (Finish)',
+        region: 'Mississippi River Mouth',
+        fact: 'Complete! You navigated North America’s 6,275 km continental highway from Montana peaks to the Gulf!',
+      },
+    ],
+  },
+  {
+    id: 'river-volga',
+    continent: 'Europe',
+    flag: '🇷🇺',
+    riverName: 'Volga River',
+    label: 'Europe · Volga River (3,530 km)',
+    subtitle: 'Valdai Hills → Yaroslavl → Nizhny Novgorod → Kazan → Samara Bend → Caspian Delta',
+    lengthKm: 3530,
+    targetSec: 55,
+    roadColor: '#38bdf8',
+    accentColor: '#e0f2fe',
+    waypoints: [
+      [32.5, 57.2],
+      [35.9, 56.9],
+      [38.8, 58.1],
+      [44.0, 56.3],
+      [49.1, 55.8],
+      [50.2, 53.2],
+      [46.0, 51.5],
+      [44.5, 48.7],
+      [48.0, 46.3],
+    ],
+    stations: [
+      {
+        lon: 32.5,
+        lat: 57.2,
+        name: 'Valdai Hills Forest Spring (Source)',
+        region: 'Northwest Russia · 228 m',
+        fact: 'Europe’s longest river (3,530 km) bubbles up quietly from mossy springs in the Valdai Hills!',
+      },
+      {
+        lon: 38.8,
+        lat: 58.1,
+        name: 'Yaroslavl & Golden Ring Bends',
+        region: 'Upper Volga',
+        fact: 'Historic cathedral domes and medieval river ports line the Volga’s wide northern curve.',
+      },
+      {
+        lon: 44.0,
+        lat: 56.3,
+        name: 'Nizhny Novgorod · Oka Confluence',
+        region: 'Central Volga Valley',
+        fact: 'Nearly half of Russia’s biggest cities sit along the Volga basin, connected by locks & river cargo fleets!',
+      },
+      {
+        lon: 50.2,
+        lat: 53.2,
+        name: 'Kazan & Samara Limestone Horseshoe',
+        region: 'Zhiguli Mountains Bend',
+        fact: 'A dramatic 200 km hairpin bend wraps around forested Zhiguli cliffs before turning southward.',
+      },
+      {
+        lon: 44.5,
+        lat: 48.7,
+        name: 'Volgograd & Lower Steppe Straight',
+        region: 'Volga–Don Crossing',
+        fact: 'Here a canal links the Volga with the Don River, giving riverboats a passage toward the Black & Mediterranean Seas!',
+      },
+      {
+        lon: 48.0,
+        lat: 46.3,
+        name: 'Astrakhan · Caspian Sea Delta (−28 m Finish)',
+        region: 'World’s Largest Inland Sea',
+        fact: 'Complete! Unique among giant rivers, the Volga finishes 28 m BELOW sea level in the landlocked Caspian Sea, home to giant sturgeon!',
+      },
+    ],
+  },
+  {
+    id: 'river-murray-darling',
+    continent: 'Australia / Oceania',
+    flag: '🇦🇺',
+    riverName: 'Murray–Darling',
+    label: 'Australia · Murray–Darling (3,670 km)',
+    subtitle: 'Snowy Mountains → Echuca → Mildura → Darling Confluence → Lake Alexandrina Mouth',
+    lengthKm: 3670,
+    targetSec: 55,
+    roadColor: '#14b8a6',
+    accentColor: '#fef08a',
+    waypoints: [
+      [148.2, -36.5],
+      [146.9, -36.1],
+      [144.8, -35.8],
+      [143.5, -35.3],
+      [142.2, -34.2],
+      [141.9, -34.1],
+      [140.7, -34.1],
+      [139.6, -34.5],
+      [139.0, -35.5],
+    ],
+    stations: [
+      {
+        lon: 148.2,
+        lat: -36.5,
+        name: 'Snowy Mountains Alpine Source',
+        region: 'Mount Kosciuszko Foothills · 1,430 m',
+        fact: 'Australia’s longest river system (3,670 km) starts from snowy alpine creeks near Australia’s highest mountain!',
+      },
+      {
+        lon: 144.8,
+        lat: -35.8,
+        name: 'Echuca · Historic Paddle-Steamer Port',
+        region: 'Murray River Red Gum Forests',
+        fact: 'Home to the world’s largest fleet of operating wooden paddle steamers gliding along eucalyptus-shaded bends!',
+      },
+      {
+        lon: 142.2,
+        lat: -34.2,
+        name: 'Mildura & Platypus Habitat',
+        region: 'Victoria / NSW Outback',
+        fact: 'Keep watch in quiet eddies for the duck-billed platypus (found ONLY in eastern Australia!) and giant Murray cod!',
+      },
+      {
+        lon: 141.9,
+        lat: -34.1,
+        name: 'Wentworth · Darling River Confluence',
+        region: 'Meeting of the Murray & Darling',
+        fact: 'Two contrasting Outback streams merge here—draining an area across Australia larger than France & Spain combined!',
+      },
+      {
+        lon: 140.7,
+        lat: -34.1,
+        name: 'Renmark Ochre Cliffs & Riverland',
+        region: 'South Australia Limestone Cliffs',
+        fact: 'Towering golden-orange sandstone cliffs reflect bright Outback sunlight across the calm downstream current.',
+      },
+      {
+        lon: 139.0,
+        lat: -35.5,
+        name: 'Lake Alexandrina · Southern Ocean Mouth (Finish)',
+        region: 'Goolwa & Coorong Coast',
+        fact: 'Complete! You explored Australia’s longest river system from snowy peaks through Outback red gums to the Southern Ocean!',
+      },
+    ],
+  },
+];
+
+function buildRiverCurrentSpec(subRouteId: string): RaceTrackSpec {
+  const def = RIVER_CURRENT_DEFS.find((d) => d.id === subRouteId) ?? RIVER_CURRENT_DEFS[0];
+
+  // Densify river path smoothly along terrain meanders so downstream current flow feels fluid
+  const waypoints: Array<[number, number]> = [];
+  for (let i = 0; i < def.waypoints.length - 1; i++) {
+    const a = def.waypoints[i];
+    const b = def.waypoints[i + 1];
+    const segKm = haversineKm(a[1], a[0], b[1], b[0]);
+    const steps = Math.max(8, Math.round(segKm / 85));
+    for (let s = 0; s < steps; s++) {
+      waypoints.push(interpolateLonLat(a[0], a[1], b[0], b[1], s / steps));
+    }
+  }
+  waypoints.push(def.waypoints[def.waypoints.length - 1]);
+
+  const cumKm: number[] = [0];
+  let totalKmFloat = 0;
+  for (let i = 0; i < waypoints.length - 1; i++) {
+    totalKmFloat += Math.max(
+      1,
+      haversineKm(waypoints[i][1], waypoints[i][0], waypoints[i + 1][1], waypoints[i + 1][0])
+    );
+    cumKm.push(totalKmFloat);
+  }
+  const totalKm = Math.max(def.lengthKm, Math.round(totalKmFloat));
+
+  const checkpoints: RaceCheckpointDef[] = def.stations.map((st, idx) => {
+    let bestIdx = 0;
+    let bestDist = Infinity;
+    for (let j = 0; j < waypoints.length; j++) {
+      const d = haversineKm(st.lat, st.lon, waypoints[j][1], waypoints[j][0]);
+      if (d < bestDist) {
+        bestDist = d;
+        bestIdx = j;
+      }
+    }
+    const rawProg = cumKm[bestIdx] / Math.max(1, totalKmFloat);
+    return {
+      id: `${def.id}-cp-${idx + 1}`,
+      name: st.name,
+      region: st.region,
+      fact: st.fact,
+      progress:
+        idx === 0
+          ? 0.02
+          : idx === def.stations.length - 1
+            ? 0.992
+            : Math.min(0.985, Math.max(0.03, rawProg)),
+      lat: st.lat,
+      lon: st.lon,
+    };
+  });
+
+  const explorerSpeedKmh = Math.round(def.lengthKm / 24);
+  return {
+    trackId: 'river-current',
+    trackName: `${def.flag} ${def.riverName} Current`,
+    subRouteId: def.id,
+    subRouteLabel: def.label,
+    realRecordLabel: `${def.lengthKm.toLocaleString('en-US')} km · ${def.continent} Longest`,
+    dayRefLabel: `Downstream Source → Delta · Ride Center Current Boost`,
+    targetTimeSec: def.targetSec,
+    refSpeedKmh: explorerSpeedKmh,
+    roadColor: def.roadColor,
+    accentColor: def.accentColor,
+    roadWidthUnits: 5.8,
+    waypoints,
+    checkpoints,
+    totalKm: def.lengthKm,
+    isClosedLoop: false,
+    isRiverCurrent: true,
+    allowMountainGround: true,
+  };
+}
+
 export const RACE_TRACK_METAS: RaceTrackMeta[] = [
   {
     id: 'tropics-bus',
@@ -3311,6 +3828,22 @@ export const RACE_TRACK_METAS: RaceTrackMeta[] = [
       subtitle: y.yachtName,
       lengthKm: Math.round(computeYachtTotalKm(y)),
       recordLabel: `WR: ${y.recordTime}`,
+    })),
+  },
+  {
+    id: 'river-current',
+    title: 'River Current Explorer (Longest / Continent)',
+    shortLabel: 'River Currents',
+    subtitle:
+      'Ride the downstream current from mountain headwaters to sea delta on each continent’s longest river: Nile, Amazon, Yangtze, Mississippi–Missouri, Volga & Murray–Darling!',
+    surfaceNote: 'Hydrofoil riverboat · Animated downstream current · Center-channel speed boost',
+    defaultSubRouteId: 'river-nile',
+    subRoutes: RIVER_CURRENT_DEFS.map((r) => ({
+      id: r.id,
+      label: r.label,
+      subtitle: r.subtitle,
+      lengthKm: r.lengthKm,
+      recordLabel: `${r.targetSec}s · ${r.continent}`,
     })),
   },
   {
@@ -3686,6 +4219,7 @@ export function buildRaceTrackSpec(
   if (trackId === 'subsea-trenches') return buildTrenchesSpec(subId);
   if (trackId === 'telecom-cables') return buildCableSpec(subId);
   if (trackId === 'yacht-current') return buildYachtSpec(subId);
+  if (trackId === 'river-current') return buildRiverCurrentSpec(subId);
   return buildIssSpec(subId);
 }
 
