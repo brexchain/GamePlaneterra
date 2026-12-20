@@ -332,6 +332,7 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
   const [locationMenuOpen, setLocationMenuOpen] = useState(false);
   const [viewsMenuOpen, setViewsMenuOpen] = useState(false);
   const [cameraMenuOpen, setCameraMenuOpen] = useState(false);
+  const [inspectMenuOpen, setInspectMenuOpen] = useState(false);
   const [draftStops, setDraftStops] = useState<Array<CityPairEndpoint | null>>(() =>
     snap.cityPair.stops.length >= 2
       ? snap.cityPair.stops
@@ -344,8 +345,20 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
   );
   const [activeStopIdx, setActiveStopIdx] = useState(0);
   const [telemetryExpanded, setTelemetryExpanded] = useState(false);
-  const [stripMinimized, setStripMinimized] = useState(false);
-  const [barMinimized, setBarMinimized] = useState(false);
+  const [stripMinimized, setStripMinimized] = useState(() => {
+    try {
+      return localStorage.getItem('topBar.stripMinimized.v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [barMinimized, setBarMinimized] = useState(() => {
+    try {
+      return localStorage.getItem('topBar.barMinimized.v1') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [searchQuery, setSearchQuery] = useState('');
   const searchInputRef = useRef<HTMLInputElement>(null);
   const jumpContainerRef = useRef<HTMLDivElement>(null);
@@ -353,6 +366,7 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
   const locationMenuRef = useRef<HTMLDivElement>(null);
   const viewsMenuRef = useRef<HTMLDivElement>(null);
   const cameraMenuRef = useRef<HTMLDivElement>(null);
+  const inspectMenuRef = useRef<HTMLDivElement>(null);
   const {
     setPanelRef: setPairPanelRef,
     dragStyle: pairDragStyle,
@@ -445,6 +459,22 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
   }, [allPlaces, searchQuery]);
 
   useEffect(() => {
+    try {
+      localStorage.setItem('topBar.stripMinimized.v1', stripMinimized ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+  }, [stripMinimized]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('topBar.barMinimized.v1', barMinimized ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+  }, [barMinimized]);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
@@ -453,6 +483,7 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
         setLocationMenuOpen(false);
         setViewsMenuOpen(false);
         setCameraMenuOpen(false);
+        setInspectMenuOpen(false);
         setJumpOpen((prev) => !prev);
       } else if (e.key === 'Escape') {
         if (jumpOpen) setJumpOpen(false);
@@ -461,11 +492,12 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
         if (locationMenuOpen) setLocationMenuOpen(false);
         if (viewsMenuOpen) setViewsMenuOpen(false);
         if (cameraMenuOpen) setCameraMenuOpen(false);
+        if (inspectMenuOpen) setInspectMenuOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [jumpOpen, pairOpen, speedMenuOpen, locationMenuOpen, viewsMenuOpen, cameraMenuOpen]);
+  }, [jumpOpen, pairOpen, speedMenuOpen, locationMenuOpen, viewsMenuOpen, cameraMenuOpen, inspectMenuOpen]);
 
   useEffect(() => {
     if (jumpOpen) {
@@ -482,7 +514,8 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
       !speedMenuOpen &&
       !locationMenuOpen &&
       !viewsMenuOpen &&
-      !cameraMenuOpen
+      !cameraMenuOpen &&
+      !inspectMenuOpen
     ) {
       return;
     }
@@ -504,10 +537,13 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
       if (cameraMenuRef.current && !cameraMenuRef.current.contains(target)) {
         setCameraMenuOpen(false);
       }
+      if (inspectMenuRef.current && !inspectMenuRef.current.contains(target)) {
+        setInspectMenuOpen(false);
+      }
     };
     window.addEventListener('pointerdown', handleOutside);
     return () => window.removeEventListener('pointerdown', handleOutside);
-  }, [jumpOpen, pairOpen, speedMenuOpen, locationMenuOpen, viewsMenuOpen, cameraMenuOpen]);
+  }, [jumpOpen, pairOpen, speedMenuOpen, locationMenuOpen, viewsMenuOpen, cameraMenuOpen, inspectMenuOpen]);
 
   useEffect(() => {
     const stops = snap.cityPair.stops;
@@ -801,14 +837,14 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
   return (
     <header className="fixed top-2 left-2 right-2 z-30 flex flex-col items-stretch gap-1 pointer-events-none">
       {/* Row 1: Jump/Projection on Left + Compact Observatory Telemetry Strip on Right */}
-      <div className="w-full flex flex-wrap items-center justify-between gap-1.5">
+      <div className="w-full flex flex-wrap items-center justify-between gap-1">
         {/* Top-Left Brand + Searchable Quick Jump + GPS */}
         <div
           ref={jumpContainerRef}
           className="relative flex flex-col items-start pointer-events-auto"
           onPointerDown={(e) => e.stopPropagation()}
         >
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 min-h-[38px] bg-[#0a101d]/94 border border-slate-400/22 rounded-xl shadow-xl max-w-[calc(100vw-16px)]">
+          <div className="inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 min-h-[36px] bg-[#0a101d]/94 border border-slate-400/22 rounded-xl shadow-xl max-w-[calc(100vw-16px)]">
             {onToggleFullscreen && (
               <>
                 {renderFullscreenBtn(false)}
@@ -905,7 +941,7 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
                       });
                     }}
                     placeholder="From…"
-                    className="w-[74px] xl:w-[92px] bg-transparent text-[11px] text-emerald-200 placeholder:text-slate-400 focus:outline-none truncate"
+                    className="w-[62px] 2xl:w-[88px] bg-transparent text-[11px] text-emerald-200 placeholder:text-slate-400 focus:outline-none truncate"
                   />
                   <button
                     type="button"
@@ -950,7 +986,7 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
                       });
                     }}
                     placeholder="To…"
-                    className="w-[74px] xl:w-[92px] bg-transparent text-[11px] text-sky-200 placeholder:text-slate-400 focus:outline-none truncate"
+                    className="w-[62px] 2xl:w-[88px] bg-transparent text-[11px] text-sky-200 placeholder:text-slate-400 focus:outline-none truncate"
                   />
                   <button
                     type="button"
@@ -1348,7 +1384,7 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
           className="relative flex flex-col items-end pointer-events-auto ml-auto"
           onPointerDown={(e) => e.stopPropagation()}
         >
-          <div className="inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1 min-h-[38px] bg-[#0a101d]/94 border border-slate-400/22 rounded-xl shadow-xl max-w-[calc(100vw-16px)] text-[11px]">
+          <div className="inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 min-h-[36px] bg-[#0a101d]/94 border border-slate-400/22 rounded-xl shadow-xl max-w-[calc(100vw-16px)] text-[11px]">
             {/* Location + Lighthouse dropdown trigger (DOM path preserved verbatim) */}
             <button
               type="button"
@@ -1359,6 +1395,7 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
                 setSpeedMenuOpen(false);
                 setViewsMenuOpen(false);
                 setCameraMenuOpen(false);
+                setInspectMenuOpen(false);
                 setLocationMenuOpen((prev) => !prev);
                 blurOnDone(e);
               }}
@@ -1368,7 +1405,7 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
                 className={`w-3.5 h-3.5 shrink-0 ${snap.eyeView ? 'text-emerald-300' : 'text-amber-300'}`}
               />
               <span
-                className={`font-bold text-xs truncate max-w-[92px] sm:max-w-[140px] ${
+                className={`font-bold text-xs truncate max-w-[78px] sm:max-w-[120px] xl:max-w-[136px] ${
                   snap.eyeView
                     ? 'text-emerald-200 group-hover:text-emerald-100'
                     : 'text-amber-200 group-hover:text-amber-100'
@@ -1404,14 +1441,14 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
               }`}
             >
               {renderWeatherIcon(wx, snap.obsSunAlt, 'w-3.5 h-3.5')}
-              <span className={wx.status === 'idle' ? 'text-[10.5px] text-slate-400' : 'hidden sm:inline text-slate-300'}>
+              <span className={wx.status === 'idle' ? 'hidden sm:inline text-[10.5px] text-slate-400' : 'hidden md:inline text-slate-300'}>
                 {wxCondition}
               </span>
               {wx.tempC !== null && (
                 <span className="font-semibold text-white">{wx.tempC.toFixed(0)}°C</span>
               )}
               {wx.windKmh !== null && wx.windDirDeg !== null && (
-                <span className="hidden xl:inline text-slate-400">
+                <span className="hidden 2xl:inline text-slate-400">
                   {Math.round(wx.windKmh)} km/h {degToCompass(wx.windDirDeg)}
                 </span>
               )}
@@ -1463,6 +1500,10 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
                         aria-expanded={speedMenuOpen}
                         title="Choose simulation time speed (1×, 1m/s, 1h/s, 6h/s, 1d/s, Analemma…)"
                         onClick={(e) => {
+                          setLocationMenuOpen(false);
+                          setViewsMenuOpen(false);
+                          setCameraMenuOpen(false);
+                          setInspectMenuOpen(false);
                           setSpeedMenuOpen((prev) => !prev);
                           blurOnDone(e);
                         }}
@@ -1663,12 +1704,12 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
               </span>
             </span>
 
-            <span aria-hidden="true" className="text-slate-600 select-none">·</span>
+            <span aria-hidden="true" className="hidden sm:inline text-slate-600 select-none">·</span>
 
             {/* Lighthouse NPC Ground Elevation, AGL & Coordinates */}
             <span
               title={`Lighthouse NPC Position: ${latStr}, ${lonStr} · Ground ${groundRounded.toLocaleString('en-US')} m · View Height ${isWalking ? 'Walk 0m' : `+${formatAglDistance(snap.agl)}`}`}
-              className="inline-flex items-center gap-1 font-mono-tabular whitespace-nowrap shrink-0"
+              className="hidden sm:inline-flex items-center gap-1 font-mono-tabular whitespace-nowrap shrink-0"
             >
               <span className="text-sky-200 font-semibold">
                 {groundRounded.toLocaleString('en-US')}m
@@ -1676,7 +1717,7 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
               <span className={isWalking ? 'text-emerald-300 font-semibold' : 'text-amber-200'}>
                 {isWalking ? '0m' : `+${formatAglDistance(snap.agl)}`}
               </span>
-              <span className="hidden lg:inline text-slate-400">
+              <span className="hidden 2xl:inline text-slate-400">
                 {latStr} {lonStr}
               </span>
             </span>
@@ -1942,7 +1983,7 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
         </div>
       </div>
 
-      {/* Row 2: Clearly Distinguishable Horizontal VIEWS & INSPECT Strips */}
+      {/* Row 2: Single Compact Row — VIEWS & INSPECT Arrow Dropdowns (max 3 header rows total) */}
       {stripMinimized ? (
         <div className="flex justify-center pointer-events-none">
           <button
@@ -1956,18 +1997,20 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
           >
             <span className="text-amber-300">Views</span>
             <span className="text-slate-600">|</span>
-            <span className="text-emerald-300">Inspect</span>
+            <span className="text-emerald-300">
+              {INSPECT_MODES.find((m) => m.id === snap.mode)?.label ?? 'Inspect'}
+            </span>
             <Maximize2 className="w-3 h-3 text-sky-300" />
           </button>
         </div>
       ) : (
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="pointer-events-auto w-full flex flex-wrap items-center gap-1.5 pb-0.5"
+          className="pointer-events-auto w-full flex flex-nowrap items-center justify-between gap-1 sm:gap-1.5"
         >
           {/* VIEWS Strip (Amber Accent Capsule with Arrow Dropdowns) */}
-          <div className="inline-flex flex-wrap items-center gap-1 px-1.5 py-1 rounded-xl bg-[#0d1425]/94 border border-amber-400/45 shadow-lg shrink-0">
-            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-500/20 border border-amber-400/55 text-[10px] font-extrabold tracking-wider uppercase text-amber-200 shrink-0 select-none">
+          <div className="inline-flex flex-nowrap items-center gap-1 px-1.5 py-0.5 sm:py-1 rounded-xl bg-[#0d1425]/94 border border-amber-400/45 shadow-lg min-w-0">
+            <span className="hidden md:inline-flex items-center gap-1 px-1.5 py-1 rounded-lg bg-amber-500/20 border border-amber-400/55 text-[9.5px] font-extrabold tracking-wider uppercase text-amber-200 shrink-0 select-none">
               <LighthouseIcon className="w-3 h-3 text-amber-300" />
               Views
             </span>
@@ -1975,11 +2018,12 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
             <button
               type="button"
               aria-pressed={snap.eyeView}
+              title={snap.eyeView ? 'Exit Lighthouse view back to Map' : 'Enter Lighthouse eye view'}
               onClick={(e) => {
                 onToggleEyeView();
                 blurOnDone(e);
               }}
-              className={`inline-flex items-center gap-1 min-h-[30px] px-2.5 py-1 rounded-lg border text-[11px] font-bold whitespace-nowrap cursor-pointer transition-colors ${
+              className={`inline-flex items-center gap-1 min-h-[28px] px-2 py-0.5 rounded-lg border text-[10.5px] font-bold whitespace-nowrap cursor-pointer transition-colors shrink-0 ${
                 snap.eyeView
                   ? 'bg-emerald-500 text-slate-950 border-emerald-300 shadow'
                   : 'bg-sky-500/20 text-sky-100 border-sky-400/55 hover:border-emerald-400'
@@ -1990,7 +2034,8 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
               ) : (
                 <Globe2 className="w-3.5 h-3.5 shrink-0" />
               )}
-              <span>{snap.eyeView ? 'Lighthouse' : 'Map'}</span>
+              <span className="hidden sm:inline">{snap.eyeView ? 'Lighthouse' : 'Map'}</span>
+              <span className="sm:hidden">{snap.eyeView ? 'Eye' : 'Map'}</span>
             </button>
 
             {/* Altitude Views Arrow Dropdown */}
@@ -2015,20 +2060,22 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
                       type="button"
                       aria-haspopup="menu"
                       aria-expanded={viewsMenuOpen}
+                      title="Altitude view presets"
                       onClick={(e) => {
                         setCameraMenuOpen(false);
                         setLocationMenuOpen(false);
                         setSpeedMenuOpen(false);
+                        setInspectMenuOpen(false);
                         setViewsMenuOpen((prev) => !prev);
                         blurOnDone(e);
                       }}
-                      className={`inline-flex items-center gap-1 min-h-[30px] px-2.5 py-1 rounded-lg border text-[10.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                      className={`inline-flex items-center gap-0.5 sm:gap-1 min-h-[28px] px-2 py-0.5 rounded-lg border text-[10.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
                         viewsMenuOpen || activePreset
                           ? 'bg-amber-500/25 text-amber-100 border-amber-400/75'
                           : 'bg-slate-800/80 text-slate-200 border-slate-600/50 hover:border-amber-400/60'
                       }`}
                     >
-                      <span>{activePreset ? activePreset.label : 'Altitude View'}</span>
+                      <span>{activePreset ? activePreset.label : 'Altitude'}</span>
                       <ChevronDown
                         className={`w-3 h-3 shrink-0 transition-transform ${
                           viewsMenuOpen ? 'rotate-180' : ''
@@ -2039,7 +2086,7 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
                       <div
                         role="menu"
                         aria-label="Altitude view presets"
-                        className="absolute left-0 top-full mt-1.5 z-50 w-52 p-1.5 bg-[#0a101d]/98 border border-amber-400/45 rounded-xl shadow-2xl backdrop-blur-md space-y-0.5"
+                        className="absolute left-0 top-full mt-1.5 z-50 w-52 max-w-[calc(100vw-16px)] p-1.5 bg-[#0a101d]/98 border border-amber-400/45 rounded-xl shadow-2xl backdrop-blur-md space-y-0.5"
                       >
                         {VIEW_ALTITUDE_PRESETS.map((p) => {
                           const active = activePreset?.id === p.id;
@@ -2080,6 +2127,36 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
                             </button>
                           );
                         })}
+                        {(onSetWasdTarget || onFocusNpcOrbit) && (
+                          <div className="sm:hidden pt-1 mt-1 border-t border-slate-700/70 flex gap-1">
+                            {onSetWasdTarget && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  onSetWasdTarget(snap.wasdTarget === 'lighthouse' ? 'map' : 'lighthouse');
+                                  setViewsMenuOpen(false);
+                                  blurOnDone(e);
+                                }}
+                                className="flex-1 px-2 py-1 rounded-lg border border-slate-600/60 bg-slate-800/80 text-[10px] font-semibold text-slate-200 cursor-pointer"
+                              >
+                                WASD: {snap.wasdTarget === 'lighthouse' ? 'NPC' : 'Map'}
+                              </button>
+                            )}
+                            {onFocusNpcOrbit && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  onFocusNpcOrbit();
+                                  setViewsMenuOpen(false);
+                                  blurOnDone(e);
+                                }}
+                                className="flex-1 px-2 py-1 rounded-lg border border-cyan-400/50 bg-cyan-500/15 text-[10px] font-semibold text-cyan-200 cursor-pointer"
+                              >
+                                Focus NPC
+                              </button>
+                            )}
+                          </div>
+                        )}
                       </div>
                     )}
                   </>
@@ -2090,7 +2167,7 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
             {onSetAgl && (
               <div
                 title="NPC Height Z (0 m to 6,000 km · Space/C or Shift+Wheel or drag Spire Orb)"
-                className="inline-flex items-center gap-1 min-h-[30px] px-1.5 py-0.5 rounded-lg bg-slate-900/85 border border-slate-600/50 shrink-0"
+                className="hidden xl:inline-flex items-center gap-1 min-h-[28px] px-1.5 py-0.5 rounded-lg bg-slate-900/85 border border-slate-600/50 shrink-0"
               >
                 <span className="text-[9.5px] font-semibold text-amber-300 select-none">Z</span>
                 <input
@@ -2102,9 +2179,9 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
                   value={aglToSliderValue(snap.agl)}
                   onChange={(e) => onSetAgl(sliderValueToAgl(Number(e.target.value)))}
                   onPointerUp={blurOnDone}
-                  className="w-16 sm:w-20 h-1.5 accent-amber-400 cursor-pointer"
+                  className="w-16 h-1.5 accent-amber-400 cursor-pointer"
                 />
-                <span className="font-mono-tabular text-[9.5px] text-amber-200 min-w-[38px] text-right">
+                <span className="font-mono-tabular text-[9.5px] text-amber-200 min-w-[36px] text-right">
                   {formatAglDistance(snap.agl)}
                 </span>
               </div>
@@ -2122,7 +2199,7 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
                   onSetWasdTarget(snap.wasdTarget === 'lighthouse' ? 'map' : 'lighthouse');
                   blurOnDone(e);
                 }}
-                className={`inline-flex items-center gap-1 min-h-[30px] px-2 py-1 rounded-lg border text-[10px] font-semibold whitespace-nowrap cursor-pointer ${
+                className={`hidden sm:inline-flex items-center gap-1 min-h-[28px] px-2 py-0.5 rounded-lg border text-[10px] font-semibold whitespace-nowrap cursor-pointer shrink-0 ${
                   snap.wasdTarget === 'lighthouse'
                     ? 'bg-emerald-500/20 text-emerald-100 border-emerald-400/55 hover:border-emerald-300'
                     : 'bg-sky-500/20 text-sky-100 border-sky-400/55 hover:border-sky-300'
@@ -2140,14 +2217,14 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
                   onFocusNpcOrbit();
                   blurOnDone(e);
                 }}
-                className="inline-flex items-center gap-1 min-h-[30px] px-2 py-1 rounded-lg border bg-slate-800/80 border-slate-600/50 hover:border-cyan-400 text-[10px] font-semibold text-cyan-200 whitespace-nowrap cursor-pointer"
+                className="hidden sm:inline-flex items-center gap-1 min-h-[28px] px-2 py-0.5 rounded-lg border bg-slate-800/80 border-slate-600/50 hover:border-cyan-400 text-[10px] font-semibold text-cyan-200 whitespace-nowrap cursor-pointer shrink-0"
               >
                 <LocateFixed className="w-3 h-3 shrink-0" />
-                <span>NPC</span>
+                <span className="hidden lg:inline">NPC</span>
               </button>
             )}
 
-            <span aria-hidden="true" className="w-px h-5 bg-slate-700/80 mx-0.5 shrink-0" />
+            <span aria-hidden="true" className="hidden sm:inline-block w-px h-4 bg-slate-700/80 shrink-0" />
 
             {/* Camera Orientation & Tilt Arrow Dropdown */}
             <div ref={cameraMenuRef} className="relative shrink-0">
@@ -2155,20 +2232,23 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
                 type="button"
                 aria-haspopup="menu"
                 aria-expanded={cameraMenuOpen}
+                title="Camera orientation, tilt, edge & flip view options"
                 onClick={(e) => {
                   setViewsMenuOpen(false);
                   setLocationMenuOpen(false);
                   setSpeedMenuOpen(false);
+                  setInspectMenuOpen(false);
                   setCameraMenuOpen((prev) => !prev);
                   blurOnDone(e);
                 }}
-                className={`inline-flex items-center gap-1 min-h-[30px] px-2.5 py-1 rounded-lg border text-[10.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                className={`inline-flex items-center gap-0.5 sm:gap-1 min-h-[28px] px-2 py-0.5 rounded-lg border text-[10.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
                   cameraMenuOpen || isFlipped
                     ? 'bg-indigo-500/25 border-indigo-400/75 text-indigo-100'
                     : 'bg-slate-800/80 border-slate-600/50 hover:border-amber-400 text-slate-200'
                 }`}
               >
-                <span>{!snap.globeMode ? (isFlipped ? 'Flipped' : 'Top / Tilt') : 'Globe Focus'}</span>
+                <span className="hidden sm:inline">{!snap.globeMode ? (isFlipped ? 'Flipped' : 'Top / Tilt') : 'Globe Focus'}</span>
+                <span className="sm:hidden">{!snap.globeMode ? (isFlipped ? 'Flip' : 'Tilt') : 'Focus'}</span>
                 <ChevronDown
                   className={`w-3 h-3 shrink-0 transition-transform ${
                     cameraMenuOpen ? 'rotate-180' : ''
@@ -2179,7 +2259,7 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
                 <div
                   role="menu"
                   aria-label="Camera orientation and tilt options"
-                  className="absolute left-0 top-full mt-1.5 z-50 w-44 p-1.5 bg-[#0a101d]/98 border border-slate-400/40 rounded-xl shadow-2xl backdrop-blur-md space-y-1"
+                  className="absolute left-0 top-full mt-1.5 z-50 w-44 max-w-[calc(100vw-16px)] p-1.5 bg-[#0a101d]/98 border border-slate-400/40 rounded-xl shadow-2xl backdrop-blur-md space-y-1"
                 >
                   {!snap.globeMode ? (
                     <>
@@ -2261,91 +2341,208 @@ export const MainInspectionBar: React.FC<MainInspectionBarProps> = ({
             </div>
           </div>
 
-          {/* INSPECT Strip (Emerald Accent Capsule) */}
-          <div className="inline-flex items-center gap-1 px-1.5 py-1 rounded-xl bg-[#071620]/94 border border-emerald-400/45 shadow-lg shrink-0">
-            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/55 text-[10px] font-extrabold tracking-wider uppercase text-emerald-200 shrink-0 select-none">
+          {/* INSPECT Strip (Emerald Accent Capsule with Mode Arrow Dropdown) */}
+          <div className="inline-flex flex-nowrap items-center gap-1 px-1.5 py-0.5 sm:py-1 rounded-xl bg-[#071620]/94 border border-emerald-400/45 shadow-lg shrink-0">
+            <span className="hidden md:inline-flex items-center gap-1 px-1.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/55 text-[9.5px] font-extrabold tracking-wider uppercase text-emerald-200 shrink-0 select-none">
               <Eye className="w-3 h-3 text-emerald-300" />
               Inspect
             </span>
 
-            {INSPECT_MODES.map((m) => {
-              const active = snap.mode === m.id;
-              const btn = (
-                <button
-                  key={m.id}
-                  type="button"
-                  aria-pressed={active}
-                  title={
-                    active && m.id !== 'terrain'
-                      ? `${m.title} (click to switch back to Terrain)`
-                      : m.title
-                  }
-                  onClick={(e) => {
-                    onToggleMode(m.id);
-                    blurOnDone(e);
-                  }}
-                  className={`min-h-[30px] px-2.5 py-1 rounded-lg border text-[10.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
-                    active
-                      ? 'bg-emerald-500 text-slate-950 border-emerald-300 shadow'
-                      : 'bg-slate-800/80 text-slate-200 border-slate-600/50 hover:border-emerald-400/65'
-                  }`}
-                >
-                  {m.label}
-                </button>
-              );
-
-              if (m.id === 'infrared' && onAnalemmaPreset) {
+            {/* Inspect Mode Arrow Dropdown (all 10 TerrainModes + Analemma presets) */}
+            <div ref={inspectMenuRef} className="relative shrink-0">
+              {(() => {
+                const activeMode = INSPECT_MODES.find((m) => m.id === snap.mode);
                 const globeAnaActive = snap.globeMode && snap.layers.sunTrack && snap.analemmaForegroundLock;
+                const isNonTerrain = snap.mode !== 'terrain';
                 return (
-                  <React.Fragment key={m.id}>
-                    {btn}
+                  <>
                     <button
                       type="button"
-                      aria-pressed={snap.layers.sunTrack && !snap.globeMode}
-                      title="Sun Analemma Figure-8 projection & tropic turning nodes"
+                      aria-haspopup="menu"
+                      aria-expanded={inspectMenuOpen}
+                      title="Choose terrain inspection layer & Analemma presets"
                       onClick={(e) => {
-                        onAnalemmaPreset({
-                          target: 'sun',
-                          viewPreset: 'oblique',
-                          clearDistractions: true,
-                        });
+                        setViewsMenuOpen(false);
+                        setCameraMenuOpen(false);
+                        setLocationMenuOpen(false);
+                        setSpeedMenuOpen(false);
+                        setInspectMenuOpen((prev) => !prev);
                         blurOnDone(e);
                       }}
-                      className={`min-h-[30px] px-2.5 py-1 rounded-lg border text-[10.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
-                        snap.layers.sunTrack && !globeAnaActive
-                          ? 'bg-amber-500 text-slate-950 border-amber-300 shadow'
-                          : 'bg-slate-800/80 text-amber-200 border-amber-500/40 hover:border-amber-400'
+                      className={`inline-flex items-center gap-1 min-h-[28px] px-2.5 py-0.5 rounded-lg border text-[10.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                        inspectMenuOpen || isNonTerrain
+                          ? 'bg-emerald-500/25 text-emerald-100 border-emerald-400/80'
+                          : 'bg-slate-800/80 text-slate-100 border-slate-600/50 hover:border-emerald-400/70'
                       }`}
                     >
-                      Analemma
+                      <Eye className="w-3 h-3 text-emerald-300 md:hidden shrink-0" />
+                      <span>{activeMode ? activeMode.label : 'Terrain'}</span>
+                      <ChevronDown
+                        className={`w-3 h-3 shrink-0 transition-transform ${
+                          inspectMenuOpen ? 'rotate-180' : ''
+                        }`}
+                      />
                     </button>
-                    <button
-                      type="button"
-                      aria-pressed={globeAnaActive}
-                      title="Globe Analemma Showcase: keep Sun Figure-8 in focus while Earth rotates beneath"
-                      onClick={(e) => {
-                        onAnalemmaPreset({
-                          target: 'sun',
-                          viewPreset: 'globeShowcase',
-                          clearDistractions: true,
-                        });
-                        blurOnDone(e);
-                      }}
-                      className={`min-h-[30px] px-2.5 py-1 rounded-lg border text-[10.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
-                        globeAnaActive
-                          ? 'bg-cyan-400 text-slate-950 border-cyan-200 shadow'
-                          : 'bg-slate-800/80 text-cyan-200 border-cyan-500/40 hover:border-cyan-400'
-                      }`}
-                    >
-                      Globe Analemma
-                    </button>
-                  </React.Fragment>
-                );
-              }
-              return btn;
-            })}
 
-            <span aria-hidden="true" className="w-px h-5 bg-slate-700/80 mx-0.5 shrink-0" />
+                    {inspectMenuOpen && (
+                      <div
+                        role="menu"
+                        aria-label="Inspect layer modes"
+                        className="absolute right-0 top-full mt-1.5 z-50 w-64 max-w-[calc(100vw-16px)] p-2 bg-[#0a101d]/98 border border-emerald-400/45 rounded-xl shadow-2xl backdrop-blur-md space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between px-0.5 pb-1 border-b border-slate-700/70">
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-emerald-200">
+                            <Eye className="w-3 h-3 text-emerald-300" />
+                            Inspect Layers
+                          </span>
+                          {isNonTerrain && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                onToggleMode('terrain');
+                                setInspectMenuOpen(false);
+                                blurOnDone(e);
+                              }}
+                              className="text-[10px] font-semibold text-amber-300 hover:text-amber-200 cursor-pointer"
+                            >
+                              Reset Terrain
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-1">
+                          {INSPECT_MODES.map((m) => {
+                            const active = snap.mode === m.id;
+                            return (
+                              <button
+                                key={m.id}
+                                type="button"
+                                role="menuitemradio"
+                                aria-checked={active}
+                                title={
+                                  active && m.id !== 'terrain'
+                                    ? `${m.title} (click to switch back to Terrain)`
+                                    : m.title
+                                }
+                                onClick={(e) => {
+                                  onToggleMode(m.id);
+                                  setInspectMenuOpen(false);
+                                  blurOnDone(e);
+                                }}
+                                className={`px-2 py-1.5 rounded-lg border text-[10.5px] font-semibold text-left truncate cursor-pointer transition-colors ${
+                                  active
+                                    ? 'bg-emerald-500 text-slate-950 border-emerald-300 shadow-sm'
+                                    : 'bg-slate-900/70 text-slate-200 border-slate-700/70 hover:bg-slate-800 hover:border-emerald-400/60'
+                                }`}
+                              >
+                                {m.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {onAnalemmaPreset && (
+                          <div className="pt-1.5 border-t border-slate-700/70 grid grid-cols-2 gap-1">
+                            <button
+                              type="button"
+                              role="menuitem"
+                              aria-pressed={snap.layers.sunTrack && !globeAnaActive}
+                              onClick={(e) => {
+                                onAnalemmaPreset({
+                                  target: 'sun',
+                                  viewPreset: 'oblique',
+                                  clearDistractions: true,
+                                });
+                                setInspectMenuOpen(false);
+                                blurOnDone(e);
+                              }}
+                              className={`px-2 py-1.5 rounded-lg border text-[10.5px] font-semibold cursor-pointer transition-colors ${
+                                snap.layers.sunTrack && !globeAnaActive
+                                  ? 'bg-amber-500 text-slate-950 border-amber-300'
+                                  : 'bg-slate-900/70 text-amber-200 border-amber-500/45 hover:border-amber-400'
+                              }`}
+                            >
+                              Analemma
+                            </button>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              aria-pressed={globeAnaActive}
+                              onClick={(e) => {
+                                onAnalemmaPreset({
+                                  target: 'sun',
+                                  viewPreset: 'globeShowcase',
+                                  clearDistractions: true,
+                                });
+                                setInspectMenuOpen(false);
+                                blurOnDone(e);
+                              }}
+                              className={`px-2 py-1.5 rounded-lg border text-[10.5px] font-semibold cursor-pointer transition-colors ${
+                                globeAnaActive
+                                  ? 'bg-cyan-400 text-slate-950 border-cyan-200'
+                                  : 'bg-slate-900/70 text-cyan-200 border-cyan-500/45 hover:border-cyan-400'
+                              }`}
+                            >
+                              Globe Analemma
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
+            </div>
+
+            {onAnalemmaPreset && (() => {
+              const globeAnaActive = snap.globeMode && snap.layers.sunTrack && snap.analemmaForegroundLock;
+              return (
+                <>
+                  <button
+                    type="button"
+                    aria-pressed={snap.layers.sunTrack && !globeAnaActive}
+                    title="Sun Analemma Figure-8 projection & tropic turning nodes"
+                    onClick={(e) => {
+                      onAnalemmaPreset({
+                        target: 'sun',
+                        viewPreset: 'oblique',
+                        clearDistractions: true,
+                      });
+                      blurOnDone(e);
+                    }}
+                    className={`hidden sm:inline-flex items-center min-h-[28px] px-2 py-0.5 rounded-lg border text-[10.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors shrink-0 ${
+                      snap.layers.sunTrack && !globeAnaActive
+                        ? 'bg-amber-500 text-slate-950 border-amber-300 shadow'
+                        : 'bg-slate-800/80 text-amber-200 border-amber-500/40 hover:border-amber-400'
+                    }`}
+                  >
+                    Analemma
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={globeAnaActive}
+                    title="Globe Analemma Showcase: keep Sun Figure-8 in focus while Earth rotates beneath"
+                    onClick={(e) => {
+                      onAnalemmaPreset({
+                        target: 'sun',
+                        viewPreset: 'globeShowcase',
+                        clearDistractions: true,
+                      });
+                      blurOnDone(e);
+                    }}
+                    className={`hidden lg:inline-flex items-center min-h-[28px] px-2 py-0.5 rounded-lg border text-[10.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors shrink-0 ${
+                      globeAnaActive
+                        ? 'bg-cyan-400 text-slate-950 border-cyan-200 shadow'
+                        : 'bg-slate-800/80 text-cyan-200 border-cyan-500/40 hover:border-cyan-400'
+                    }`}
+                  >
+                    Globe Ana
+                  </button>
+                </>
+              );
+            })()}
+
+            <span aria-hidden="true" className="hidden sm:inline-block w-px h-4 bg-slate-700/80 shrink-0" />
 
             <button
               type="button"

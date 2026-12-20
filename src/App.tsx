@@ -480,7 +480,20 @@ export default function App() {
   snapRef.current = snap;
 
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [mainBarVisible, setMainBarVisible] = useState(true);
+  const [mainBarVisible, setMainBarVisible] = useState(() => {
+    try {
+      return localStorage.getItem('topBar.visible.v1') !== '0';
+    } catch {
+      return true;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('topBar.visible.v1', mainBarVisible ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+  }, [mainBarVisible]);
   const [bottomNavVisible, setBottomNavVisible] = useState(true);
   const [activeBottomTab, setActiveBottomTab] = useState<BottomNavTab | null>(null);
   const [flightHudOpen, setFlightHudOpen] = useState(false);
