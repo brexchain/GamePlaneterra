@@ -94,6 +94,7 @@ import {
   MIN_WATER_IOR,
 } from '../engine/domeRaytracer';
 import { CARTOGRAPHY_KNOWLEDGE, HISTORICAL_MAPS } from '../engine/historicalMaps';
+import { HISTORICAL_NAMES, HistoricalNameEntry } from '../data/historicalNames';
 import {
   CernMagneticMode,
   CityPairEndpoint,
@@ -189,6 +190,7 @@ interface IosBottomDockProps {
   onSetHistoryMap: (id: HistoricalMapId) => void;
   onSetHistoryMapOpacity: (opacity: number) => void;
   onFocusHistoryLandmark?: (lat: number, lon: number, label: string) => void;
+  onSelectHistoryName?: (entry: HistoricalNameEntry) => void;
   onFocusPyramid?: (lat: number, lon: number, label: string, isUnderwater?: boolean) => void;
   onSetActiveDiversion?: (id: string | null) => void;
   getMinimapCanvas?: () => HTMLCanvasElement | null;
@@ -354,6 +356,7 @@ const SURFACE_SWITCHES: Array<[keyof LayerToggles, string]> = [
 const LABEL_OPTIC_SWITCHES: Array<[keyof LayerToggles, string]> = [
   ['autoCullZoomLabels', 'Auto-Hide Zoomed Labels'],
   ['cityLabels', 'City Names'],
+  ['historyNames', 'History Names'],
   ['peakLabels', 'Peak Names'],
   ['lidarLabels', 'LiDAR Sites'],
   ['trenchLabels', 'Trenches'],
@@ -451,6 +454,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
   onSetHistoryMap,
   onSetHistoryMapOpacity,
   onFocusHistoryLandmark,
+  onSelectHistoryName,
   onFocusPyramid,
   onSetActiveDiversion,
   getMinimapCanvas,
@@ -517,7 +521,9 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
   onSetRaceSteerAssist,
 }) => {
   const [wirePaletteOpen, setWirePaletteOpen] = useState(false);
-  const [antiqueSubView, setAntiqueSubView] = useState<'atlas' | 'pyramids' | 'diversions' | 'cartography'>('atlas');
+  const [antiqueSubView, setAntiqueSubView] = useState<'atlas' | 'names' | 'pyramids' | 'diversions' | 'cartography'>('atlas');
+  const [historyNameKind, setHistoryNameKind] = useState<'all' | 'city' | 'country'>('all');
+  const [historyNameQuery, setHistoryNameQuery] = useState('');
   const [pyramidFilter, setPyramidFilter] = useState<PyramidContinentFilter>('all');
   const [skySubTab, setSkySubTab] = useState<SkySubTab>('sky');
   const [antCountryFilter, setAntCountryFilter] = useState<'All' | AntarcticaStation['countryGroup']>('All');
@@ -730,8 +736,8 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
       id: 'antiqueMaps',
       label: 'History',
       active: activeTab === 'antiqueMaps',
-      badge: snap.layers.historyMap ? 'ON' : undefined,
-      accentClass: snap.layers.historyMap ? 'text-amber-300' : 'text-amber-200/80',
+      badge: snap.layers.historyMap || snap.layers.historyNames ? 'ON' : undefined,
+      accentClass: snap.layers.historyMap || snap.layers.historyNames ? 'text-amber-300' : 'text-amber-200/80',
       activeBgClass: 'bg-amber-500/20 border-amber-400/60 text-amber-100',
       renderIcon: (cls) => <ScrollText className={cls} />,
     },
@@ -2256,6 +2262,24 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                       Antique Overlay {snap.layers.historyMap ? 'ON' : 'OFF'}
                     </button>
 
+                    <button
+                      type="button"
+                      aria-pressed={snap.layers.historyNames}
+                      onClick={() => {
+                        const next = !snap.layers.historyNames;
+                        onSetLayer('historyNames', next);
+                        if (next) setAntiqueSubView('names');
+                      }}
+                      className={`inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1 rounded-xl border text-[11px] font-semibold cursor-pointer ${
+                        snap.layers.historyNames
+                          ? 'bg-amber-400 text-slate-950 border-amber-200'
+                          : 'bg-slate-800 text-amber-200 border-amber-500/45 hover:border-amber-400'
+                      }`}
+                    >
+                      <BookOpen className="w-3.5 h-3.5" />
+                      Old Names {snap.layers.historyNames ? 'ON' : 'OFF'}
+                    </button>
+
                     <div className="inline-flex flex-wrap rounded-xl bg-slate-900/90 border border-slate-700/60 p-0.5 gap-1">
                       <button
                         type="button"
@@ -2268,6 +2292,21 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                       >
                         <ScrollText className="w-3 h-3" />
                         Antique Maps ({HISTORICAL_MAPS.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAntiqueSubView('names');
+                          if (!snap.layers.historyNames) onSetLayer('historyNames', true);
+                        }}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10.5px] font-semibold cursor-pointer ${
+                          antiqueSubView === 'names'
+                            ? 'bg-amber-400 text-slate-950'
+                            : 'text-amber-200 hover:text-white'
+                        }`}
+                      >
+                        <BookOpen className="w-3 h-3" />
+                        Old Names ({HISTORICAL_NAMES.length})
                       </button>
                       <button
                         type="button"
@@ -2651,6 +2690,78 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                                 </div>
                               );
                             })}
+                          </div>
+                        </div>
+                      );
+                    })()
+                  ) : antiqueSubView === 'names' ? (
+                    (() => {
+                      const q = historyNameQuery.trim().toLowerCase();
+                      const filtered = HISTORICAL_NAMES.filter((h) => {
+                        if (historyNameKind !== 'all' && h.kind !== historyNameKind) return false;
+                        if (!q) return true;
+                        return (
+                          h.modernName.toLowerCase().includes(q) ||
+                          h.antiqueName.toLowerCase().includes(q) ||
+                          h.explanation.toLowerCase().includes(q) ||
+                          h.nameMeaning.toLowerCase().includes(q) ||
+                          h.region.toLowerCase().includes(q)
+                        );
+                      });
+                      return (
+                        <div className="space-y-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {(['all', 'city', 'country'] as const).map((k) => (
+                              <button
+                                key={k}
+                                type="button"
+                                onClick={() => setHistoryNameKind(k)}
+                                className={`px-2 py-1 rounded-lg border text-[10.5px] font-semibold cursor-pointer ${
+                                  historyNameKind === k
+                                    ? 'bg-amber-400 text-slate-950 border-amber-200'
+                                    : 'bg-slate-800/80 text-slate-300 border-slate-600/60 hover:border-amber-400/60'
+                                }`}
+                              >
+                                {k === 'all' ? `All (${HISTORICAL_NAMES.length})` : k === 'city' ? 'Cities' : 'Countries'}
+                              </button>
+                            ))}
+                            <input
+                              type="text"
+                              value={historyNameQuery}
+                              onChange={(e) => setHistoryNameQuery(e.target.value)}
+                              placeholder="Search Vindobona, LA, Myanmar, Persia…"
+                              className="flex-1 min-w-[160px] px-2.5 py-1 rounded-lg bg-slate-900/90 border border-slate-700/70 text-[11px] text-amber-100 placeholder:text-slate-500 focus:outline-none focus:border-amber-400"
+                            />
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 max-h-[210px] overflow-y-auto drawer-scroll pr-0.5">
+                            {filtered.map((h) => (
+                              <button
+                                key={h.id}
+                                type="button"
+                                onClick={() => {
+                                  if (!snap.layers.historyNames) onSetLayer('historyNames', true);
+                                  onSelectHistoryName?.(h);
+                                }}
+                                className="rounded-lg bg-[#19130c]/95 hover:bg-[#261c11] border border-amber-500/35 hover:border-amber-400 p-2 text-left cursor-pointer transition-colors"
+                              >
+                                <div className="flex items-center justify-between gap-1 text-[9.5px] uppercase tracking-wider text-amber-300/85">
+                                  <span>{h.flag} {h.kind === 'country' ? 'Country' : 'City'}</span>
+                                  <span className="font-mono-tabular text-stone-400 truncate">{h.eraLabel}</span>
+                                </div>
+                                <div className="font-serif italic font-bold text-[12px] text-amber-100 truncate mt-0.5">
+                                  {h.antiqueName}
+                                </div>
+                                <div className="text-[10px] text-stone-300 truncate">
+                                  → {h.modernName} · {h.nameMeaning}
+                                </div>
+                              </button>
+                            ))}
+                            {filtered.length === 0 && (
+                              <div className="col-span-full py-4 text-center text-[11px] text-slate-400">
+                                No matching antique names found.
+                              </div>
+                            )}
                           </div>
                         </div>
                       );

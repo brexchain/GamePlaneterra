@@ -37,6 +37,7 @@ interface LabelAnchor {
   maxDist: number;
   popM?: number;
   elevM?: number;
+  alwaysShowLabel?: boolean;
   info: GeoInfoCardData;
 }
 
@@ -480,8 +481,20 @@ export function createGeoOverlay3D(
   let detailTier: GeoDetailTier = 'micro';
   const flagCache = new Map<string, CountryFlagBundle>();
   const makeFlagImgHtml = (countryOrEmoji: string, alt: string) => {
-    const bundle = getCountryFlagBundle(countryOrEmoji, flagCache);
-    return `<img src="${bundle.dataUrl}" alt="${alt}" style="width:14px;height:9px;object-fit:cover;border-radius:1.5px;border:1px solid rgba(255,255,255,0.42);display:inline-block;vertical-align:-1px;margin-right:4px;" />`;
+    const safeCountry = countryOrEmoji.replace(/"/g, '&quot;');
+    const safeAlt = alt.replace(/"/g, '&quot;');
+    return `<img data-flag-country="${safeCountry}" alt="${safeAlt}" style="width:14px;height:9px;object-fit:cover;border-radius:1.5px;border:1px solid rgba(255,255,255,0.42);display:inline-block;vertical-align:-1px;margin-right:4px;" />`;
+  };
+  const hydrateLabelFlags = (el: HTMLElement) => {
+    const imgs = el.querySelectorAll<HTMLImageElement>('img[data-flag-country]');
+    if (imgs.length === 0) return;
+    imgs.forEach((img) => {
+      const country = img.getAttribute('data-flag-country');
+      if (country) {
+        img.src = getCountryFlagBundle(country, flagCache).dataUrl;
+      }
+      img.removeAttribute('data-flag-country');
+    });
   };
 
   const overlayEl = document.createElement('div');
@@ -626,7 +639,10 @@ export function createGeoOverlay3D(
       `background:rgba(5,10,22,0.88);border:1px solid ${cColor.css};color:#f8fafc;` +
       'box-shadow:0 2px 10px rgba(0,0,0,0.65);user-select:none;';
     el.innerHTML =
-      `${makeFlagImgHtml(city.country, city.country)}${city.name} <span style="color:${cColor.css};font-family:'JetBrains Mono',monospace;font-size:10px;">${formatPopM(city.popM)}</span>`;
+      `${makeFlagImgHtml(city.country, city.country)}${city.name} <span style="color:${cColor.css};font-family:'JetBrains Mono',monospace;font-size:10px;">${formatPopM(city.popM)}</span>` +
+      (city.mapTag
+        ? ` <span style="color:#7dd3fc;font-family:'JetBrains Mono',monospace;font-size:9px;margin-left:3px;">${city.mapTag}</span>`
+        : '');
     const info: GeoInfoCardData = {
       id: city.id,
       kind: 'city',
@@ -643,6 +659,7 @@ export function createGeoOverlay3D(
       knownFor: city.knownFor,
       animals: city.animals,
       funFact: city.funFact,
+      externalLinks: city.externalLinks,
     };
     void flagBundle;
     el.addEventListener('click', (e) => {
@@ -658,9 +675,10 @@ export function createGeoOverlay3D(
       el,
       localPos: new THREE.Vector3(x, barH + 4.2, z),
       kind: 'city',
-      priority: 100 + city.popM,
-      maxDist: city.popM >= 18 ? 680 : city.popM >= 8 ? 500 : 380,
+      priority: city.alwaysShowLabel ? 140 : 100 + city.popM,
+      maxDist: city.alwaysShowLabel ? 760 : city.popM >= 18 ? 680 : city.popM >= 8 ? 500 : 380,
       popM: city.popM,
+      alwaysShowLabel: city.alwaysShowLabel,
       info,
     };
     labelAnchors.push(anchor);
@@ -991,7 +1009,7 @@ export function createGeoOverlay3D(
           }
         }
         if (a.kind === 'city') {
-          if (!allowCities || (a.popM ?? 0) < minCityPopM) {
+          if (!allowCities || (!a.alwaysShowLabel && (a.popM ?? 0) < minCityPopM)) {
             a.el.style.display = 'none';
             continue;
           }
@@ -1081,10 +1099,11 @@ export function createGeoOverlay3D(
           continue;
         }
         _placedRects.push(rect);
+        hydrateLabelFlags(c.a.el);
         c.a.el.style.display = 'block';
         c.a.el.style.left = `${c.sx.toFixed(1)}px`;
         c.a.el.style.top = `${c.sy.toFixed(1)}px`;
-        const interactive = overviewMode || c.a.kind === 'peak';
+        const interactive = overviewMode || c.a.kind === 'peak' || Boolean(c.a.alwaysShowLabel);
         c.a.el.style.pointerEvents = interactive ? 'auto' : 'none';
         c.a.el.style.cursor = interactive ? 'pointer' : 'default';
         shown += 1;

@@ -26,12 +26,14 @@ interface GeoInfoCardProps {
   info: GeoInfoCardData;
   onClose: () => void;
   onFlyHere: (lat: number, lon: number, title: string) => void;
+  onOpenVisionDome?: (station: 'puntaArenas' | 'unionGlacier') => void;
 }
 
 export const GeoInfoCard: React.FC<GeoInfoCardProps> = ({
   info,
   onClose,
   onFlyHere,
+  onOpenVisionDome,
 }) => {
   const isPeak = info.kind === 'peak';
   const [camNonce, setCamNonce] = useState(0);
@@ -351,6 +353,55 @@ export const GeoInfoCard: React.FC<GeoInfoCardProps> = ({
             <div className="text-slate-200">{info.funFact}</div>
           </div>
         </div>
+
+        {info.externalLinks && info.externalLinks.length > 0 && (
+          <div className="rounded-xl bg-sky-950/55 border border-sky-400/35 px-2.5 py-2 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-sky-300">
+                <Plane className="w-3.5 h-3.5 shrink-0" />
+                <span>Explore Antarctica · Official Links</span>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1">
+              {info.externalLinks.map((lnk) => (
+                <a
+                  key={lnk.url}
+                  href={lnk.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-slate-700/70 hover:border-sky-400/60 text-[10.5px] font-semibold text-sky-100 transition-colors"
+                >
+                  <span className="truncate">{lnk.label}</span>
+                  <ExternalLink className="w-3 h-3 text-sky-300 shrink-0" />
+                </a>
+              ))}
+            </div>
+            {info.id === 'punta-arenas' && onOpenVisionDome && (
+              <div className="pt-1 flex gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenVisionDome('puntaArenas');
+                    onClose();
+                  }}
+                  className="flex-1 px-2 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 text-[10px] font-semibold text-amber-200 cursor-pointer"
+                >
+                  Punta Arenas Vision Dome
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenVisionDome('unionGlacier');
+                    onClose();
+                  }}
+                  className="flex-1 px-2 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/50 text-[10px] font-semibold text-cyan-200 cursor-pointer"
+                >
+                  Union Glacier Dome
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Actions */}

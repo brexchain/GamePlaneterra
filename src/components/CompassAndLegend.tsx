@@ -91,7 +91,7 @@ export const CompassAndLegend: React.FC<CompassAndLegendProps> = ({
   const [cupMinimized, setCupMinimized] = useState(false);
   const [legendMinimized, setLegendMinimized] = useState(false);
   const [hudMinimized, setHudMinimized] = useState(false);
-  const [hudClosed, setHudClosed] = useState(false);
+  const [hudClosed, setHudClosed] = useState(true);
   const [tiltOptionsOpen, setTiltOptionsOpen] = useState(false);
 
   const compassDragRef = useRef<{ startX: number; startHeading: number; moved: boolean } | null>(null);

@@ -11,6 +11,7 @@ import { DisasterDetailCard } from './components/DisasterDetailCard';
 import { FlightCockpitCard } from './components/FlightCockpitCard';
 import { FreeFlightHud } from './components/FreeFlightHud';
 import { GeoInfoCard } from './components/GeoInfoCard';
+import { HistoryNameCard } from './components/HistoryNameCard';
 import { ImpressumModal } from './components/ImpressumModal';
 import { BottomNavTab, IosBottomDock, SkySubTab } from './components/IosBottomDock';
 import { IssCockpitCard } from './components/IssCockpitCard';
@@ -27,8 +28,10 @@ import { WeatherPanel } from './components/WeatherPanel';
 import { YachtJourneyCard } from './components/YachtJourneyCard';
 import { ANTARCTICA_STATIONS } from './data/antarcticaStations';
 import { FREE_FLIGHT_BADGES, FREE_FLIGHT_QUESTS } from './data/flightCatalog';
+import { HistoricalNameEntry } from './data/historicalNames';
 import { GeoInfoCardData } from './data/worldGeography';
 import { createDefaultProgress } from './engine/flightProgress';
+import { requestFlightGyroPermission } from './hooks/useMobileFlightGyro';
 import { getRaceTrackMeta, loadRaceRecords } from './data/raceTracks';
 import { EarthEngine } from './engine/EarthEngine';
 import {
@@ -234,6 +237,7 @@ const INITIAL_SNAPSHOT: EngineSnapshot = {
     subseaCables: false,
     issOrbit: false,
     historyMap: false,
+    historyNames: false,
     aurora: false,
     legend: true,
     seasonalSnow: false,
@@ -505,6 +509,7 @@ export default function App() {
   const [dismissedAntarcticaId, setDismissedAntarcticaId] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState>(INITIAL_CONTEXT_MENU);
   const [selectedGeoInfo, setSelectedGeoInfo] = useState<GeoInfoCardData | null>(null);
+  const [selectedHistoryName, setSelectedHistoryName] = useState<HistoricalNameEntry | null>(null);
   const [cupSun, setCupSun] = useState({ az: 180, alt: 30 });
   const [impressumOpen, setImpressumOpen] = useState(false);
   const [continentPickerOpen, setContinentPickerOpen] = useState(false);
@@ -578,9 +583,26 @@ export default function App() {
     }
   }, []);
 
+  const handleStartFreeFlight = useCallback(() => {
+    setTheaterFullscreen(true);
+    const el = document.documentElement;
+    if (!document.fullscreenElement && el.requestFullscreen) {
+      void el.requestFullscreen().catch(() => {
+        // Fallback theaterFullscreen remains active in iframes/restricted webviews
+      });
+    }
+    void requestFlightGyroPermission();
+    setDrawerOpen(false);
+    setActiveBottomTab(null);
+    setSelectedGeoInfo(null);
+    setSelectedHistoryName(null);
+    engineRef.current?.startFreeFlight({ questId: 'union-glacier' });
+  }, []);
+
   const handleStartRace = useCallback(
     (trackId?: RaceTrackId, subRouteId?: string) => {
       enterFullscreenIfMobile();
+      void requestFlightGyroPermission();
       setDrawerOpen(false);
       setActiveBottomTab(null);
       setFlightHudOpen(false);
@@ -983,18 +1005,47 @@ export default function App() {
     const labels = labelLayerRef.current;
     if (!mount || !labels) return;
 
-    const engine = new EarthEngine(mount, labels, {
-      onSnapshot: (next) => setSnap(next),
-      onContextMenu: (menu) => setContextMenu(menu),
-      onToggleMenuShortcut: () => setDrawerOpen((prev) => !prev),
-      onCupCanvasUpdate: (az, alt) => setCupSun({ az, alt }),
-      onLaunchCityPairFlight: () => launchCityPairFlightRef.current(),
+    let cancelled = false;
+    let engine: EarthEngine | null = null;
+    let raf2 = 0;
+
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        if (cancelled) return;
+        try {
+          engine = new EarthEngine(mount, labels, {
+            onSnapshot: (next) => setSnap(next),
+            onContextMenu: (menu) => setContextMenu(menu),
+            onToggleMenuShortcut: () => setDrawerOpen((prev) => !prev),
+            onCupCanvasUpdate: (az, alt) => setCupSun({ az, alt }),
+            onLaunchCityPairFlight: () => launchCityPairFlightRef.current(),
+          });
+          engine.setOnSelectGeoInfo((info) => setSelectedGeoInfo(info));
+          engine.setOnSelectHistoryName((entry) => {
+            setSelectedGeoInfo(null);
+            setSelectedHistoryName(entry);
+          });
+          engineRef.current = engine;
+        } catch (err) {
+          const msg =
+            err instanceof Error && /webgl/i.test(err.message)
+              ? '3D WebGL view could not start in this browser. Enable hardware acceleration or try a WebGL-capable browser.'
+              : err instanceof Error
+                ? `3D view failed to start: ${err.message}`
+                : '3D view failed to start.';
+          mount.innerHTML = '';
+          setSnap((prev) => ({ ...prev, loaded: true, loadingText: '', errorText: msg }));
+        }
+      });
     });
-    engine.setOnSelectGeoInfo((info) => setSelectedGeoInfo(info));
-    engineRef.current = engine;
 
     return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+      if (!engine) return;
       engine.setOnSelectGeoInfo(null);
+      engine.setOnSelectHistoryName(null);
       engine.dispose();
       engineRef.current = null;
     };
@@ -1405,6 +1456,11 @@ export default function App() {
         }
         onSelectAntarcticaStation={handleSelectAntarcticaStation}
         onOpenAntarcticaDetails={() => setDismissedAntarcticaId(null)}
+        onSelectHistoryName={(entry) => {
+          setSelectedGeoInfo(null);
+          setSelectedHistoryName(entry);
+          engineRef.current?.focusHistoryName(entry);
+        }}
         onFocusKobayashiOverview={() => engineRef.current?.focusKobayashiOverview()}
         onSelectKobayashiLand={(id, opts) =>
           engineRef.current?.selectKobayashiLand(id, opts)
@@ -1515,8 +1571,8 @@ export default function App() {
         <div className="pl-safe fixed bottom-[72px] sm:bottom-[76px] left-2 sm:left-3 z-20 flex items-center gap-1.5 pointer-events-auto">
           <button
             type="button"
-            onClick={() => engineRef.current?.startFreeFlight({ questId: 'union-glacier' })}
-            title="Launch GTAiroplane 6 free-roam flight simulator"
+            onClick={handleStartFreeFlight}
+            title="Launch GTAiroplane 6 free-roam flight simulator in fullscreen with gyroscope"
             className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl bg-gradient-to-r from-cyan-500 to-emerald-400 hover:brightness-110 text-slate-950 border border-cyan-100/70 shadow-lg text-xs font-extrabold tracking-tight cursor-pointer"
           >
             <Plane className="w-3.5 h-3.5" />
@@ -1535,6 +1591,10 @@ export default function App() {
           onToggleFullscreen={handleToggleFullscreen}
           onExitFlight={() => {
             setSelectedGeoInfo(null);
+            setTheaterFullscreen(false);
+            if (document.fullscreenElement && document.exitFullscreen) {
+              void document.exitFullscreen().catch(() => {});
+            }
             engineRef.current?.stopFreeFlight();
           }}
           onTogglePause={() => {
@@ -1557,6 +1617,7 @@ export default function App() {
           onSetSpeedScale={(mult) => engineRef.current?.setFreeFlightSpeedScale(mult)}
           onSetGeoOptions={(opts) => engineRef.current?.setFreeFlightGeoOptions(opts)}
           onSetInput={(input) => engineRef.current?.setFreeFlightInput(input)}
+          onResetLook={() => engineRef.current?.resetFreeFlightLook()}
           onResetProgress={() => engineRef.current?.resetFreeFlightProgress()}
         />
       )}
@@ -1569,6 +1630,27 @@ export default function App() {
           onFlyHere={(lat, lon) => {
             setSelectedGeoInfo(null);
             engineRef.current?.flyOverGeoPoint(lat, lon);
+          }}
+          onOpenVisionDome={(station) => {
+            engineRef.current?.activateVisionDomeStation(
+              station,
+              station === 'puntaArenas' ? { phase: 'sunrise' } : { datePreset: 'dec14' }
+            );
+          }}
+        />
+      )}
+
+      {/* Historical / Antique City & Country Name Etymology Card */}
+      {selectedHistoryName && !snap.race.active && (
+        <HistoryNameCard
+          entry={selectedHistoryName}
+          onClose={() => setSelectedHistoryName(null)}
+          onSelectEntry={(entry) => {
+            setSelectedHistoryName(entry);
+            engineRef.current?.focusHistoryName(entry);
+          }}
+          onFlyHere={(entry) => {
+            engineRef.current?.focusHistoryName(entry);
           }}
         />
       )}

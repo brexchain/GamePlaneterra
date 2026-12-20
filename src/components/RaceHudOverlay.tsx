@@ -23,6 +23,7 @@ import {
   Plane,
   Play,
   RotateCcw,
+  Smartphone,
   Sun,
   Trophy,
   Volume2,
@@ -33,6 +34,7 @@ import {
 } from 'lucide-react';
 import { buildRaceTrackSpec, RACE_TRACK_METAS } from '../data/raceTracks';
 import { DISK_RAD, haversineKm, lonLatToPlaneXY, RAD_DEG } from '../engine/astronomy';
+import { useMobileFlightGyro } from '../hooks/useMobileFlightGyro';
 import {
   RaceCameraMode,
   RaceDifficulty,
@@ -570,14 +572,36 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
   const [bottomClosed, setBottomClosed] = useState(false);
   const lastFactTitleRef = useRef<string | null>(null);
 
-  // Track touch/virtual driving inputs
+  // Track touch/virtual driving inputs + mobile gyroscope steering
   const touchStateRef = useRef({ left: false, right: false, gas: false, boost: false });
+  const gyroInputRef = useRef({ steer: 0, pitch: 0 });
+  const onVirtualControlsRef = useRef(onVirtualControls);
+  onVirtualControlsRef.current = onVirtualControls;
+
   const pushControls = () => {
     const s = touchStateRef.current;
-    const steer = (s.right ? 1 : 0) - (s.left ? 1 : 0);
-    const throttle = s.gas ? 1 : 0;
-    onVirtualControls(steer, throttle, s.boost);
+    const g = gyroInputRef.current;
+    const btnSteer = (s.right ? 1 : 0) - (s.left ? 1 : 0);
+    const steer = Math.max(-1, Math.min(1, btnSteer + g.steer));
+    const throttle = s.gas
+      ? 1
+      : g.pitch > 0.22
+        ? 1
+        : g.pitch < -0.28
+          ? -0.5
+          : 0;
+    onVirtualControlsRef.current(steer, throttle, s.boost);
   };
+
+  const gyro = useMobileFlightGyro({
+    active: race.active && race.phase !== 'finished',
+    paused: race.paused,
+    defaultEnabled: true,
+    onGyroInput: ({ steer, pitch }) => {
+      gyroInputRef.current = { steer, pitch };
+      pushControls();
+    },
+  });
 
   useEffect(() => {
     if (!race.active) {
@@ -594,6 +618,7 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
       setBottomClosed(false);
       lastFactTitleRef.current = null;
       touchStateRef.current = { left: false, right: false, gas: false, boost: false };
+      gyroInputRef.current = { steer: 0, pitch: 0 };
       onVirtualControls(0, 0, false);
       return;
     }
@@ -905,6 +930,27 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
               <Compass className="w-3.5 h-3.5 text-cyan-300" />
             </button>
 
+            {gyro.supported && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  void gyro.toggleGyro();
+                  blurAfterClick(e);
+                }}
+                aria-pressed={gyro.enabled}
+                aria-label={gyro.enabled ? 'Disable gyroscope tilt steering' : 'Enable gyroscope tilt steering'}
+                title={gyro.enabled ? 'Gyro Steering ON (tilt left/right to steer)' : 'Steer race by tilting phone'}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10.5px] font-bold cursor-pointer ${
+                  gyro.enabled
+                    ? 'bg-emerald-400 hover:bg-emerald-300 border-emerald-200 text-slate-950'
+                    : 'bg-slate-800 hover:bg-slate-700 border-cyan-400/45 text-cyan-200'
+                }`}
+              >
+                <Smartphone className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Gyro</span>
+              </button>
+            )}
+
             <button
               type="button"
               title={race.muted ? 'Unmute Race Audio' : 'Mute Race Audio'}
@@ -1023,6 +1069,7 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
               title="Exit Race Mode"
               aria-label="Exit Race Mode"
               onClick={(e) => {
+                gyro.disable();
                 onStopRace();
                 blurAfterClick(e);
               }}
@@ -1626,6 +1673,52 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
           </div>
         )}
       </div>
+
+      {/* Live Race Gyro Status & Recenter Pill */}
+      {(gyro.enabled || gyro.statusNote) && !hudMinimized && race.phase !== 'finished' && (
+        <div
+          className="pointer-events-auto fixed top-[64px] sm:top-[58px] right-2 sm:right-3 z-30 flex flex-col items-end gap-1"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          {gyro.enabled && (
+            <div className="flex items-center gap-1.5 bg-[#071124]/92 border border-emerald-400/55 rounded-xl px-2 py-1 shadow-lg">
+              <div
+                className="relative w-5 h-5 rounded-full border border-emerald-400/60 bg-slate-950/90 flex items-center justify-center overflow-hidden shrink-0"
+                title="Live tilt steering indicator"
+              >
+                <div className="w-3.5 h-px bg-slate-600/70" />
+                <div
+                  className="w-1.5 h-1.5 rounded-full bg-emerald-300 shadow-[0_0_5px_#34d399]"
+                  style={{
+                    transform: `translate(${(gyro.steer * 6.5).toFixed(1)}px, ${(-gyro.pitch * 6.5).toFixed(1)}px)`,
+                  }}
+                />
+              </div>
+              <div className="text-[9.5px] leading-tight">
+                <div className="font-bold text-emerald-300 flex items-center gap-1">
+                  <span>GYRO</span>
+                  <span className="font-mono-tabular text-slate-300">{Math.round(gyro.bankDeg)}°</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={gyro.recenter}
+                title="Set current phone tilt as neutral"
+                aria-label="Recenter race gyroscope level"
+                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-cyan-400/50 text-[9px] font-bold text-cyan-200 cursor-pointer"
+              >
+                <RotateCcw className="w-2.5 h-2.5" />
+                <span>Zero</span>
+              </button>
+            </div>
+          )}
+          {gyro.statusNote && (
+            <div className="bg-amber-950/95 border border-amber-400/60 text-amber-100 rounded-lg px-2 py-0.5 text-[9.5px] font-medium shadow-lg max-w-[220px]">
+              {gyro.statusNote}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Bottom Race Progress Track + Touch / Mouse Driving Controls */}
       {!hudMinimized && !bottomClosed && (

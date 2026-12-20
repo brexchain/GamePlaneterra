@@ -77,6 +77,9 @@ export interface FreeFlightSystem {
   setInput: (input: Partial<FreeFlightInputState>) => void;
   launchNearQuest: (questId: string) => void;
   launchNearPoint: (lat: number, lon: number) => void;
+  addLookOffset: (dYaw: number, dPitch: number) => void;
+  adjustZoom: (factor: number) => void;
+  resetLook: () => void;
   clearLastDiscovery: () => void;
   resetProgress: () => void;
   getProgress: () => FreeFlightProgress;
@@ -165,6 +168,9 @@ export function createFreeFlightSystem(onNotify?: () => void): FreeFlightSystem 
   let showRivers = true;
   let showCityBars = true;
   let showGeoLabels = true;
+  let lookYaw = 0;
+  let lookPitch = 0;
+  let zoomFactor = 1;
 
   const input: FreeFlightInputState = {
     steer: 0,
@@ -325,6 +331,9 @@ export function createFreeFlightSystem(onNotify?: () => void): FreeFlightSystem 
       throttle = spec.hoverCapable ? 0.55 : 0.65;
       bankDeg = 0;
       pitchDeg = 0;
+      lookYaw = 0;
+      lookPitch = 0;
+      zoomFactor = 1;
       const startLat = opts?.lat ?? curLat;
       const startLon = opts?.lon ?? curLon;
       sceneY = altToSceneY(altM, groundAltM, 0.004);
@@ -421,10 +430,23 @@ export function createFreeFlightSystem(onNotify?: () => void): FreeFlightSystem 
       onNotify?.();
     },
     cycleCameraMode() {
-      const order: FreeFlightCameraMode[] = ['chase', 'cockpit', 'belly'];
+      const order: FreeFlightCameraMode[] = ['chase', 'cockpit', 'belly', 'overhead'];
       const next = order[(order.indexOf(cameraMode) + 1) % order.length];
       this.setCameraMode(next);
       return next;
+    },
+    addLookOffset(dYaw, dPitch) {
+      lookYaw = THREE.MathUtils.clamp(lookYaw + dYaw, -2.6, 2.6);
+      lookPitch = THREE.MathUtils.clamp(lookPitch + dPitch, -0.65, 1.05);
+    },
+    adjustZoom(factor) {
+      zoomFactor = THREE.MathUtils.clamp(zoomFactor * factor, 0.38, 3.2);
+    },
+    resetLook() {
+      lookYaw = 0;
+      lookPitch = 0;
+      zoomFactor = 1;
+      camSnapNeeded = true;
     },
     setQuest(questId) {
       if (!QUEST_BY_ID[questId]) return;
@@ -730,50 +752,86 @@ export function createFreeFlightSystem(onNotify?: () => void): FreeFlightSystem 
       const hRad = headingDeg * RAD_DEG;
       const fwdX = Math.sin(hRad);
       const fwdZ = -Math.cos(hRad);
+      const rightX = Math.cos(hRad);
+      const rightZ = Math.sin(hRad);
+      const cosY = Math.cos(lookYaw);
+      const sinY = Math.sin(lookYaw);
+      const cosP = Math.cos(lookPitch);
+      const sinP = Math.sin(lookPitch);
+      const lookDirX = fwdX * cosY * cosP + rightX * sinY * cosP;
+      const lookDirZ = fwdZ * cosY * cosP + rightZ * sinY * cosP;
+      const lookDirY = sinP;
 
       if (cameraMode === 'cockpit') {
         aircraftHolder.visible = false;
         const pitchRad = pitchDeg * RAD_DEG;
         outPos.set(posX + fwdX * 4.5, sceneY + 1.8, posZ + fwdZ * 4.5);
         outLook.set(
-          posX + fwdX * 160,
-          sceneY + Math.sin(pitchRad) * 140 - 6,
-          posZ + fwdZ * 160
+          outPos.x + lookDirX * 160,
+          outPos.y + Math.sin(pitchRad) * 140 - lookDirY * 140 - 6,
+          outPos.z + lookDirZ * 160
         );
         outUp.set(0, 1, 0);
-        return { fov: input.boost ? 76 : 66 };
+        const baseFov = input.boost ? 76 : 66;
+        return { fov: THREE.MathUtils.clamp(baseFov * Math.sqrt(zoomFactor), 30, 96) };
       }
 
       if (cameraMode === 'belly') {
         aircraftHolder.visible = false;
         const lookSpan = Math.max(8, sceneY * 0.16);
-        outPos.set(posX, sceneY - 0.5, posZ);
-        outLook.set(posX + fwdX * lookSpan, 0, posZ + fwdZ * lookSpan);
+        const panScale = Math.max(12, sceneY * 0.55);
+        outPos.set(
+          posX + rightX * sinY * panScale * 0.45,
+          Math.max(2.5, sceneY - 0.5 + (zoomFactor - 1) * 18),
+          posZ + rightZ * sinY * panScale * 0.45
+        );
+        outLook.set(
+          posX + fwdX * lookSpan + rightX * sinY * panScale + fwdX * lookPitch * panScale * 0.7,
+          0,
+          posZ + fwdZ * lookSpan + rightZ * sinY * panScale + fwdZ * lookPitch * panScale * 0.7
+        );
         outUp.set(fwdX, 0, fwdZ).normalize();
-        return { fov: 62 };
+        return { fov: THREE.MathUtils.clamp(62 * Math.pow(zoomFactor, 0.45), 28, 92) };
       }
 
-      // Third-person chase camera
+      if (cameraMode === 'overhead') {
+        aircraftHolder.visible = true;
+        const topHeight = Math.max(36, sceneY + 135 * zoomFactor);
+        const panScale = Math.max(18, 65 * zoomFactor);
+        const panX = rightX * sinY * panScale - fwdX * lookPitch * panScale * 0.7;
+        const panZ = rightZ * sinY * panScale - fwdZ * lookPitch * panScale * 0.7;
+        outPos.set(posX - fwdX * 14 * zoomFactor + panX, topHeight, posZ - fwdZ * 14 * zoomFactor + panZ);
+        outLook.set(posX + fwdX * 10 + panX * 0.65, Math.max(0, sceneY - 4), posZ + fwdZ * 10 + panZ * 0.65);
+        outUp.set(fwdX, 0, fwdZ).normalize();
+        return { fov: THREE.MathUtils.clamp(56 * Math.pow(zoomFactor, 0.25), 32, 82) };
+      }
+
+      // Third-person chase camera (supports drag look left/right/up/down & wheel/pinch zoom)
       aircraftHolder.visible = true;
+      const dist = spec.chaseDist * zoomFactor;
+      const heightOffset = spec.chaseHeight * zoomFactor + sinP * Math.max(14, dist * 0.85);
+      const orbitDist = dist * Math.max(0.45, cosP);
+      const backX = fwdX * cosY + rightX * sinY;
+      const backZ = fwdZ * cosY + rightZ * sinY;
       const targetPos = new THREE.Vector3(
-        posX - fwdX * spec.chaseDist,
-        sceneY + spec.chaseHeight,
-        posZ - fwdZ * spec.chaseDist
+        posX - backX * orbitDist,
+        Math.max(2.4, sceneY + heightOffset),
+        posZ - backZ * orbitDist
       );
       const lookAhead = aircraftId === 'shuttle' ? 54 : aircraftId === 'fighter' ? 38 : 24;
       const lookDrop = 1.5 + Math.min(28, sceneY * 0.14);
       const targetLook = new THREE.Vector3(
-        posX + fwdX * lookAhead,
-        Math.max(0, sceneY - lookDrop),
-        posZ + fwdZ * lookAhead
+        posX + lookDirX * lookAhead,
+        Math.max(0, sceneY - lookDrop - sinP * 14),
+        posZ + lookDirZ * lookAhead
       );
       if (camSnapNeeded) {
         camPosSmoothed.copy(targetPos);
         camLookSmoothed.copy(targetLook);
         camSnapNeeded = false;
       } else {
-        camPosSmoothed.lerp(targetPos, 0.14);
-        camLookSmoothed.lerp(targetLook, 0.18);
+        camPosSmoothed.lerp(targetPos, 0.18);
+        camLookSmoothed.lerp(targetLook, 0.22);
       }
       outPos.copy(camPosSmoothed);
       outLook.copy(camLookSmoothed);

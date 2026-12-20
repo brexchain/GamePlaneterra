@@ -56,6 +56,8 @@ import {
 import { createFreeFlightSystem, FreeFlightSystem } from './freeFlightSystem';
 import { createGeoOverlay3D, GeoOverlay3D } from './geoOverlay3D';
 import { createTimeZonesOverlay, TimeZonesOverlay } from './timeZonesOverlay';
+import { createHistoryNamesOverlay, HistoryNamesOverlay } from './historyNamesOverlay';
+import { HistoricalNameEntry } from '../data/historicalNames';
 import { fetchNasaLidarTileScan } from './nasaLidarScan';
 import { LOCAL_STAGE_SPAN, LocalGroundStage } from './localStage';
 import {
@@ -546,14 +548,12 @@ function createGlowTexture(rgbaStr: string): THREE.CanvasTexture {
   return t;
 }
 
-function detectSoftwareGl(): boolean {
+function detectSoftwareGlFromContext(gl: WebGLRenderingContext | WebGL2RenderingContext | null): boolean {
   try {
-    const gl = document.createElement('canvas').getContext('webgl2');
     if (!gl) return true;
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
     const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
     const gpu = String(gl.getParameter(param));
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
     return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
   } catch {
     return false;
@@ -786,8 +786,10 @@ export class EarthEngine {
   private freeFlightSystem: FreeFlightSystem;
   private geoOverlay3D: GeoOverlay3D | null = null;
   private timeZonesOverlay: TimeZonesOverlay;
+  private historyNamesOverlay: HistoryNamesOverlay;
   private minimapHasDem = false;
   private onSelectGeoInfo: ((info: GeoInfoCardData) => void) | null = null;
+  private onSelectHistoryName: ((entry: HistoricalNameEntry) => void) | null = null;
   private virtualFlightSteer = 0;
   private virtualFlightPitch = 0;
   private virtualFlightThrottleDelta = 0;
@@ -1037,6 +1039,7 @@ export class EarthEngine {
     weatherClouds: false,
     disasters: false,
     historyMap: false,
+    historyNames: false,
     aurora: false,
     legend: true,
     seasonalSnow: false,
@@ -1134,11 +1137,11 @@ export class EarthEngine {
     this.labelLayer = labelLayer;
     this.callbacks = callbacks;
 
-    this.isSoftwareGl = detectSoftwareGl();
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
+      antialias: true,
       powerPreference: 'high-performance',
     });
+    this.isSoftwareGl = detectSoftwareGlFromContext(this.renderer.getContext());
     const maxPr = Math.min(window.innerWidth, window.innerHeight) < 640 ? 1.5 : 2;
     this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, maxPr));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
@@ -1619,6 +1622,11 @@ export class EarthEngine {
 
     this.timeZonesOverlay = createTimeZonesOverlay(this.labelLayer);
     this.disk.add(this.timeZonesOverlay.group);
+
+    this.historyNamesOverlay = createHistoryNamesOverlay(this.labelLayer, (entry) => {
+      this.onSelectHistoryName?.(entry);
+    });
+    this.disk.add(this.historyNamesOverlay.group);
 
     const makeAnaEl = (col: string) => {
       const el = document.createElement('div');
@@ -2611,8 +2619,13 @@ export class EarthEngine {
       const el = document.createElement('div');
       el.className = 'map-label';
       const flagImg = document.createElement('img');
-      flagImg.src = flagBundle.dataUrl;
       flagImg.alt = station.country;
+      const deferredBundle = flagBundle;
+      setTimeout(() => {
+        if (!this.disposed) {
+          flagImg.src = deferredBundle.dataUrl;
+        }
+      }, 200);
       flagImg.style.width = '14px';
       flagImg.style.height = '9px';
       flagImg.style.objectFit = 'cover';
@@ -2786,9 +2799,10 @@ export class EarthEngine {
       const inBow = this.yachtSystem.getStateSnapshot().bowView;
       const inIss = this.issSystem.getSnapshot(this.simT).cockpitView;
       const inRace = this.raceSystem.isActive() && !this.raceSystem.isPaused();
+      const inFreeFlight = this.freeFlightSystem.isActive() && !this.freeFlightSystem.isPaused();
       const inPairFly =
         this.cityPairFlightActive && this.cityPairFlightCamMode !== 'explore';
-      return !(this.eyeView || this.localGroundState.active || inFlight || inBow || inIss || inRace || inPairFly);
+      return !(this.eyeView || this.localGroundState.active || inFlight || inBow || inIss || inRace || inFreeFlight || inPairFly);
     };
 
     const onPointerDown = (e: PointerEvent) => {
@@ -3030,6 +3044,7 @@ export class EarthEngine {
         const inBow = this.yachtSystem.getStateSnapshot().bowView;
         const inIss = this.issSystem.getSnapshot(this.simT).cockpitView;
         const inRace = this.raceSystem.isActive() && !this.raceSystem.isPaused();
+        const inFreeFlight = this.freeFlightSystem.isActive() && !this.freeFlightSystem.isPaused();
         const inPairFly =
           this.cityPairFlightActive && this.cityPairFlightCamMode !== 'explore';
         const firstPerson =
@@ -3039,6 +3054,7 @@ export class EarthEngine {
           inBow ||
           inIss ||
           inRace ||
+          inFreeFlight ||
           inPairFly;
 
         // 2-finger Google Maps gestures: Pinch = Zoom, Vertical Drag = Tilt (phi only, never spins), Twist = Rotate
@@ -3141,6 +3157,8 @@ export class EarthEngine {
               }
             } else if (inRace) {
               this.raceSystem.adjustZoom(Math.exp(zoomDelta * 0.008));
+            } else if (inFreeFlight) {
+              this.freeFlightSystem.adjustZoom(Math.exp(zoomDelta * 0.008));
             } else {
               this.camera.fov = THREE.MathUtils.clamp(this.camera.fov + zoomDelta * 0.14, 28, 86);
               this.camera.updateProjectionMatrix();
@@ -3196,6 +3214,8 @@ export class EarthEngine {
           this.lookPitchVel = dPitch * 14;
         } else if (inRace) {
           this.raceSystem.addLookOffset(dx * touchLookGain, dy * touchLookGain);
+        } else if (inFreeFlight) {
+          this.freeFlightSystem.addLookOffset(dx * touchLookGain, dy * touchLookGain);
         } else if (inPairFly) {
           const dYaw = -dx * touchLookGain;
           const dPitch = dy * touchLookGain;
@@ -3280,6 +3300,8 @@ export class EarthEngine {
         this.issPitch = THREE.MathUtils.clamp(this.issPitch - dy * 0.0035, -1.48, 0.25);
       } else if (this.raceSystem.isActive() && !this.raceSystem.isPaused()) {
         this.raceSystem.addLookOffset(dx * 0.0038, dy * 0.0038);
+      } else if (this.freeFlightSystem.isActive() && !this.freeFlightSystem.isPaused()) {
+        this.freeFlightSystem.addLookOffset(dx * 0.0038, dy * 0.0038);
       } else if (this.cityPairFlightActive && this.cityPairFlightCamMode !== 'explore') {
         this.cityPairFlightLookYaw = THREE.MathUtils.clamp(
           this.cityPairFlightLookYaw - dx * 0.0038,
@@ -3338,6 +3360,8 @@ export class EarthEngine {
       } else if (this.raceSystem.isActive() && !this.raceSystem.isPaused()) {
         this.raceSystem.adjustZoom(Math.exp(e.deltaY * 0.0018));
         this.emitSnapshot();
+      } else if (this.freeFlightSystem.isActive() && !this.freeFlightSystem.isPaused()) {
+        this.freeFlightSystem.adjustZoom(Math.exp(e.deltaY * 0.0018));
       } else if (this.cityPairFlightActive && this.cityPairFlightCamMode === 'chase') {
         this.cityPairFlightCamZoom = THREE.MathUtils.clamp(
           this.cityPairFlightCamZoom * Math.exp(e.deltaY * 0.0016),
@@ -6523,6 +6547,24 @@ export class EarthEngine {
     this.onSelectGeoInfo = cb;
   }
 
+  public setOnSelectHistoryName(cb: ((entry: HistoricalNameEntry) => void) | null) {
+    this.onSelectHistoryName = cb;
+  }
+
+  public focusHistoryName(entry: HistoricalNameEntry) {
+    if (!this.layers.historyNames) {
+      this.layers.historyNames = true;
+      this.historyNamesOverlay.setVisible(true);
+    }
+    this.animateFlipTo(0);
+    this.setObserver(entry.lon, entry.lat, null);
+    if (!this.eyeView) {
+      this.focusCameraOnGeo(entry.lat, entry.lon, entry.kind === 'country' ? 560 : 320);
+    }
+    this.activePresetLabel = `${entry.antiqueName} → ${entry.modernName}`;
+    this.emitSnapshot();
+  }
+
   public flyOverGeoPoint(lat: number, lon: number) {
     if (!this.freeFlightSystem.isActive()) {
       this.startFreeFlight({ lat, lon });
@@ -6549,6 +6591,18 @@ export class EarthEngine {
 
   public clearFreeFlightDiscovery() {
     this.freeFlightSystem.clearLastDiscovery();
+  }
+
+  public addFreeFlightLookOffset(dYaw: number, dPitch: number) {
+    this.freeFlightSystem.addLookOffset(dYaw, dPitch);
+  }
+
+  public adjustFreeFlightZoom(factor: number) {
+    this.freeFlightSystem.adjustZoom(factor);
+  }
+
+  public resetFreeFlightLook() {
+    this.freeFlightSystem.resetLook();
   }
 
   public getFreeFlightProgress() {
@@ -7424,6 +7478,9 @@ export class EarthEngine {
     }
     if (key === 'historyMap') {
       this.syncHistoryOverlay();
+    }
+    if (key === 'historyNames') {
+      this.historyNamesOverlay.setVisible(Boolean(value));
     }
     if (key === 'radialTimeZones' || key === 'actualTimeZones') {
       this.timeZonesOverlay.setVisible(this.layers.radialTimeZones, this.layers.actualTimeZones);
@@ -13225,6 +13282,26 @@ export class EarthEngine {
         a.sLat
       );
 
+      const showHistNames =
+        this.layers.historyNames &&
+        !isMagOnly &&
+        !underside &&
+        !this.localGroundState.active &&
+        !this.freeFlightSystem.isActive() &&
+        !raceActive;
+      this.historyNamesOverlay.setVisible(showHistNames);
+      if (showHistNames) {
+        this.historyNamesOverlay.update(
+          this.gK,
+          this.gY,
+          this.camera,
+          this.disk.matrixWorld,
+          winW,
+          winH,
+          underside
+        );
+      }
+
       const geoOpts = this.geoOverlay3D?.getOptions();
       const geoOverlayVisible = Boolean(this.geoOverlay3D?.group.visible);
       const geoCityLabelsActive = Boolean(
@@ -14496,6 +14573,7 @@ export class EarthEngine {
     this.freeFlightSystem.dispose();
     this.geoOverlay3D?.dispose();
     this.timeZonesOverlay.dispose();
+    this.historyNamesOverlay.dispose();
     for (const kEntry of this.kobayashiPinEntries) {
       kEntry.el.remove();
       kEntry.holder.traverse((obj) => {

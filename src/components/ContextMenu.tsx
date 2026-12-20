@@ -355,6 +355,7 @@ const LABELS_AND_OPTICS_LAYERS: Array<[keyof LayerToggles, string]> = [
   ['antarcticaPins', 'Antarctica Stations (34)'],
   ['visionDome', 'Atmospheric Vision Dome'],
   ['cityLabels', 'City Names (Walk & Map)'],
+  ['historyNames', 'Antique & History Names'],
   ['lidarLabels', 'LiDAR Sites'],
   ['peakLabels', 'Peak Names'],
   ['trenchLabels', 'Trenches'],

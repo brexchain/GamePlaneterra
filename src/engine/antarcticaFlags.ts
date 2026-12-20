@@ -1214,11 +1214,17 @@ export function getCountryFlagBundle(
   ballTex.colorSpace = THREE.SRGBColorSpace;
   ballTex.needsUpdate = true;
 
+  let cachedDataUrl: string | null = null;
   const bundle: CountryFlagBundle = {
     key,
     bannerTex,
     ballTex,
-    dataUrl: bannerCanvas.toDataURL('image/png'),
+    get dataUrl() {
+      if (cachedDataUrl === null) {
+        cachedDataUrl = bannerCanvas.toDataURL('image/png');
+      }
+      return cachedDataUrl;
+    },
   };
   cache.set(key, bundle);
   return bundle;

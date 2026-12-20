@@ -1703,16 +1703,40 @@ export function createMagneticSystem(): MagneticSystem {
     return built;
   };
 
+  const makeEmptyBundle = (): MagneticBundle => {
+    const tex = new THREE.DataTexture(new Float32Array([0, 0, 0, 0]), 1, 1, THREE.RGBAFormat, THREE.FloatType);
+    tex.needsUpdate = true;
+    const auxTex = new THREE.DataTexture(new Float32Array([0, 0, 0, 0]), 1, 1, THREE.RGBAFormat, THREE.FloatType);
+    auxTex.needsUpdate = true;
+    const dotGeo = new THREE.BufferGeometry();
+    dotGeo.setAttribute('position', new THREE.Float32BufferAttribute([], 3));
+    const lineGeo = new THREE.BufferGeometry();
+    lineGeo.setAttribute('position', new THREE.Float32BufferAttribute([], 3));
+    return { dotGeo, lineGeo, tex, auxTex };
+  };
+
   let currentPreset: MagneticPresetId = 'twoRing';
   let currentFlowMode: MagneticFlowMode = 'dc';
-  const initGlobalBundle = getBundleForPreset('twoRing');
-  const globalDotMaterial = makeDotMaterial(initGlobalBundle.tex, initGlobalBundle.auxTex);
-  const fieldDots = new THREE.Points(initGlobalBundle.dotGeo, globalDotMaterial);
+  let globalBundleReady = false;
+  const placeholderGlobalBundle = makeEmptyBundle();
+  const globalDotMaterial = makeDotMaterial(placeholderGlobalBundle.tex, placeholderGlobalBundle.auxTex);
+  const fieldDots = new THREE.Points(placeholderGlobalBundle.dotGeo, globalDotMaterial);
   fieldDots.frustumCulled = false;
+  fieldDots.visible = false;
 
-  const fieldLines = new THREE.Mesh(initGlobalBundle.lineGeo, lineMaterial);
+  const fieldLines = new THREE.Mesh(placeholderGlobalBundle.lineGeo, lineMaterial);
   fieldLines.frustumCulled = false;
   fieldLines.visible = false;
+
+  const ensureGlobalBundle = () => {
+    if (globalBundleReady) return;
+    globalBundleReady = true;
+    const bundle = getBundleForPreset(currentPreset);
+    fieldDots.geometry = bundle.dotGeo;
+    fieldLines.geometry = bundle.lineGeo;
+    globalDotMaterial.uniforms.uCurveTex.value = bundle.tex;
+    globalDotMaterial.uniforms.uAuxTex.value = bundle.auxTex;
+  };
 
   const syncRingVisibility = (preset: MagneticPresetId) => {
     (Object.keys(ringSubGroups) as MagneticPresetId[]).forEach((k) => {
@@ -1781,6 +1805,7 @@ export function createMagneticSystem(): MagneticSystem {
 
   let currentCernMode: CernMagneticMode = 'oneRing';
   let currentCernTwist = true;
+  let cernBundleReady = false;
 
   const getCernBundle = (m: CernMagneticMode, twist: boolean): MagneticBundle => {
     const key = m === 'oneRing' ? `${m}_${twist ? 'twist' : 'pure'}` : m;
@@ -1791,15 +1816,25 @@ export function createMagneticSystem(): MagneticSystem {
     return built;
   };
 
-  const initCernBundle = getCernBundle(currentCernMode, currentCernTwist);
-  const cernDotMaterial = makeDotMaterial(initCernBundle.tex, initCernBundle.auxTex);
-  const cernFieldDots = new THREE.Points(initCernBundle.dotGeo, cernDotMaterial);
+  const placeholderCernBundle = makeEmptyBundle();
+  const cernDotMaterial = makeDotMaterial(placeholderCernBundle.tex, placeholderCernBundle.auxTex);
+  const cernFieldDots = new THREE.Points(placeholderCernBundle.dotGeo, cernDotMaterial);
   cernFieldDots.frustumCulled = false;
 
-  const cernFieldLines = new THREE.Mesh(initCernBundle.lineGeo, lineMaterial);
+  const cernFieldLines = new THREE.Mesh(placeholderCernBundle.lineGeo, lineMaterial);
   cernFieldLines.frustumCulled = false;
   cernFieldLines.visible = false;
   cernGroup.add(cernFieldDots, cernFieldLines);
+
+  const ensureCernBundle = () => {
+    if (cernBundleReady) return;
+    cernBundleReady = true;
+    const bundle = getCernBundle(currentCernMode, currentCernTwist);
+    cernFieldDots.geometry = bundle.dotGeo;
+    cernFieldLines.geometry = bundle.lineGeo;
+    cernDotMaterial.uniforms.uCurveTex.value = bundle.tex;
+    cernDotMaterial.uniforms.uAuxTex.value = bundle.auxTex;
+  };
 
   const syncCernRings = (m: CernMagneticMode, twist: boolean) => {
     (Object.keys(cernRingSubGroups) as CernMagneticMode[]).forEach((k) => {
@@ -1816,22 +1851,33 @@ export function createMagneticSystem(): MagneticSystem {
     cernGroup,
     uniforms,
     setDotsVisible: (visible: boolean) => {
+      if (visible) {
+        ensureGlobalBundle();
+        if (cernGroup.visible) ensureCernBundle();
+      }
       fieldDots.visible = visible;
       cernFieldDots.visible = visible;
     },
     setLinesVisible: (visible: boolean) => {
+      if (visible) {
+        ensureGlobalBundle();
+        if (cernGroup.visible) ensureCernBundle();
+      }
       fieldLines.visible = visible;
       cernFieldLines.visible = visible;
     },
     setPreset: (preset: MagneticPresetId) => {
       if (preset === currentPreset) return;
       currentPreset = preset;
-      const bundle = getBundleForPreset(preset);
-      fieldDots.geometry = bundle.dotGeo;
-      fieldLines.geometry = bundle.lineGeo;
-      globalDotMaterial.uniforms.uCurveTex.value = bundle.tex;
-      globalDotMaterial.uniforms.uAuxTex.value = bundle.auxTex;
       syncRingVisibility(preset);
+      if (globalBundleReady || fieldDots.visible || fieldLines.visible) {
+        globalBundleReady = true;
+        const bundle = getBundleForPreset(preset);
+        fieldDots.geometry = bundle.dotGeo;
+        fieldLines.geometry = bundle.lineGeo;
+        globalDotMaterial.uniforms.uCurveTex.value = bundle.tex;
+        globalDotMaterial.uniforms.uAuxTex.value = bundle.auxTex;
+      }
     },
     getPreset: () => currentPreset,
     setFlowMode: (mode: MagneticFlowMode) => {
@@ -1848,23 +1894,28 @@ export function createMagneticSystem(): MagneticSystem {
     },
     getLineWidth: () => uniforms.uLineWidth.value,
     setCernActive: (active: boolean) => {
+      if (active) ensureCernBundle();
       cernGroup.visible = active;
     },
     setCernMode: (m: CernMagneticMode) => {
       if (m === currentCernMode) return;
       currentCernMode = m;
-      const bundle = getCernBundle(m, currentCernTwist);
-      cernFieldDots.geometry = bundle.dotGeo;
-      cernFieldLines.geometry = bundle.lineGeo;
-      cernDotMaterial.uniforms.uCurveTex.value = bundle.tex;
-      cernDotMaterial.uniforms.uAuxTex.value = bundle.auxTex;
       syncCernRings(m, currentCernTwist);
+      if (cernBundleReady || cernGroup.visible) {
+        cernBundleReady = true;
+        const bundle = getCernBundle(m, currentCernTwist);
+        cernFieldDots.geometry = bundle.dotGeo;
+        cernFieldLines.geometry = bundle.lineGeo;
+        cernDotMaterial.uniforms.uCurveTex.value = bundle.tex;
+        cernDotMaterial.uniforms.uAuxTex.value = bundle.auxTex;
+      }
     },
     getCernMode: () => currentCernMode,
     setCernVortexTwist: (enabled: boolean) => {
       if (enabled === currentCernTwist) return;
       currentCernTwist = enabled;
-      if (currentCernMode === 'oneRing') {
+      if (currentCernMode === 'oneRing' && (cernBundleReady || cernGroup.visible)) {
+        cernBundleReady = true;
         const bundle = getCernBundle('oneRing', enabled);
         cernFieldDots.geometry = bundle.dotGeo;
         cernFieldLines.geometry = bundle.lineGeo;
@@ -1876,6 +1927,12 @@ export function createMagneticSystem(): MagneticSystem {
     getCernVortexTwist: () => currentCernTwist,
     getCernNullDistanceKm: () => CERN_NULL_DIST_KM,
     dispose: () => {
+      for (const b of [placeholderGlobalBundle, placeholderCernBundle]) {
+        b.dotGeo.dispose();
+        b.lineGeo.dispose();
+        b.tex.dispose();
+        b.auxTex.dispose();
+      }
       (Object.values(cachedBundles) as MagneticBundle[]).forEach((b) => {
         b.dotGeo.dispose();
         b.lineGeo.dispose();

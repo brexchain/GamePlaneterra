@@ -555,13 +555,47 @@ export function buildLunarSurfaceCanvas(w = 1024, h = 512): HTMLCanvasElement {
 
 let cachedMoonTexCanvas: HTMLCanvasElement | null = null;
 let cachedMoonTex: THREE.CanvasTexture | null = null;
+let cachedMoonTexFullReady = false;
+let cachedMoonTexScheduled = false;
+
+function buildPlaceholderLunarCanvas(): HTMLCanvasElement {
+  const cv = document.createElement('canvas');
+  cv.width = 64;
+  cv.height = 32;
+  const ctx = cv.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#c8bfaa';
+    ctx.fillRect(0, 0, 64, 32);
+    // Soft maria silhouette so the Moon already looks natural before the detailed map arrives
+    ctx.fillStyle = 'rgba(110,104,96,0.42)';
+    ctx.beginPath();
+    ctx.ellipse(12, 14, 7, 6, -0.2, 0, Math.PI * 2);
+    ctx.ellipse(22, 11, 5, 4, 0.1, 0, Math.PI * 2);
+    ctx.ellipse(26, 17, 4, 3.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  return cv;
+}
+
+function upgradeLunarSurfaceCanvasSync(): HTMLCanvasElement {
+  if (!cachedMoonTexFullReady) {
+    cachedMoonTexCanvas = buildLunarSurfaceCanvas(512, 256);
+    cachedMoonTexFullReady = true;
+    cachedDiscBitmap = null;
+    if (cachedMoonTex) {
+      cachedMoonTex.image = cachedMoonTexCanvas;
+      cachedMoonTex.needsUpdate = true;
+    }
+  }
+  return cachedMoonTexCanvas!;
+}
 
 export function getLunarSurfaceTexture(): {
   canvas: HTMLCanvasElement;
   texture: THREE.CanvasTexture;
 } {
   if (!cachedMoonTexCanvas) {
-    cachedMoonTexCanvas = buildLunarSurfaceCanvas(1024, 512);
+    cachedMoonTexCanvas = buildPlaceholderLunarCanvas();
   }
   if (!cachedMoonTex) {
     cachedMoonTex = new THREE.CanvasTexture(cachedMoonTexCanvas);
@@ -570,16 +604,22 @@ export function getLunarSurfaceTexture(): {
     cachedMoonTex.colorSpace = THREE.SRGBColorSpace;
     cachedMoonTex.needsUpdate = true;
   }
+  if (!cachedMoonTexFullReady && !cachedMoonTexScheduled) {
+    cachedMoonTexScheduled = true;
+    setTimeout(() => {
+      upgradeLunarSurfaceCanvasSync();
+    }, 120);
+  }
   return { canvas: cachedMoonTexCanvas, texture: cachedMoonTex };
 }
 
 let cachedDiscBitmap: HTMLCanvasElement | null = null;
 
 function getOrthographicLunarDiscCanvas(size = 240): HTMLCanvasElement {
+  const equirect = upgradeLunarSurfaceCanvasSync();
   if (cachedDiscBitmap && cachedDiscBitmap.width === size) {
     return cachedDiscBitmap;
   }
-  const { canvas: equirect } = getLunarSurfaceTexture();
   const eqCtx = equirect.getContext('2d');
   const out = document.createElement('canvas');
   out.width = size;

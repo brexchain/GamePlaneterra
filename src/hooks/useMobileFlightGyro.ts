@@ -21,7 +21,26 @@ export interface MobileFlightGyroState {
 interface UseMobileFlightGyroOptions {
   active: boolean;
   paused: boolean;
+  defaultEnabled?: boolean;
   onGyroInput: (input: { steer: number; pitch: number }) => void;
+}
+
+export async function requestFlightGyroPermission(): Promise<'granted' | 'denied' | 'unsupported'> {
+  if (typeof window === 'undefined' || !('DeviceOrientationEvent' in window)) {
+    return 'unsupported';
+  }
+  const DevOrient = window.DeviceOrientationEvent as unknown as {
+    requestPermission?: () => Promise<'granted' | 'denied'>;
+  };
+  if (typeof DevOrient?.requestPermission === 'function') {
+    try {
+      const res = (await DevOrient.requestPermission()) as string;
+      return res === 'denied' ? 'denied' : 'granted';
+    } catch {
+      return 'denied';
+    }
+  }
+  return 'granted';
 }
 
 // Pre-allocated math objects to avoid GC churn on 60Hz sensor events
@@ -76,12 +95,15 @@ function mapTiltToAxis(deg: number, deadzoneDeg: number, maxDeg: number): number
 export function useMobileFlightGyro({
   active,
   paused,
+  defaultEnabled = false,
   onGyroInput,
 }: UseMobileFlightGyroOptions): MobileFlightGyroState {
   const hasDeviceOrientation =
     typeof window !== 'undefined' && 'DeviceOrientationEvent' in window;
 
-  const [enabled, setEnabled] = useState(false);
+  const [enabled, setEnabled] = useState(() => Boolean(defaultEnabled && active && hasDeviceOrientation));
+  const autoStartAppliedRef = useRef(false);
+  const manualToggleRef = useRef(false);
   const [permission, setPermission] = useState<GyroPermissionState>(
     hasDeviceOrientation ? 'idle' : 'unsupported'
   );
@@ -149,8 +171,8 @@ export function useMobileFlightGyro({
     };
     if (typeof DevOrient?.requestPermission === 'function') {
       try {
-        const res = await DevOrient.requestPermission();
-        if (res !== 'granted') {
+        const res = (await DevOrient.requestPermission()) as string;
+        if (res === 'denied') {
           setPermission('denied');
           setStatusNote('Allow Motion & Orientation access to steer by tilt');
           return;
@@ -162,6 +184,7 @@ export function useMobileFlightGyro({
       }
     }
 
+    manualToggleRef.current = true;
     setPermission('granted');
     neutralRef.current = null;
     gotSampleRef.current = false;
@@ -169,12 +192,48 @@ export function useMobileFlightGyro({
     setEnabled(true);
   }, [disable, enabled, hasDeviceOrientation]);
 
-  // Turn off & zero when exiting GTAiroplane 6
+  // Auto-enable gyroscope when entering GTAiroplane 6 if requested
   useEffect(() => {
-    if (!active && enabled) {
-      disable();
+    if (!active) {
+      autoStartAppliedRef.current = false;
+      manualToggleRef.current = false;
+      if (enabled) {
+        disable();
+      }
+      return;
     }
-  }, [active, disable, enabled]);
+    if (defaultEnabled && hasDeviceOrientation && !autoStartAppliedRef.current) {
+      autoStartAppliedRef.current = true;
+      const DevOrient = window.DeviceOrientationEvent as unknown as {
+        requestPermission?: () => Promise<'granted' | 'denied'>;
+      };
+      if (typeof DevOrient?.requestPermission === 'function') {
+        void DevOrient.requestPermission()
+          .then((res) => {
+            if ((res as string) !== 'denied') {
+              setPermission('granted');
+              neutralRef.current = null;
+              gotSampleRef.current = false;
+              setOrientationMode(getViewportOrientationMode());
+              setEnabled(true);
+            } else {
+              setPermission('denied');
+              setStatusNote('Allow Motion & Orientation access to steer by tilt');
+            }
+          })
+          .catch(() => {
+            // Permission may require direct tap inside Gyro button on iOS Safari
+            setStatusNote('Tap Gyro button to enable phone tilt steering');
+          });
+      } else {
+        setPermission('granted');
+        neutralRef.current = null;
+        gotSampleRef.current = false;
+        setOrientationMode(getViewportOrientationMode());
+        setEnabled(true);
+      }
+    }
+  }, [active, defaultEnabled, disable, enabled, hasDeviceOrientation]);
 
   // Zero steering while paused, and re-capture comfortable grip when unpaused
   useEffect(() => {
@@ -190,8 +249,9 @@ export function useMobileFlightGyro({
   useEffect(() => {
     if (!enabled || !active || typeof window === 'undefined') return;
 
+    const isCoarsePointer = Boolean(window.matchMedia?.('(pointer: coarse)').matches);
     const noSensorTimeout = window.setTimeout(() => {
-      if (!gotSampleRef.current) {
+      if (!gotSampleRef.current && (isCoarsePointer || manualToggleRef.current)) {
         setStatusNote('No gyroscope signal yet — tilt phone or check sensor permissions');
       }
     }, 1100);

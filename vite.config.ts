@@ -129,6 +129,8 @@ export default defineConfig(() => {
       },
     },
     server: {
+      // Allow proxied preview hostnames without triggering Vite host-check 403 responses.
+      allowedHosts: true as const,
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',

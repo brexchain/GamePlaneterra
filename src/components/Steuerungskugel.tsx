@@ -1512,7 +1512,7 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
   if (panelView === 'collapsed') {
     return (
       <div
-        className={`pointer-events-none fixed ${centerBottomClass} left-1/2 -translate-x-1/2 z-30 flex justify-center`}
+        className={`pr-safe pointer-events-none fixed ${centerBottomClass} right-2 sm:right-3 z-30 flex justify-end`}
       >
         <aside
           ref={setPanelRef}
@@ -1568,7 +1568,7 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
   if (panelView === 'circle') {
     return (
       <div
-        className={`pointer-events-none fixed ${centerBottomClass} left-1/2 -translate-x-1/2 z-30 flex justify-center`}
+        className={`pr-safe pointer-events-none fixed ${centerBottomClass} right-2 sm:right-3 z-30 flex justify-end`}
       >
         <aside
           ref={setPanelRef}
@@ -1647,7 +1647,7 @@ export const Steuerungskugel: React.FC<SteuerungskugelProps> = ({
 
   return (
     <div
-      className={`pointer-events-none fixed ${centerBottomClass} left-1/2 -translate-x-1/2 z-30 flex justify-center`}
+      className={`pr-safe pointer-events-none fixed ${centerBottomClass} right-2 sm:right-3 z-30 flex justify-end`}
     >
       <aside
         ref={setPanelRef}

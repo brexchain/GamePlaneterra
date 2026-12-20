@@ -2016,6 +2016,7 @@ export const ControlDrawer: React.FC<ControlDrawerProps> = ({
                   ['disasters', 'Quakes & Volcanoes'],
                   ['legend', 'Dynamic legend'],
                   ['cityLabels', 'City labels'],
+                  ['historyNames', 'Antique & history names'],
                   ['lidarLabels', 'LiDAR sites'],
                   ['peakLabels', 'Peak labels'],
                   ['trenchLabels', 'Trench labels'],

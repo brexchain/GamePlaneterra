@@ -449,6 +449,7 @@ export interface LayerToggles {
   weatherClouds: boolean;
   disasters: boolean;
   historyMap: boolean;
+  historyNames: boolean;
   aurora: boolean;
   legend: boolean;
   seasonalSnow: boolean;
@@ -767,7 +768,7 @@ export type FreeFlightAircraftId =
   | 'helicopter'
   | 'shuttle';
 
-export type FreeFlightCameraMode = 'chase' | 'cockpit' | 'belly';
+export type FreeFlightCameraMode = 'chase' | 'cockpit' | 'belly' | 'overhead';
 
 export type FreeFlightQuestCategory =
   | 'polar'

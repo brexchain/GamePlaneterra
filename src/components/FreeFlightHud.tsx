@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Award,
   Camera,
@@ -79,6 +79,7 @@ interface FreeFlightHudProps {
     throttleDelta?: number;
     boost?: boolean;
   }) => void;
+  onResetLook?: () => void;
   onResetProgress: () => void;
 }
 
@@ -133,6 +134,7 @@ export const FreeFlightHud: React.FC<FreeFlightHudProps> = ({
   onSetSpeedScale,
   onSetGeoOptions,
   onSetInput,
+  onResetLook,
   onResetProgress,
 }) => {
   const ff = snap.freeFlight;
@@ -143,6 +145,7 @@ export const FreeFlightHud: React.FC<FreeFlightHudProps> = ({
   const gyro = useMobileFlightGyro({
     active: ff.active,
     paused: ff.paused,
+    defaultEnabled: true,
     onGyroInput: ({ steer, pitch }) => onSetInput({ steer, pitch }),
   });
 
@@ -157,6 +160,15 @@ export const FreeFlightHud: React.FC<FreeFlightHudProps> = ({
     const ids = new Set<FreeFlightBadgeId>(ff.lastDiscovery.newlyUnlockedBadges);
     return FREE_FLIGHT_BADGES.filter((b) => ids.has(b.id));
   }, [ff.lastDiscovery]);
+
+  // Brief flash (~1.8s) so badges/discoveries never cover the Plane of Inertia
+  useEffect(() => {
+    if (!ff.lastDiscovery) return;
+    const timer = window.setTimeout(() => {
+      onClearDiscovery();
+    }, 1800);
+    return () => window.clearTimeout(timer);
+  }, [ff.lastDiscovery?.nonce, ff.lastDiscovery, onClearDiscovery]);
 
   const filteredQuests = useMemo(() => {
     if (catFilter === 'all') return FREE_FLIGHT_QUESTS;
@@ -207,6 +219,13 @@ export const FreeFlightHud: React.FC<FreeFlightHudProps> = ({
               BELLY CAM · AGL {aglLabel} · {ff.curLat.toFixed(1)}°, {ff.curLon.toFixed(1)}°
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Subtle Overhead Top-Down Indicator */}
+      {!ff.paused && ff.cameraMode === 'overhead' && (
+        <div className="fixed top-[104px] md:top-[58px] left-1/2 -translate-x-1/2 pointer-events-none px-2.5 py-0.5 rounded-lg bg-slate-950/75 border border-emerald-400/45 text-[10px] font-mono-tabular text-emerald-200 whitespace-nowrap">
+          OVERHEAD VIEW · HDG {String(Math.round(ff.headingDeg)).padStart(3, '0')}° · ALT {altLabel}
         </div>
       )}
 
@@ -367,7 +386,7 @@ export const FreeFlightHud: React.FC<FreeFlightHudProps> = ({
 
       {/* Live Mobile Gyro Status & Recenter Bar (works in Vertical & Horizontal orientation) */}
       {(gyro.enabled || gyro.statusNote) && (
-        <div className="pointer-events-auto fixed top-[96px] md:top-[58px] right-2 z-30 flex flex-col items-end gap-1">
+        <div className="pointer-events-auto fixed top-[134px] md:top-[58px] right-2 z-30 flex flex-col items-end gap-1">
           {gyro.enabled && (
             <div className="flex items-center gap-1.5 bg-[#071124]/92 border border-emerald-400/55 rounded-xl px-2.5 py-1 shadow-lg">
               <div
@@ -516,13 +535,13 @@ export const FreeFlightHud: React.FC<FreeFlightHudProps> = ({
           ))}
         </div>
 
-        {/* Subtle desktop keyboard legend */}
+        {/* Subtle desktop keyboard & camera legend */}
         <div className="hidden lg:block text-[9.5px] font-mono-tabular text-slate-300/80 px-1">
-          A/D Turn · W/S Thr · Q/E Alt · P Pause · Space Boost · C Cam · 1–5 Plane
+          Drag Look · Wheel Zoom · A/D Turn · W/S Thr · Q/E Alt · C Cam · 1–5 Plane
         </div>
       </div>
 
-      {/* Bottom-Center Hot-Swap Fleet + Camera Dock */}
+      {/* Bottom-Center Hot-Swap Fleet + Clearly Labeled Camera View Dock */}
       <div className="flight-dock-bar absolute bottom-2 left-1/2 -translate-x-1/2 hidden md:flex flex-col items-center gap-1.5 pointer-events-auto">
         <div className="flex items-center gap-1 bg-[#070d19]/92 border border-slate-600/60 rounded-xl p-1 shadow-xl">
           {FREE_FLIGHT_AIRCRAFT.map((ac, idx) => {
@@ -545,25 +564,54 @@ export const FreeFlightHud: React.FC<FreeFlightHudProps> = ({
             );
           })}
           <div className="w-px h-5 bg-slate-700 mx-0.5" />
-          {(['chase', 'cockpit', 'belly'] as FreeFlightCameraMode[]).map((mode) => {
+          <span className="px-1 text-[9.5px] font-bold uppercase tracking-wider text-emerald-300/90">
+            View
+          </span>
+          {(['chase', 'cockpit', 'belly', 'overhead'] as FreeFlightCameraMode[]).map((mode) => {
             const active = ff.cameraMode === mode;
-            const label = mode === 'chase' ? 'Chase' : mode === 'cockpit' ? 'Cockpit' : 'Belly';
+            const label =
+              mode === 'chase'
+                ? 'Chase'
+                : mode === 'cockpit'
+                  ? 'Cockpit'
+                  : mode === 'belly'
+                    ? 'Belly'
+                    : 'Overhead';
             return (
               <button
                 key={mode}
                 type="button"
                 onClick={() => onSelectCamera(mode)}
+                aria-pressed={active}
+                title={`Switch to ${label} camera view (C)`}
                 className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer flex items-center gap-1 ${
                   active
                     ? 'bg-emerald-500 text-slate-950 border border-emerald-200'
                     : 'bg-slate-900/70 hover:bg-slate-800 text-slate-300 border border-transparent'
                 }`}
               >
-                {mode === 'belly' ? <Eye className="w-3 h-3" /> : <Camera className="w-3 h-3" />}
+                {mode === 'belly' ? (
+                  <Eye className="w-3 h-3" />
+                ) : mode === 'overhead' ? (
+                  <Globe2 className="w-3 h-3" />
+                ) : (
+                  <Camera className="w-3 h-3" />
+                )}
                 <span>{label}</span>
               </button>
             );
           })}
+          {onResetLook && (
+            <button
+              type="button"
+              onClick={onResetLook}
+              title="Reset camera look & zoom"
+              aria-label="Reset camera look and zoom"
+              className="p-1.5 rounded-lg bg-slate-900/75 hover:bg-slate-800 border border-slate-600/60 text-cyan-300 cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" />
+            </button>
+          )}
           <div className="w-px h-5 bg-slate-700 mx-0.5" />
           <button
             type="button"
@@ -579,62 +627,92 @@ export const FreeFlightHud: React.FC<FreeFlightHudProps> = ({
         </div>
       </div>
 
-      {/* Mobile Compact Fleet + Cam + Quests Strip (just below top bar) */}
-      <div className="md:hidden absolute top-[58px] left-2 right-2 flex items-center gap-1 overflow-x-auto no-scrollbar pointer-events-auto pb-0.5">
-        {FREE_FLIGHT_AIRCRAFT.map((ac) => {
-          const active = ac.id === ff.aircraftId;
-          return (
+      {/* Mobile Always-Visible Camera View Bar + Compact Fleet/Quests Strip */}
+      <div className="md:hidden absolute top-[58px] left-2 right-2 flex flex-col gap-1 pointer-events-auto">
+        <div className="flex items-center gap-1 bg-[#070d19]/92 border border-emerald-500/45 rounded-xl p-1 shadow-lg">
+          <span className="px-1 text-[9px] font-bold uppercase tracking-wider text-emerald-300 shrink-0">
+            View
+          </span>
+          {(['chase', 'cockpit', 'belly', 'overhead'] as FreeFlightCameraMode[]).map((mode) => {
+            const active = ff.cameraMode === mode;
+            const label =
+              mode === 'chase'
+                ? 'Chase'
+                : mode === 'cockpit'
+                  ? 'Cockpit'
+                  : mode === 'belly'
+                    ? 'Belly'
+                    : 'Overhead';
+            return (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => onSelectCamera(mode)}
+                aria-pressed={active}
+                className={`flex-1 px-1.5 py-1 rounded-lg text-[10px] font-bold border cursor-pointer whitespace-nowrap ${
+                  active
+                    ? 'bg-emerald-400 text-slate-950 border-emerald-200'
+                    : 'bg-slate-900/75 text-emerald-100 border-emerald-500/30'
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+          {onResetLook && (
             <button
-              key={ac.id}
               type="button"
-              onClick={() => onSelectAircraft(ac.id)}
-              className={`shrink-0 px-2.5 py-1.5 rounded-lg text-[10px] font-bold border cursor-pointer ${
-                active
-                  ? 'bg-cyan-400 text-slate-950 border-cyan-200'
-                  : 'bg-[#070d19]/90 text-slate-200 border-slate-600/60'
-              }`}
+              onClick={onResetLook}
+              title="Reset camera look & zoom"
+              aria-label="Reset camera look and zoom"
+              className="shrink-0 p-1 rounded-lg bg-slate-900/80 border border-slate-600/60 text-cyan-300 cursor-pointer"
             >
-              {ac.shortLabel}
+              <RotateCcw className="w-3 h-3" />
             </button>
-          );
-        })}
-        {(['chase', 'cockpit', 'belly'] as FreeFlightCameraMode[]).map((mode) => {
-          const active = ff.cameraMode === mode;
-          const label = mode === 'chase' ? 'Chase' : mode === 'cockpit' ? 'Cockpit' : 'Belly';
-          return (
-            <button
-              key={mode}
-              type="button"
-              onClick={() => onSelectCamera(mode)}
-              className={`shrink-0 px-2 py-1.5 rounded-lg text-[10px] font-bold border cursor-pointer ${
-                active
-                  ? 'bg-emerald-400 text-slate-950 border-emerald-200'
-                  : 'bg-[#070d19]/90 text-emerald-200 border-emerald-500/40'
-              }`}
-            >
-              {label}
-            </button>
-          );
-        })}
-        <button
-          type="button"
-          onClick={() => {
-            setDrawerTab('quests');
-            setDrawerOpen(true);
-          }}
-          className="shrink-0 px-2.5 py-1.5 rounded-lg bg-amber-500/25 border border-amber-400/55 text-amber-200 text-[10px] font-bold cursor-pointer"
-        >
-          Quests
-        </button>
+          )}
+        </div>
+        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar pb-0.5">
+          {FREE_FLIGHT_AIRCRAFT.map((ac) => {
+            const active = ac.id === ff.aircraftId;
+            return (
+              <button
+                key={ac.id}
+                type="button"
+                onClick={() => onSelectAircraft(ac.id)}
+                className={`shrink-0 px-2.5 py-1 rounded-lg text-[10px] font-bold border cursor-pointer ${
+                  active
+                    ? 'bg-cyan-400 text-slate-950 border-cyan-200'
+                    : 'bg-[#070d19]/90 text-slate-200 border-slate-600/60'
+                }`}
+              >
+                {ac.shortLabel}
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => {
+              setDrawerTab('quests');
+              setDrawerOpen(true);
+            }}
+            className="shrink-0 px-2.5 py-1 rounded-lg bg-amber-500/25 border border-amber-400/55 text-amber-200 text-[10px] font-bold cursor-pointer"
+          >
+            Quests
+          </button>
+        </div>
       </div>
 
-      {/* Discovery Card Popup (appears when reaching a landmark or unlocking a badge) */}
+      {/* Brief Discovery / Badge Flash Toast (top-right, auto-dismisses after 1.8s) */}
       {ff.lastDiscovery && (discoveryLandmark || unlockedBadgesToast.length > 0) && (
-        <aside className="pointer-events-auto fixed top-24 sm:top-20 right-3 z-40 w-[290px] sm:w-[320px] bg-[#091122]/96 border border-amber-400/65 rounded-2xl shadow-2xl p-3.5 text-slate-100">
+        <aside
+          role="status"
+          aria-live="polite"
+          className="pointer-events-auto fixed top-24 sm:top-16 right-3 z-40 w-[236px] sm:w-[264px] bg-[#091122]/92 border border-amber-400/65 rounded-xl shadow-xl px-3 py-2 text-slate-100"
+        >
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-300">
-                <Sparkles className="w-3.5 h-3.5" />
+                <Sparkles className="w-3 h-3 shrink-0" />
                 <span>
                   {ff.lastDiscovery.isNew
                     ? `Discovery · +${ff.lastDiscovery.xpGained} XP`
@@ -642,72 +720,57 @@ export const FreeFlightHud: React.FC<FreeFlightHudProps> = ({
                 </span>
               </div>
               {discoveryLandmark && ff.lastDiscovery.isNew && (
-                <h3 className="text-sm font-bold text-white mt-0.5 leading-tight">
+                <h3 className="text-xs font-bold text-white mt-0.5 leading-tight truncate">
                   {discoveryLandmark.name}
                 </h3>
-              )}
-              {discoveryLandmark && ff.lastDiscovery.isNew && (
-                <p className="text-[11px] text-cyan-200 mt-0.5">
-                  {discoveryLandmark.region} · {discoveryLandmark.elevationLabel}
-                </p>
               )}
             </div>
             <button
               type="button"
               onClick={onClearDiscovery}
               aria-label="Close discovery card"
-              className="p-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
+              className="p-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer shrink-0"
             >
-              <X className="w-3.5 h-3.5" />
+              <X className="w-3 h-3" />
             </button>
           </div>
 
-          {discoveryLandmark && ff.lastDiscovery.isNew && (
-            <ul className="mt-2.5 space-y-1.5 text-[11px] leading-snug text-slate-200">
-              {discoveryLandmark.facts.map((fact, i) => (
-                <li key={i} className="flex gap-1.5">
-                  <span className="text-amber-300 font-bold">•</span>
-                  <span>{fact}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-
           {unlockedBadgesToast.length > 0 && (
-            <div className="mt-2.5 pt-2.5 border-t border-slate-700/70 space-y-1.5">
+            <div className="mt-1.5 space-y-1">
               {unlockedBadgesToast.map((badge) => (
                 <div
                   key={badge.id}
-                  className="flex items-center gap-2 bg-slate-900/90 border border-amber-400/40 rounded-lg px-2 py-1.5"
+                  className="flex items-center gap-1.5 bg-slate-900/90 border border-amber-400/40 rounded-lg px-2 py-1"
                 >
-                  <span style={{ color: badge.accentHex }}>
-                    {renderBadgeIcon(badge.iconKey, 'w-4 h-4')}
+                  <span style={{ color: badge.accentHex }} className="shrink-0">
+                    {renderBadgeIcon(badge.iconKey, 'w-3.5 h-3.5')}
                   </span>
                   <div className="min-w-0">
-                    <div className="text-[11px] font-bold text-amber-200">{badge.name}</div>
-                    <div className="text-[10px] text-slate-300 truncate">{badge.description}</div>
+                    <div className="text-[10.5px] font-bold text-amber-200 truncate">{badge.name}</div>
                   </div>
                 </div>
               ))}
             </div>
           )}
 
-          <div className="mt-3 flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onAdvanceQuest}
-              className="flex-1 py-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold cursor-pointer"
-            >
-              Next Quest →
-            </button>
-            <button
-              type="button"
-              onClick={onClearDiscovery}
-              className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold cursor-pointer"
-            >
-              Cruise
-            </button>
-          </div>
+          {ff.lastDiscovery.isNew && (
+            <div className="mt-2 flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={onAdvanceQuest}
+                className="flex-1 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-[10.5px] font-bold cursor-pointer"
+              >
+                Next Quest →
+              </button>
+              <button
+                type="button"
+                onClick={onClearDiscovery}
+                className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10.5px] font-semibold cursor-pointer"
+              >
+                OK
+              </button>
+            </div>
+          )}
         </aside>
       )}
 

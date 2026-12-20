@@ -1,3 +1,9 @@
+export interface GeoExternalLink {
+  label: string;
+  url: string;
+  tag?: string;
+}
+
 export interface CityPopulationEntry {
   id: string;
   name: string;
@@ -12,6 +18,9 @@ export interface CityPopulationEntry {
   knownFor: string;
   animals: string;
   funFact: string;
+  alwaysShowLabel?: boolean;
+  mapTag?: string;
+  externalLinks?: ReadonlyArray<GeoExternalLink>;
 }
 
 export interface WorldRiverEntry {
@@ -69,6 +78,7 @@ export interface GeoInfoCardData {
   liveNote?: string;
   wikipediaUrl?: string;
   photoGalleryUrl?: string;
+  externalLinks?: ReadonlyArray<GeoExternalLink>;
 }
 
 export const WORLD_CITY_POPULATIONS: ReadonlyArray<CityPopulationEntry> = [
@@ -584,6 +594,24 @@ export const WORLD_CITY_POPULATIONS: ReadonlyArray<CityPopulationEntry> = [
     knownFor: 'You can stand with one foot in each hemisphere right by Quito!',
     animals: 'Galápagos giant tortoises & blue-footed boobies live offshore in Ecuador',
     funFact: 'Because Quito sits 2,850 m high in the Andes, it has spring-like weather all year despite being on the equator!',
+  },
+  {
+    id: 'punta-arenas', name: 'Punta Arenas', country: 'Chile', flag: '🇨🇱', continent: 'South America', lat: -53.1638, lon: -70.9171, popM: 0.14,
+    alwaysShowLabel: true,
+    mapTag: '✈ Antarctica',
+    favoriteFood: 'Patagonian Lamb Asado, Centolla (King Crab) & Calafate Berry Sour',
+    famousSite: 'Strait of Magellan waterfront & Presidente Carlos Ibáñez Airport (PUQ)',
+    knownFor: 'Main air gateway to Antarctica: ~2h flights to King George Island & ~4.25h blue-ice jets to Union Glacier',
+    animals: 'Magellanic penguins (Magdalena Island), Commerson’s dolphins & humpback whales',
+    funFact: 'Nearly all private flights to Union Glacier, Mount Vinson, and the South Pole depart from Punta Arenas — making it the northern hub for Antarctic deep-field exploration!',
+    externalLinks: [
+      { label: 'ALE · Union Glacier Flights', url: 'https://antarctic-logistics.com/', tag: 'Deep Field' },
+      { label: 'Aerovías DAP (PUQ)', url: 'https://www.dapairline.com/', tag: 'Day & Charter' },
+      { label: 'Antarctica21 Fly-Cruise', url: 'https://www.antarctica21.com/', tag: 'King George Is.' },
+      { label: 'Quark · Fly the Drake', url: 'https://www.quarkexpeditions.com/', tag: 'Expeditions' },
+      { label: 'IAATO Official Guide', url: 'https://iaato.org/', tag: 'Rules & Safety' },
+      { label: 'Punta Arenas · Wiki', url: 'https://en.wikipedia.org/wiki/Punta_Arenas', tag: 'Info' },
+    ],
   },
   {
     id: 'ushuaia', name: 'Ushuaia', country: 'Argentina', flag: '🇦🇷', continent: 'South America', lat: -54.8, lon: -68.3, popM: 0.08,
