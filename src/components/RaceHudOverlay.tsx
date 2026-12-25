@@ -1710,6 +1710,15 @@ export const RaceHudOverlay: React.FC<RaceHudOverlayProps> = ({
                 <RotateCcw className="w-2.5 h-2.5" />
                 <span>Zero</span>
               </button>
+              <button
+                type="button"
+                onClick={gyro.disable}
+                title="Close gyroscope indicator"
+                aria-label="Close race gyroscope indicator"
+                className="p-0.5 rounded-md bg-rose-600/90 hover:bg-rose-500 border border-rose-400 text-white cursor-pointer"
+              >
+                <X className="w-2.5 h-2.5" />
+              </button>
             </div>
           )}
           {gyro.statusNote && (

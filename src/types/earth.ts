@@ -443,6 +443,7 @@ export interface LayerToggles {
   seaDots: boolean;
   seaLines: boolean;
   flightRoutes: boolean;
+  flightRadar: boolean;
   yachtRoutes: boolean;
   subseaCables: boolean;
   issOrbit: boolean;
@@ -722,6 +723,48 @@ export interface EngineSnapshot {
   localGround: LocalGroundSnapshot;
   race: RaceSnapshot;
   freeFlight: FreeFlightSnapshot;
+  flightRadar: FlightRadarSnapshot;
+}
+
+export type FlightRadarMode = 'live' | 'day24';
+
+export interface FlightRadarPlane {
+  id: string;
+  hex: string;
+  callsign: string;
+  reg: string;
+  typeCode: string;
+  desc: string;
+  origin?: string;
+  dest?: string;
+  originLat?: number;
+  originLon?: number;
+  destLat?: number;
+  destLon?: number;
+  progress?: number;
+  lat: number;
+  lon: number;
+  altFt: number;
+  speedKt: number;
+  headingDeg: number;
+  squawk: string;
+  source: 'adsb.lol' | 'adsb.fi' | 'day24';
+  isLive: boolean;
+}
+
+export interface FlightRadarSnapshot {
+  enabled: boolean;
+  mode: FlightRadarMode;
+  sourceLabel: string;
+  loading: boolean;
+  error: string | null;
+  count: number;
+  totalDailyFlights: number;
+  hubsOk: number;
+  hubsTotal: number;
+  updatedAt: number | null;
+  showTrails: boolean;
+  selectedPlane: FlightRadarPlane | null;
 }
 
 export interface CityPairEndpoint {

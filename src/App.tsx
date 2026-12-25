@@ -9,6 +9,7 @@ import { ContextMenu } from './components/ContextMenu';
 import { ControlDrawer } from './components/ControlDrawer';
 import { DisasterDetailCard } from './components/DisasterDetailCard';
 import { FlightCockpitCard } from './components/FlightCockpitCard';
+import { FlightRadarHud } from './components/FlightRadarHud';
 import { FreeFlightHud } from './components/FreeFlightHud';
 import { GeoInfoCard } from './components/GeoInfoCard';
 import { HistoryNameCard } from './components/HistoryNameCard';
@@ -39,8 +40,10 @@ import {
   NPC_MOON_AGL_M,
   NPC_SUN_AGL_M,
   astro,
+  phaseName,
 } from './engine/astronomy';
 import {
+  describeSublunarClock,
   describeSubsolarClock,
   getUserLocalClockSummary,
 } from './engine/solarClock';
@@ -231,6 +234,7 @@ const INITIAL_SNAPSHOT: EngineSnapshot = {
     seaDots: false,
     seaLines: false,
     flightRoutes: false,
+    flightRadar: false,
     yachtRoutes: false,
     weatherClouds: false,
     disasters: false,
@@ -460,6 +464,20 @@ const INITIAL_SNAPSHOT: EngineSnapshot = {
     totalBadges: FREE_FLIGHT_BADGES.length,
     lastDiscovery: null,
   },
+  flightRadar: {
+    enabled: false,
+    mode: 'live',
+    sourceLabel: 'Live ADS-B',
+    loading: false,
+    error: null,
+    count: 0,
+    totalDailyFlights: 1400,
+    hubsOk: 0,
+    hubsTotal: 12,
+    updatedAt: null,
+    showTrails: true,
+    selectedPlane: null,
+  },
 };
 
 const INITIAL_CONTEXT_MENU: ContextMenuState = {
@@ -687,6 +705,9 @@ export default function App() {
     setActiveBottomTab(tab);
     if (tab === 'antarctica') {
       engineRef.current?.focusAntarcticaOverview(true);
+    }
+    if (tab === 'flightRadar' && !snapRef.current.layers.flightRadar) {
+      engineRef.current?.setLayer('flightRadar', true);
     }
     if (tab !== null && isCompactViewport()) {
       setDrawerOpen(false);
@@ -1079,8 +1100,11 @@ export default function App() {
         </div>
       ) : !snap.loaded || snap.loadingText ? (() => {
         const nowMs = Date.now();
-        const aLive = snap.loaded ? { sLat: snap.sunLat, sLon: snap.sunLon } : astro(nowMs);
+        const aLive = astro(nowMs);
         const subsolar = describeSubsolarClock(aLive.sLon, aLive.sLat);
+        const sublunar = describeSublunarClock(aLive.mLon, aLive.mLat);
+        const moonPhase = phaseName(aLive.k, aLive.waxing);
+        const moonIllum = Math.round(aLive.k * 100);
         const localClock = getUserLocalClockSummary(nowMs);
         return (
           <div
@@ -1111,6 +1135,15 @@ export default function App() {
                 </span>{' '}
                 <span className="text-slate-300 font-mono-tabular">
                   ({subsolar.latStr}, {subsolar.lonStr} · {subsolar.utcZoneLabel})
+                </span>
+              </div>
+              <div className="text-indigo-100">
+                Current Moon:{' '}
+                <span className="font-semibold text-indigo-300">
+                  {sublunar.flag} Over {sublunar.placeLabel}
+                </span>{' '}
+                <span className="text-slate-300 font-mono-tabular">
+                  ({sublunar.latStr}, {sublunar.lonStr} · {moonPhase}, {moonIllum}%)
                 </span>
               </div>
               <div className="text-[10.5px] text-sky-200">
@@ -1311,6 +1344,8 @@ export default function App() {
           onSetTimePlayback={(action) => engineRef.current?.setTimePlayback(action)}
           onSetTimeWarpSpeed={(mag, dir) => engineRef.current?.setTimeWarpSpeed(mag, dir)}
           onSetSpeed={(val) => engineRef.current?.setSpeed(val)}
+          onSetNow={() => engineRef.current?.setNow()}
+          onJumpHours={(h) => engineRef.current?.jumpHours(h)}
           onToggleSunClockZones={() => {
             engineRef.current?.setTimeWarpSpeed(1, 1);
             engineRef.current?.setLayer('radialTimeZones', true);
@@ -1509,6 +1544,17 @@ export default function App() {
         onSetActiveDiversion={(id) => engineRef.current?.setActiveDiversion(id)}
         getMinimapCanvas={() => engineRef.current?.getMinimapCanvas() ?? null}
         diversionHistorySignal={diversionHistorySignal}
+        onSetFlightRadarMode={(mode) => engineRef.current?.setFlightRadarMode(mode)}
+        onRefreshFlightRadar={() => engineRef.current?.refreshFlightRadar()}
+        onSetFlightRadarTrails={(show) => engineRef.current?.setFlightRadarTrails(show)}
+        onFocusFlightRadarPlane={(plane) => engineRef.current?.focusFlightRadarPlane(plane)}
+        onClearFlightRadarSelection={() => engineRef.current?.clearFlightRadarSelection()}
+        onFocusFlightRadarHub={(lat, lon, label) =>
+          engineRef.current?.focusFlightRadarHub(lat, lon, label)
+        }
+        getFlightRadarPlanes={(query, limit) =>
+          engineRef.current?.getFlightRadarPlanes(query, limit) ?? []
+        }
       />
       )}
 
@@ -1770,6 +1816,19 @@ export default function App() {
           />
         );
       })()}
+
+      {/* Flight Radar Yellow Planes HUD (Live ADS-B & 24h Day Wave) */}
+      {snap.layers.flightRadar && activeBottomTab !== 'flightRadar' && (
+        <FlightRadarHud
+          radar={snap.flightRadar}
+          onSetMode={(mode) => engineRef.current?.setFlightRadarMode(mode)}
+          onRefresh={() => engineRef.current?.refreshFlightRadar()}
+          onToggleTrails={(show) => engineRef.current?.setFlightRadarTrails(show)}
+          onFocusPlane={(plane) => engineRef.current?.focusFlightRadarPlane(plane)}
+          onClearSelection={() => engineRef.current?.clearFlightRadarSelection()}
+          onClose={() => engineRef.current?.setLayer('flightRadar', false)}
+        />
+      )}
 
       {/* Detailed LiDAR Bare-Earth Scenery & Findings Overlay */}
       {snap.mode === 'lidarXray' && lidarCardOpen && !flightHudOpen && !yachtHudOpen && !weatherPanelOpen && !issHudOpen && (

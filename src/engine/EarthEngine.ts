@@ -31,6 +31,8 @@ import {
   EclipseEntry,
   EngineSnapshot,
   EyeAltitudePreset,
+  FlightRadarMode,
+  FlightRadarPlane,
   FlipAxis,
   FreeFlightAircraftId,
   FreeFlightCameraMode,
@@ -55,6 +57,16 @@ import {
 } from '../types/earth';
 import { createFreeFlightSystem, FreeFlightSystem } from './freeFlightSystem';
 import { createGeoOverlay3D, GeoOverlay3D } from './geoOverlay3D';
+const STARTER_CITY_NAMES = new Set([
+  'Vienna',
+  'Punta Arenas',
+  'São Paulo',
+  'Sao Paulo',
+  'Tokyo',
+  'Mexico City',
+  'Cape Town',
+  'Singapore',
+]);
 import { createTimeZonesOverlay, TimeZonesOverlay } from './timeZonesOverlay';
 import { createHistoryNamesOverlay, HistoryNamesOverlay } from './historyNamesOverlay';
 import { HistoricalNameEntry } from '../data/historicalNames';
@@ -147,6 +159,7 @@ import {
   solveDomeCausticFocus,
 } from './domeRaytracer';
 import { createFlightSystem, createJetMesh, FlightSystem } from './flightRoutes';
+import { createFlightRadarLayer, FlightRadarLayer } from './flightRadarLayer';
 import { buildHistoricalMapTexture } from './historicalMaps';
 import { createIssSystem, IssSystem } from './issOrbit';
 import {
@@ -769,6 +782,7 @@ export class EarthEngine {
   private bathymetryFlow: BathymetryFlowSystem;
   private bathymetryFlowBuilt = false;
   private flightSystem: FlightSystem;
+  private flightRadarLayer: FlightRadarLayer;
   private yachtSystem: YachtSystem;
   private prevFlatOceansBeforeYacht: boolean | null = null;
   private raceSystem: RaceSystem;
@@ -1033,6 +1047,7 @@ export class EarthEngine {
     seaDots: false,
     seaLines: false,
     flightRoutes: false,
+    flightRadar: false,
     yachtRoutes: false,
     subseaCables: false,
     issOrbit: false,
@@ -1943,6 +1958,12 @@ export class EarthEngine {
     // Far-distance commercial flight routes, aircrafts & Cockpit View
     this.flightSystem = createFlightSystem((lon, lat) => this.hAt(lon, lat));
     this.disk.add(this.flightSystem.group);
+
+    // Real-time ADS-B & 24h Day yellow-plane Flight Radar overlay
+    this.flightRadarLayer = createFlightRadarLayer(() => {
+      if (!this.disposed) this.emitSnapshot();
+    });
+    this.disk.add(this.flightRadarLayer.group);
 
     // World-Record Yacht Journeys & Bow View
     this.yachtSystem = createYachtSystem((lon, lat) => this.hAt(lon, lat));
@@ -2936,6 +2957,24 @@ export class EarthEngine {
             this.selectDisaster(dId, false);
             return;
           }
+        }
+      }
+
+      // Check Flight Radar yellow planes when active
+      if (this.layers.flightRadar && !this.rulerActive) {
+        this.ndc.set((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
+        this.raycaster.setFromCamera(this.ndc, this.camera);
+        this.disk.updateMatrixWorld();
+        const camD = this.camera.position.distanceTo(this.controls.target);
+        const hitPlane = this.flightRadarLayer.pickPlaneAtRay(
+          this.raycaster.ray,
+          this.disk.matrixWorld,
+          Math.max(5.0, camD * 0.018)
+        );
+        if (hitPlane) {
+          this.activePresetLabel = `${hitPlane.callsign} · ${hitPlane.altFt.toLocaleString()} ft · ${hitPlane.speedKt} kt`;
+          this.emitSnapshot();
+          return;
         }
       }
 
@@ -7455,6 +7494,9 @@ export class EarthEngine {
         return;
       }
     }
+    if (key === 'flightRadar') {
+      this.flightRadarLayer.setEnabled(Boolean(value));
+    }
     if (key === 'yachtRoutes') {
       this.yachtSystem.setVisible(Boolean(value));
       this.syncYachtFlatOceans(Boolean(value));
@@ -11430,6 +11472,24 @@ export class EarthEngine {
       );
       const flightSnapNow = this.flightSystem.getStateSnapshot((lon, lat) => this.hAt(lon, lat));
 
+      // Step Flight Radar yellow planes (Live ADS-B & 24h Day Sim)
+      if (this.layers.flightRadar && !isMagOnly && !underside) {
+        this.flightRadarLayer.setEnabled(true);
+        const camD = this.camera.position.distanceTo(this.controls.target);
+        this.flightRadarLayer.step(
+          dt,
+          this.simT,
+          (lon, lat) => this.hAt(lon, lat),
+          this.uniforms.uHS.value,
+          this.gK,
+          this.gY,
+          this.gm,
+          camD
+        );
+      } else {
+        this.flightRadarLayer.group.visible = false;
+      }
+
       // Step world-record ocean yacht voyages + animated trimaran/bowsprit ride
       const showYachts = this.layers.yachtRoutes && !isMagOnly && !underside;
       this.yachtSystem.setVisible(showYachts);
@@ -13310,6 +13370,7 @@ export class EarthEngine {
       const geoPeakLabelsActive = Boolean(
         geoOverlayVisible && (geoOpts?.showPeakLabels ?? geoOpts?.showGeoLabels)
       );
+      const starterCitiesOnly = geoOpts?.starterCitiesOnly ?? true;
       for (const it of this.labelItems) {
         const tp = it.entry.type;
         if (isMagOnly && tp !== 'mag') {
@@ -13326,7 +13387,14 @@ export class EarthEngine {
         let vis =
           this._v3.z < 1 && Math.abs(this._v3.x) < 1.05 && Math.abs(this._v3.y) < 1.05;
         if (tp === 'pk') vis = vis && this.layers.peakLabels && !underside && !geoPeakLabelsActive;
-        else if (tp === 'city') vis = vis && this.layers.cityLabels && !underside && !this.eyeView && !geoCityLabelsActive;
+        else if (tp === 'city')
+          vis =
+            vis &&
+            this.layers.cityLabels &&
+            !underside &&
+            !this.eyeView &&
+            !geoCityLabelsActive &&
+            (!starterCitiesOnly || STARTER_CITY_NAMES.has(it.entry.name));
         else if (tp === 'tr')
           vis = vis && this.layers.trenchLabels && (underside || this.gm > 0.5);
         else if (tp === 'lidar')
@@ -13919,7 +13987,8 @@ export class EarthEngine {
           zOrder
         );
       };
-      const showKobaBadges = showKobayashi && !this.eyeView;
+      const npcAtOrBeyondAntarctica = gObsW.lat <= -60;
+      const showKobaBadges = showKobayashi && !this.eyeView && npcAtOrBeyondAntarctica;
       const showKobaDetailAnchors = showKobaBadges && orbitCamDist <= 2450;
       const showKobaHotspotBadge =
         showKobayashi && (this.layers.secondSunCusp || showTfe);
@@ -13954,7 +14023,7 @@ export class EarthEngine {
           kEntry.holder.scale.setScalar(pinScale);
           (kEntry.ring.material as THREE.MeshBasicMaterial).opacity = isSel ? 0.96 : 0.56;
 
-          if (!showKobaBadges || (!isSel && !showPinLabelsByZoom)) {
+          if (!isSel && (!showKobaBadges || !showPinLabelsByZoom)) {
             this.syncLabelDom(kEntry.el, false, 0, 0, 'translate(-50%,-125%)', 1, '');
             continue;
           }
@@ -14525,6 +14594,7 @@ export class EarthEngine {
       localGround: { ...this.localGroundState },
       race: this.raceSystem.getSnapshot(),
       freeFlight: this.freeFlightSystem.getSnapshot(),
+      flightRadar: this.flightRadarLayer.getSnapshot(),
     });
   }
 
@@ -14664,6 +14734,7 @@ export class EarthEngine {
     this.auroraSystem.dispose();
     this.bathymetryFlow.dispose();
     this.flightSystem.dispose();
+    this.flightRadarLayer.dispose();
     this.yachtSystem.dispose();
     this.cableSystem.dispose();
     this.issSystem.dispose();
@@ -14703,5 +14774,57 @@ export class EarthEngine {
     this.controls.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
+  }
+
+  public setFlightRadarMode(mode: FlightRadarMode) {
+    this.flightRadarLayer.setMode(mode);
+    this.emitSnapshot();
+  }
+
+  public refreshFlightRadar() {
+    const [lon, lat] = planeXYToLonLat(
+      (this.obs.u - 0.5) * 2 * DISK_RAD,
+      -(this.obs.v - 0.5) * 2 * DISK_RAD
+    );
+    this.flightRadarLayer.refreshLive(lat, lon);
+    this.emitSnapshot();
+  }
+
+  public setFlightRadarTrails(show: boolean) {
+    this.flightRadarLayer.setShowTrails(show);
+    this.emitSnapshot();
+  }
+
+  public clearFlightRadarSelection() {
+    this.flightRadarLayer.clearSelection();
+    this.emitSnapshot();
+  }
+
+  public focusFlightRadarPlane(plane: FlightRadarPlane) {
+    this.flightRadarLayer.selectPlaneById(plane.id);
+    this.animateFlipTo(0);
+    if (!this.eyeView) {
+      this.focusCameraOnGeo(plane.lat, plane.lon, this.gTarget ? 320 : 280);
+    }
+    this.activePresetLabel = `${plane.callsign} · ${plane.altFt.toLocaleString()} ft · ${plane.speedKt} kt`;
+    this.emitSnapshot();
+  }
+
+  public focusFlightRadarHub(lat: number, lon: number, label: string) {
+    if (!this.layers.flightRadar) {
+      this.layers.flightRadar = true;
+      this.flightRadarLayer.setEnabled(true);
+    }
+    this.animateFlipTo(0);
+    if (!this.eyeView) {
+      this.focusCameraOnGeo(lat, lon, this.gTarget ? 420 : 380);
+    }
+    this.flightRadarLayer.refreshLive(lat, lon);
+    this.activePresetLabel = `Radar Hub · ${label}`;
+    this.emitSnapshot();
+  }
+
+  public getFlightRadarPlanes(query?: string, limit = 36): FlightRadarPlane[] {
+    return this.flightRadarLayer.getPlanesList(query, limit);
   }
 }

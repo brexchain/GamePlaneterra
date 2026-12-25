@@ -90,8 +90,8 @@ export const CompassAndLegend: React.FC<CompassAndLegendProps> = ({
   const cupCanvasRef = useRef<HTMLCanvasElement>(null);
   const [cupMinimized, setCupMinimized] = useState(false);
   const [legendMinimized, setLegendMinimized] = useState(false);
-  const [hudMinimized, setHudMinimized] = useState(false);
-  const [hudClosed, setHudClosed] = useState(true);
+  const [compassOpen, setCompassOpen] = useState(false);
+  const [gyroOpen, setGyroOpen] = useState(false);
   const [tiltOptionsOpen, setTiltOptionsOpen] = useState(false);
 
   const compassDragRef = useRef<{ startX: number; startHeading: number; moved: boolean } | null>(null);
@@ -255,121 +255,44 @@ export const CompassAndLegend: React.FC<CompassAndLegendProps> = ({
 
   return (
     <>
-      {/* Calibrated Cockpit Compass (Degrees + Internal Lat/Lon) & Gyroscope (Horizon + Altitude + Tilt Options) */}
-      {hudClosed ? (
-        <button
-          type="button"
-          onClick={() => setHudClosed(false)}
-          onPointerDown={(e) => e.stopPropagation()}
-          className="fixed top-[84px] sm:top-[96px] right-2 sm:right-3 z-10 inline-flex items-center gap-1.5 rounded-lg bg-[#080d18]/90 hover:bg-[#0f172a] border border-sky-400/40 px-2.5 py-1.5 text-[11px] font-semibold text-sky-200 shadow-lg cursor-pointer pointer-events-auto"
-          title="Show Compass & Gyroscope"
-        >
-          <Compass className="w-3.5 h-3.5 text-amber-300" />
-          <span className="font-mono tabular-nums">{headingStr}°</span>
-          <span className="text-slate-400">·</span>
-          <span className="font-mono tabular-nums text-cyan-300">
-            {altReadout.value} {altReadout.unit}
-          </span>
-        </button>
-      ) : (
-        <div
-          className="fixed top-[84px] sm:top-[96px] right-2 sm:right-3 z-10 pointer-events-auto select-none"
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          {hudMinimized ? (
-            <div className="flex items-center gap-2 rounded-xl bg-[#080d18]/92 backdrop-blur-md border border-slate-500/35 px-2.5 py-1.5 shadow-xl text-[11px]">
+      {/* Compass & Gyroscope stacked vertically on the right edge on mobile, each with its own Close (X) button */}
+      <div
+        className="fixed top-[88px] right-2 sm:right-3 z-10 flex flex-col sm:flex-row-reverse sm:items-start items-end gap-1.5 pointer-events-none select-none"
+        onPointerDown={(e) => e.stopPropagation()}
+      >
+        {/* 1. COMPASS (top on mobile stack) */}
+        {!compassOpen ? (
+          <button
+            type="button"
+            onClick={() => setCompassOpen(true)}
+            onPointerDown={(e) => e.stopPropagation()}
+            className="pointer-events-auto inline-flex items-center gap-1 rounded-lg bg-[#080d18]/90 hover:bg-[#0f172a] border border-sky-400/40 px-2 py-1 text-[10.5px] font-semibold text-sky-200 shadow-lg cursor-pointer whitespace-nowrap"
+            title="Show Compass"
+            aria-label="Show Compass"
+          >
+            <Compass className="w-3 h-3 text-amber-300 shrink-0" />
+            <span className="font-mono tabular-nums">{headingStr}°</span>
+          </button>
+        ) : (
+          <div className="pointer-events-auto w-[112px] sm:w-[132px] rounded-xl bg-[#070c16]/92 backdrop-blur-md border border-slate-500/35 shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between px-2 py-1 border-b border-slate-700/60 bg-slate-950/60">
+              <div className="flex items-center gap-1 text-[9.5px] font-semibold tracking-wider uppercase text-slate-200">
+                <Compass className="w-2.5 h-2.5 text-amber-300 shrink-0" />
+                <span>Compass</span>
+              </div>
               <button
                 type="button"
-                onClick={() => onSetCameraHeading(0)}
-                title="Click to snap North (000°)"
-                className="font-mono tabular-nums font-bold text-amber-300 hover:text-amber-200 cursor-pointer"
+                title="Close Compass"
+                aria-label="Close Compass"
+                onClick={() => setCompassOpen(false)}
+                className="p-0.5 rounded bg-rose-600/90 hover:bg-rose-500 border border-rose-400 text-white cursor-pointer"
               >
-                {headingStr}° {snap.compassCardinal}
+                <X className="w-2.5 h-2.5" />
               </button>
-              <span className="text-slate-500">|</span>
-              <span className="font-mono tabular-nums text-sky-200 hidden sm:inline">
-                {latInside} {lonInside}
-              </span>
-              <span className="text-slate-500 hidden sm:inline">|</span>
-              <span className="font-mono tabular-nums text-cyan-300">
-                {altReadout.value} {altReadout.unit}
-              </span>
-              <span className="font-mono tabular-nums text-slate-300">P {pitchSignStr}</span>
-              <div className="flex items-center gap-1 ml-0.5">
-                <button
-                  type="button"
-                  title="Expand Compass & Gyroscope"
-                  aria-label="Expand Compass & Gyroscope"
-                  onClick={() => setHudMinimized(false)}
-                  className="p-1 rounded-md bg-slate-800/90 hover:bg-slate-700 border border-slate-600/60 text-slate-200 cursor-pointer"
-                >
-                  <Maximize2 className="w-3 h-3" />
-                </button>
-                <button
-                  type="button"
-                  title="Close Compass & Gyroscope"
-                  aria-label="Close Compass & Gyroscope"
-                  onClick={() => setHudClosed(true)}
-                  className="p-1 rounded-md bg-rose-600/90 hover:bg-rose-500 border border-rose-400 text-white cursor-pointer"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </div>
             </div>
-          ) : (
-            <div className="w-[218px] sm:w-[252px] rounded-xl bg-[#070c16]/92 backdrop-blur-md border border-slate-500/35 shadow-2xl overflow-hidden">
-              {/* Top Instrument Strip Header */}
-              <div className="flex items-center justify-between px-2.5 py-1.5 border-b border-slate-700/60 bg-slate-950/60">
-                <div className="flex items-center gap-1.5 text-[10px] font-semibold tracking-wider uppercase text-slate-300">
-                  <Compass className="w-3 h-3 text-amber-300" />
-                  <span>Nav · Attitude</span>
-                </div>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    title="Toggle Gyroscope Tilt & Roll Options"
-                    onClick={() => setTiltOptionsOpen((prev) => !prev)}
-                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold border cursor-pointer transition-colors ${
-                      tiltOptionsOpen
-                        ? 'bg-sky-500/25 border-sky-400/70 text-sky-200'
-                        : 'bg-slate-800/85 hover:bg-slate-700 border-slate-600/60 text-slate-300'
-                    }`}
-                  >
-                    <SlidersHorizontal className="w-2.5 h-2.5" />
-                    <span>Tilt</span>
-                    {tiltOptionsOpen ? (
-                      <ChevronUp className="w-2.5 h-2.5" />
-                    ) : (
-                      <ChevronDown className="w-2.5 h-2.5" />
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    title="Minimize Compass & Gyroscope"
-                    aria-label="Minimize Compass & Gyroscope"
-                    onClick={() => setHudMinimized(true)}
-                    className="p-1 rounded bg-slate-800/85 hover:bg-slate-700 border border-slate-600/60 text-slate-200 cursor-pointer"
-                  >
-                    <Minus className="w-2.5 h-2.5" />
-                  </button>
-                  <button
-                    type="button"
-                    title="Close Compass & Gyroscope"
-                    aria-label="Close Compass & Gyroscope"
-                    onClick={() => setHudClosed(true)}
-                    className="p-1 rounded bg-rose-600/90 hover:bg-rose-500 border border-rose-400 text-white cursor-pointer"
-                  >
-                    <X className="w-2.5 h-2.5" />
-                  </button>
-                </div>
-              </div>
-
-              {/* Dual Precision Dials: Calibrated Compass + Artificial Horizon Gyroscope */}
-              <div className="grid grid-cols-2 gap-1.5 p-2">
-                {/* 1. CALIBRATED COMPASS WITH DEGREE NUMBERS & INTERNAL LAT/LON */}
-                <div className="flex flex-col items-center">
-                  <div
-                    className="relative w-[96px] h-[96px] sm:w-[112px] sm:h-[112px] touch-none cursor-ew-resize"
+            <div className="p-1.5 flex flex-col items-center">
+              <div
+                className="relative w-[86px] h-[86px] sm:w-[108px] sm:h-[108px] touch-none cursor-ew-resize"
                     title="Drag horizontally to rotate heading · Double-click to snap North (000°)"
                     onPointerDown={(e) => {
                       e.stopPropagation();
@@ -512,22 +435,76 @@ export const CompassAndLegend: React.FC<CompassAndLegendProps> = ({
                     </svg>
                   </div>
                   <div className="mt-1 flex items-center gap-1.5 text-[9.5px] font-semibold tracking-wide text-slate-400">
-                    <span>COMPASS</span>
                     <button
                       type="button"
                       onClick={() => onSetCameraHeading(0)}
-                      className="px-1 py-0 rounded bg-slate-800 hover:bg-slate-700 text-rose-300 border border-slate-600/60 cursor-pointer"
+                      className="px-1.5 py-0 rounded bg-slate-800 hover:bg-slate-700 text-rose-300 border border-slate-600/60 cursor-pointer"
                       title="Reset Heading to North (000°)"
                     >
                       N 0°
                     </button>
                   </div>
-                </div>
+            </div>
+          </div>
+        )}
 
-                {/* 2. GYROSCOPE (ARTIFICIAL HORIZON WITH ALTITUDE INSIDE) */}
-                <div className="flex flex-col items-center">
-                  <div
-                    className="relative w-[96px] h-[96px] sm:w-[112px] sm:h-[112px] touch-none cursor-ns-resize"
+        {/* 2. GYROSCOPE (stacked directly below Compass on mobile) */}
+        {!gyroOpen ? (
+          <button
+            type="button"
+            onClick={() => setGyroOpen(true)}
+            onPointerDown={(e) => e.stopPropagation()}
+            className="pointer-events-auto inline-flex items-center gap-1 rounded-lg bg-[#080d18]/90 hover:bg-[#0f172a] border border-cyan-400/40 px-2 py-1 text-[10.5px] font-semibold text-cyan-200 shadow-lg cursor-pointer whitespace-nowrap"
+            title="Show Gyroscope"
+            aria-label="Show Gyroscope"
+          >
+            <SlidersHorizontal className="w-3 h-3 text-cyan-300 shrink-0" />
+            <span className="font-mono tabular-nums">
+              {altReadout.value} {altReadout.unit}
+            </span>
+          </button>
+        ) : (
+          <div
+            className={`pointer-events-auto rounded-xl bg-[#070c16]/92 backdrop-blur-md border border-slate-500/35 shadow-2xl overflow-hidden transition-all ${
+              tiltOptionsOpen ? 'w-[206px] sm:w-[236px]' : 'w-[112px] sm:w-[132px]'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-1 px-2 py-1 border-b border-slate-700/60 bg-slate-950/60">
+              <div className="flex items-center gap-1 text-[9.5px] font-semibold tracking-wider uppercase text-slate-200">
+                <span>Gyro</span>
+              </div>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  title="Toggle Gyroscope Tilt & Roll Options"
+                  onClick={() => setTiltOptionsOpen((prev) => !prev)}
+                  className={`inline-flex items-center gap-0.5 px-1 py-0.5 rounded text-[9px] font-semibold border cursor-pointer transition-colors ${
+                    tiltOptionsOpen
+                      ? 'bg-sky-500/25 border-sky-400/70 text-sky-200'
+                      : 'bg-slate-800/85 hover:bg-slate-700 border-slate-600/60 text-slate-300'
+                  }`}
+                >
+                  <span>Tilt</span>
+                  {tiltOptionsOpen ? (
+                    <ChevronUp className="w-2.5 h-2.5" />
+                  ) : (
+                    <ChevronDown className="w-2.5 h-2.5" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  title="Close Gyroscope"
+                  aria-label="Close Gyroscope"
+                  onClick={() => setGyroOpen(false)}
+                  className="p-0.5 rounded bg-rose-600/90 hover:bg-rose-500 border border-rose-400 text-white cursor-pointer"
+                >
+                  <X className="w-2.5 h-2.5" />
+                </button>
+              </div>
+            </div>
+            <div className="p-1.5 flex flex-col items-center">
+              <div
+                className="relative w-[86px] h-[86px] sm:w-[108px] sm:h-[108px] touch-none cursor-ns-resize"
                     title="Drag vertically to tilt camera pitch · Use Tilt button for sliders & roll"
                     onPointerDown={(e) => {
                       e.stopPropagation();
@@ -736,12 +713,11 @@ export const CompassAndLegend: React.FC<CompassAndLegendProps> = ({
                   </div>
 
                   {/* Direct Quick Tilt Step Buttons under Gyroscope */}
-                  <div className="mt-1 flex items-center gap-1 text-[9.5px] font-semibold tracking-wide text-slate-400">
-                    <span>GYRO</span>
+                  <div className="mt-1 flex items-center gap-1 text-[9px] font-semibold tracking-wide text-slate-400">
                     <button
                       type="button"
                       onClick={() => onStepCameraTilt(-10)}
-                      className="px-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600/60 cursor-pointer"
+                      className="px-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600/60 cursor-pointer"
                       title="Tilt camera down −10°"
                     >
                       −10°
@@ -749,7 +725,7 @@ export const CompassAndLegend: React.FC<CompassAndLegendProps> = ({
                     <button
                       type="button"
                       onClick={() => onStepCameraTilt(10)}
-                      className="px-1 rounded bg-slate-800 hover:bg-slate-700 text-sky-200 border border-slate-600/60 cursor-pointer"
+                      className="px-1.5 rounded bg-slate-800 hover:bg-slate-700 text-sky-200 border border-slate-600/60 cursor-pointer"
                       title="Tilt camera up +10°"
                     >
                       +10°
@@ -757,9 +733,9 @@ export const CompassAndLegend: React.FC<CompassAndLegendProps> = ({
                   </div>
                 </div>
 
-                {/* Vertical Exaggeration Slider loaded directly in NAV · ATTITUDE */}
-                {onSetExaggeration && (
-                  <div className="col-span-2 mt-0.5 pt-1.5 border-t border-slate-700/55 space-y-1">
+                {/* Vertical Exaggeration Slider (shown when Tilt drawer is expanded) */}
+                {tiltOptionsOpen && onSetExaggeration && (
+                  <div className="px-2.5 pt-1.5 pb-1 border-t border-slate-700/55 bg-slate-950/75 space-y-1">
                     <div className="flex items-center justify-between text-[10px]">
                       <span className="font-semibold text-slate-300">Vertical Exaggeration</span>
                       <span className="font-mono tabular-nums font-bold text-amber-300">
@@ -794,7 +770,6 @@ export const CompassAndLegend: React.FC<CompassAndLegendProps> = ({
                     </div>
                   </div>
                 )}
-              </div>
 
               {/* Expandable Gyroscope Tilt, Horizon & Roll Options Drawer */}
               {tiltOptionsOpen && (
@@ -929,10 +904,9 @@ export const CompassAndLegend: React.FC<CompassAndLegendProps> = ({
                   )}
                 </div>
               )}
-            </div>
-          )}
-        </div>
-      )}
+          </div>
+        )}
+      </div>
 
       {/* Coffee-cup caustic canvas with Minimize + Red X */}
       {snap.layers.coffeeCup && (

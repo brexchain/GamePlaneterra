@@ -12,6 +12,7 @@ import {
   ChevronDown,
   Cloud,
   Compass,
+  Crosshair,
   EyeOff,
   FastForward,
   Flag,
@@ -42,8 +43,10 @@ import {
   Rewind,
   RotateCcw,
   RotateCw,
+  Route,
   Ruler,
   ScrollText,
+  Search,
   SlidersHorizontal,
   Sparkles,
   Square,
@@ -54,6 +57,7 @@ import {
   ZoomIn,
 } from 'lucide-react';
 import { COMMERCIAL_FLIGHTS } from '../data/flights';
+import { RADAR_AIRPORTS } from '../data/flightRadarSchedule';
 import {
   ANTARCTICA_COUNTRY_GROUPS,
   ANTARCTICA_STATIONS,
@@ -101,6 +105,8 @@ import {
   EclipseCauseMode,
   EngineSnapshot,
   EyeAltitudePreset,
+  FlightRadarMode,
+  FlightRadarPlane,
   FlipAxis,
   HistoricalMapId,
   LayerToggles,
@@ -124,6 +130,7 @@ export type BottomNavTab =
   | 'views'
   | 'inspect'
   | 'layers'
+  | 'flightRadar'
   | 'magnetism'
   | 'antiqueMaps'
   | 'sky'
@@ -301,6 +308,13 @@ interface IosBottomDockProps {
   onSetRaceCameraMode: (mode: RaceCameraMode) => void;
   onSetRaceDifficulty: (diff: RaceDifficulty) => void;
   onSetRaceSteerAssist: (enabled: boolean) => void;
+  onSetFlightRadarMode?: (mode: FlightRadarMode) => void;
+  onRefreshFlightRadar?: () => void;
+  onSetFlightRadarTrails?: (show: boolean) => void;
+  onFocusFlightRadarPlane?: (plane: FlightRadarPlane) => void;
+  onClearFlightRadarSelection?: () => void;
+  onFocusFlightRadarHub?: (lat: number, lon: number, label: string) => void;
+  getFlightRadarPlanes?: (query?: string, limit?: number) => FlightRadarPlane[];
 }
 
 const INSPECT_MODES: Array<{ id: TerrainMode; label: string; title: string }> = [
@@ -374,6 +388,7 @@ const TAB_TITLES: Record<BottomNavTab, string> = {
   views: 'Views, Lighthouse & Projection',
   inspect: 'Inspect Surface, Relief & Wireframe',
   layers: 'Flights, Yachts, Weather, Cables & ISS',
+  flightRadar: 'Flight Radar · Live ADS-B & 24h Airline Wave',
   magnetism: 'Magnetism, Sub-Layers, Aurora & CERN',
   antiqueMaps: 'History · Antique Maps, World Pyramids & Cartography',
   sky: 'Sun & Moon · Sky, Eclipses, Analemma & TFE 24h',
@@ -519,8 +534,16 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
   onSetRaceCameraMode,
   onSetRaceDifficulty,
   onSetRaceSteerAssist,
+  onSetFlightRadarMode,
+  onRefreshFlightRadar,
+  onSetFlightRadarTrails,
+  onFocusFlightRadarPlane,
+  onClearFlightRadarSelection,
+  onFocusFlightRadarHub,
+  getFlightRadarPlanes,
 }) => {
   const [wirePaletteOpen, setWirePaletteOpen] = useState(false);
+  const [radarSearch, setRadarSearch] = useState('');
   const [antiqueSubView, setAntiqueSubView] = useState<'atlas' | 'names' | 'pyramids' | 'diversions' | 'cartography'>('atlas');
   const [historyNameKind, setHistoryNameKind] = useState<'all' | 'city' | 'country'>('all');
   const [historyNameQuery, setHistoryNameQuery] = useState('');
@@ -666,6 +689,7 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
 
   const activeLayersCount =
     Number(flightHudOpen || snap.layers.flightRoutes) +
+    Number(snap.layers.flightRadar) +
     Number(yachtHudOpen || snap.layers.yachtRoutes) +
     Number(weatherPanelOpen || snap.layers.weatherClouds) +
     Number(snap.layers.subseaCables) +
@@ -722,6 +746,21 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
       accentClass: 'text-cyan-300',
       activeBgClass: 'bg-cyan-500/20 border-cyan-400/60 text-cyan-100',
       renderIcon: (cls) => <Orbit className={cls} />,
+    },
+    {
+      id: 'flightRadar',
+      label: 'Radar',
+      active: activeTab === 'flightRadar' || snap.layers.flightRadar,
+      badge: snap.layers.flightRadar
+        ? snap.flightRadar.loading
+          ? '…'
+          : snap.flightRadar.count > 0
+            ? String(snap.flightRadar.count)
+            : 'ON'
+        : undefined,
+      accentClass: 'text-yellow-300',
+      activeBgClass: 'bg-yellow-400/20 border-yellow-400/75 text-yellow-100',
+      renderIcon: (cls) => <Plane className={cls} />,
     },
     {
       id: 'magnetism',
@@ -1563,6 +1602,21 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                         </button>
                       </div>
 
+                      {/* Quick Yellow-Plane Live Radar Toggle */}
+                      <button
+                        type="button"
+                        aria-pressed={snap.layers.flightRadar}
+                        onClick={() => onSetLayer('flightRadar', !snap.layers.flightRadar)}
+                        className={`inline-flex items-center gap-1 min-h-[30px] px-2 py-0.5 rounded-lg border text-[10.5px] font-semibold cursor-pointer ${
+                          snap.layers.flightRadar
+                            ? 'border-yellow-300 bg-yellow-400 text-slate-950'
+                            : 'border-slate-600/60 bg-slate-800/85 text-yellow-200 hover:border-yellow-400/60'
+                        }`}
+                      >
+                        <Plane className="w-3 h-3" />
+                        <span>Radar {snap.layers.flightRadar ? `(${snap.flightRadar.count})` : ''}</span>
+                      </button>
+
                       {/* Unified Yachts Button + Dropdown (replaces redundant Yacht + Bow Ride pair) */}
                       <div
                         className={`inline-flex items-stretch rounded-lg border overflow-hidden ${
@@ -2055,6 +2109,315 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                   </div>
               </>
             )}
+
+            {/* ==================== TAB 3A: FLIGHT RADAR (LIVE ADS-B + 24H GLOBAL WAVE) ==================== */}
+            {activeTab === 'flightRadar' && (() => {
+              const radar = snap.flightRadar;
+              const sel = radar.selectedPlane;
+              const feedList = getFlightRadarPlanes ? getFlightRadarPlanes(radarSearch, 28) : [];
+              const featuredAirports = RADAR_AIRPORTS.filter((a) => a.hub).slice(0, 14);
+              const updatedStr = radar.updatedAt
+                ? new Date(radar.updatedAt).toLocaleTimeString([], {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    second: '2-digit',
+                  })
+                : null;
+
+              return (
+                <div data-testid="radar-tab-panel" className="space-y-2">
+                  {/* Master Toggle + Live/24h Mode Switch */}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="radar-tab-toggle-layer"
+                      aria-pressed={snap.layers.flightRadar}
+                      onClick={() => onSetLayer('flightRadar', !snap.layers.flightRadar)}
+                      className={`inline-flex items-center gap-1 min-h-[28px] px-2.5 py-0.5 rounded-lg border text-[10.5px] font-bold cursor-pointer ${
+                        snap.layers.flightRadar
+                          ? 'bg-yellow-400 text-slate-950 border-yellow-200 shadow'
+                          : 'bg-slate-800 text-yellow-200 border-slate-600/60 hover:border-yellow-400/60'
+                      }`}
+                    >
+                      <Plane className="w-3.5 h-3.5" />
+                      <span>Yellow Planes {snap.layers.flightRadar ? 'ON' : 'OFF'}</span>
+                    </button>
+
+                    <div className="inline-flex rounded-lg border border-slate-700/70 bg-slate-900/90 p-0.5">
+                      <button
+                        type="button"
+                        data-testid="radar-tab-mode-live"
+                        onClick={() => {
+                          if (!snap.layers.flightRadar) onSetLayer('flightRadar', true);
+                          onSetFlightRadarMode?.('live');
+                        }}
+                        className={`rounded-md px-2 py-1 text-[10px] font-semibold cursor-pointer transition ${
+                          radar.mode === 'live'
+                            ? 'bg-yellow-400 text-slate-950 shadow'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        Live ADS-B
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="radar-tab-mode-day24"
+                        onClick={() => {
+                          if (!snap.layers.flightRadar) onSetLayer('flightRadar', true);
+                          onSetFlightRadarMode?.('day24');
+                        }}
+                        className={`rounded-md px-2 py-1 text-[10px] font-semibold cursor-pointer transition ${
+                          radar.mode === 'day24'
+                            ? 'bg-yellow-400 text-slate-950 shadow'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        24h Day ({radar.totalDailyFlights.toLocaleString()})
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!snap.layers.flightRadar) onSetLayer('flightRadar', true);
+                        onRefreshFlightRadar?.();
+                      }}
+                      disabled={radar.loading}
+                      className="inline-flex items-center gap-1 min-h-[28px] px-2 py-0.5 rounded-lg border border-slate-600/60 bg-slate-800/85 hover:bg-slate-700 text-slate-100 text-[10px] font-medium cursor-pointer disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${radar.loading ? 'animate-spin' : ''}`} />
+                      Sync
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onSetFlightRadarTrails?.(!radar.showTrails)}
+                      className={`inline-flex items-center gap-1 min-h-[28px] px-2 py-0.5 rounded-lg border text-[10px] font-medium cursor-pointer ${
+                        radar.showTrails
+                          ? 'bg-yellow-400/20 border-yellow-400/60 text-yellow-200'
+                          : 'bg-slate-900/75 border-slate-700/60 text-slate-300'
+                      }`}
+                    >
+                      <Route className="w-3 h-3" />
+                      Trails
+                    </button>
+                  </div>
+
+                  {/* Live Feed Status & Mode Info */}
+                  <div className="rounded-xl border border-yellow-400/25 bg-slate-900/75 px-2.5 py-1.5 text-[10px] text-slate-300">
+                    <div className="flex flex-wrap items-center justify-between gap-1">
+                      <span className="font-semibold text-yellow-200">
+                        {radar.loading
+                          ? 'Scanning global ADS-B transponders…'
+                          : `${radar.count.toLocaleString()} airborne · ${radar.sourceLabel}`}
+                      </span>
+                      <span className="font-mono-tabular text-[9.5px] text-slate-400">
+                        {radar.mode === 'live'
+                          ? `${radar.hubsOk}/${radar.hubsTotal} hubs${updatedStr ? ` · ${updatedStr}` : ''}`
+                          : utcFmt.timeDisplay}
+                      </span>
+                    </div>
+                    {radar.error && (
+                      <div className="mt-1 text-amber-300">{radar.error}</div>
+                    )}
+                  </div>
+
+                  {/* 24h Day Wave Time Controls */}
+                  <div className="rounded-xl border border-slate-700/55 bg-slate-900/70 px-2 py-1.5 space-y-1">
+                    <div className="flex items-center justify-between text-[9.5px] text-slate-400">
+                      <span>24h Wave Clock Speed</span>
+                      <span className="font-mono-tabular text-amber-200">{speedBadge}</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => onSetTimePlayback(isPaused ? 'play' : 'pause')}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-600/60 bg-slate-800/90 hover:bg-slate-700 text-slate-100 text-[10px] font-semibold cursor-pointer"
+                      >
+                        {isPaused ? <Play className="w-3 h-3 text-emerald-300" /> : <Pause className="w-3 h-3 text-amber-300" />}
+                        {isPaused ? 'Play' : 'Pause'}
+                      </button>
+                      {[
+                        { label: '1×', mag: 1 },
+                        { label: '15m/s', mag: 900 },
+                        { label: '1h/s', mag: 3600 },
+                        { label: '6h/s', mag: 21600 },
+                      ].map((sp) => (
+                        <button
+                          key={sp.label}
+                          type="button"
+                          onClick={() => {
+                            onStopRide();
+                            onSetTimeWarpSpeed(sp.mag, 1);
+                          }}
+                          className={`px-2 py-1 rounded-md border text-[10px] font-mono-tabular cursor-pointer ${
+                            !isPaused && snap.timeSpeedMag === sp.mag
+                              ? 'bg-amber-400/25 border-amber-400 text-amber-100 font-semibold'
+                              : 'bg-slate-900 border-slate-700/60 text-slate-300 hover:border-slate-500'
+                          }`}
+                        >
+                          {sp.label}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => onJumpHours(-6)}
+                        className="px-1.5 py-1 rounded-md border border-slate-700/60 bg-slate-900 text-slate-300 hover:text-white text-[10px] font-mono-tabular cursor-pointer"
+                      >
+                        -6h
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onJumpHours(6)}
+                        className="px-1.5 py-1 rounded-md border border-slate-700/60 bg-slate-900 text-slate-300 hover:text-white text-[10px] font-mono-tabular cursor-pointer"
+                      >
+                        +6h
+                      </button>
+                      <button
+                        type="button"
+                        onClick={onNow}
+                        className="px-2 py-1 rounded-md border border-sky-500/45 bg-sky-500/15 text-sky-200 hover:bg-sky-500/30 text-[10px] font-semibold cursor-pointer"
+                      >
+                        Now
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Selected Plane Card */}
+                  {sel && (
+                    <div className="rounded-xl border border-yellow-400/45 bg-slate-950/90 p-2 space-y-1.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-xs font-bold text-yellow-300">{sel.callsign}</span>
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase ${
+                                sel.isLive ? 'bg-emerald-500/20 text-emerald-300' : 'bg-sky-500/20 text-sky-300'
+                              }`}
+                            >
+                              {sel.isLive ? 'Live' : '24h Sim'}
+                            </span>
+                          </div>
+                          <div className="truncate text-[10px] text-slate-300">
+                            {sel.origin && sel.dest ? `${sel.origin} → ${sel.dest} · ` : ''}
+                            {sel.typeCode || 'Aircraft'}
+                            {sel.reg ? ` · ${sel.reg}` : ''}
+                            {sel.hex ? ` · ${sel.hex.toUpperCase()}` : ''}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onClearFlightRadarSelection?.()}
+                          className="p-0.5 rounded text-slate-400 hover:bg-white/10 hover:text-white cursor-pointer"
+                          aria-label="Clear plane selection"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-3 gap-1 text-[10px] font-mono-tabular">
+                        <div className="rounded bg-black/40 px-1.5 py-1">
+                          <div className="text-[9px] text-slate-400">ALT</div>
+                          <div className="font-semibold text-white">{sel.altFt.toLocaleString()} ft</div>
+                        </div>
+                        <div className="rounded bg-black/40 px-1.5 py-1">
+                          <div className="text-[9px] text-slate-400">SPD</div>
+                          <div className="font-semibold text-white">{sel.speedKt} kt</div>
+                        </div>
+                        <div className="rounded bg-black/40 px-1.5 py-1">
+                          <div className="text-[9px] text-slate-400">HDG</div>
+                          <div className="font-semibold text-white">{Math.round(sel.headingDeg)}°</div>
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between text-[9.5px] text-slate-400">
+                        <span>
+                          {sel.lat.toFixed(2)}°, {sel.lon.toFixed(2)}° · SQK {sel.squawk || '—'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onFocusFlightRadarPlane?.(sel)}
+                          className="inline-flex items-center gap-1 rounded-md bg-yellow-400 px-2 py-0.5 text-[10px] font-bold text-slate-950 hover:bg-yellow-300 cursor-pointer"
+                        >
+                          <Crosshair className="w-3 h-3" />
+                          Focus
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Major Global Airport Hubs */}
+                  <div className="space-y-1">
+                    <div className="text-[9.5px] font-semibold uppercase tracking-wider text-slate-400">
+                      Scan & Focus Radar Hubs
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {featuredAirports.map((ap) => (
+                        <button
+                          key={ap.iata}
+                          type="button"
+                          onClick={() => onFocusFlightRadarHub?.(ap.lat, ap.lon, `${ap.city} (${ap.iata})`)}
+                          className="px-2 py-0.5 rounded-md border border-slate-700/65 bg-slate-900/85 hover:border-yellow-400/65 hover:text-yellow-200 text-[10px] text-slate-200 cursor-pointer"
+                          title={`Center map on ${ap.city} (${ap.iata}) & scan live ADS-B`}
+                        >
+                          {ap.iata} · {ap.city}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Searchable Airborne Aircraft Feed */}
+                  <div className="space-y-1.5 pt-1 border-t border-slate-700/50">
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={radarSearch}
+                        onChange={(e) => setRadarSearch(e.target.value)}
+                        placeholder="Filter callsign, aircraft type, reg or airport…"
+                        className="w-full pl-7 pr-2 py-1 rounded-lg bg-slate-950/90 border border-slate-700/70 text-[10.5px] text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-yellow-400/70"
+                      />
+                    </div>
+                    <div className="max-h-[168px] overflow-y-auto space-y-1 pr-0.5">
+                      {feedList.length === 0 ? (
+                        <div className="text-[10px] text-slate-400 px-1 py-2 text-center">
+                          {snap.layers.flightRadar
+                            ? radar.loading
+                              ? 'Loading live flights…'
+                              : 'No matching airborne flights right now.'
+                            : 'Turn Yellow Planes ON above to load flights.'}
+                        </div>
+                      ) : (
+                        feedList.map((pl) => {
+                          const isSel = sel?.id === pl.id;
+                          return (
+                            <button
+                              key={pl.id}
+                              type="button"
+                              onClick={() => onFocusFlightRadarPlane?.(pl)}
+                              className={`w-full text-left flex items-center justify-between gap-2 px-2 py-1 rounded-lg border text-[10px] cursor-pointer transition ${
+                                isSel
+                                  ? 'bg-yellow-400/20 border-yellow-400 text-yellow-100'
+                                  : 'bg-slate-900/75 border-slate-800 hover:border-yellow-400/50 text-slate-200'
+                              }`}
+                            >
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <Plane className="w-3 h-3 text-yellow-300 shrink-0" />
+                                <span className="font-bold text-yellow-200 shrink-0">{pl.callsign}</span>
+                                <span className="truncate text-slate-400">
+                                  {pl.origin && pl.dest ? `${pl.origin}→${pl.dest}` : pl.typeCode || pl.reg || 'ADS-B'}
+                                </span>
+                              </div>
+                              <span className="font-mono-tabular text-[9.5px] text-slate-300 shrink-0">
+                                {Math.round(pl.altFt / 100)}FL · {pl.speedKt}kt
+                              </span>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* ==================== TAB 3B: MAGNETISM (DEDICATED iOS NAV TAB) ==================== */}
             {activeTab === 'magnetism' && (
@@ -5205,9 +5568,9 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
       >
         <nav
           aria-label="iOS Observatory Bottom Navigation"
-          className="pointer-events-auto w-full md:w-auto md:max-w-[780px] bg-[#0a101d]/92 backdrop-blur-md border border-slate-400/22 rounded-2xl shadow-2xl px-1.5 py-1 flex items-center gap-1"
+          className="pointer-events-auto w-full md:w-auto md:max-w-[850px] bg-[#0a101d]/92 backdrop-blur-md border border-slate-400/22 rounded-2xl shadow-2xl px-1.5 py-1 flex items-center gap-1"
         >
-          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar sm:grid sm:grid-cols-10 sm:gap-1 flex-1 min-w-0">
+          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar sm:grid sm:grid-cols-11 sm:gap-1 flex-1 min-w-0">
             {navItems.map((item) => (
               <button
                 key={item.id}

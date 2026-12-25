@@ -251,58 +251,59 @@ export const GeoInfoCard: React.FC<GeoInfoCardProps> = ({
             ) : null}
           </div>
 
-          {/* External webcam, photos & Wikipedia links */}
-          {(info.webcamUrl || info.secondaryWebcamUrl || info.photoGalleryUrl || info.wikipediaUrl) && (
-            <div className="flex flex-wrap gap-1.5">
-              {info.webcamUrl && (
-                <a
-                  href={info.webcamUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-amber-200 text-[10.5px] font-semibold"
-                >
-                  <Video className="w-3 h-3" />
-                  <span>{info.webcamLabel ?? 'Webcam Portal'}</span>
-                  <ExternalLink className="w-2.5 h-2.5" />
-                </a>
-              )}
-              {info.secondaryWebcamUrl && (
-                <a
-                  href={info.secondaryWebcamUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-600/60 text-slate-100 text-[10.5px] font-semibold"
-                >
-                  <Camera className="w-3 h-3" />
-                  <span>{info.secondaryWebcamLabel ?? 'More Cams'}</span>
-                  <ExternalLink className="w-2.5 h-2.5" />
-                </a>
-              )}
-              {info.photoGalleryUrl && (
-                <a
-                  href={info.photoGalleryUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-600/60 text-cyan-200 text-[10.5px] font-semibold"
-                >
-                  <Images className="w-3 h-3" />
-                  <span>Photos</span>
-                  <ExternalLink className="w-2.5 h-2.5" />
-                </a>
-              )}
-              {info.wikipediaUrl && (
-                <a
-                  href={info.wikipediaUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-600/60 text-slate-200 text-[10.5px] font-semibold"
-                >
-                  <Globe2 className="w-3 h-3" />
-                  <span>Wikipedia</span>
-                  <ExternalLink className="w-2.5 h-2.5" />
-                </a>
-              )}
-            </div>
+        </div>
+      )}
+
+      {/* Direct webcam, panorama, photos & Wikipedia links (all card types) */}
+      {(info.webcamUrl || info.secondaryWebcamUrl || info.photoGalleryUrl || info.wikipediaUrl) && (
+        <div className="mt-2.5 flex flex-wrap gap-1.5">
+          {info.webcamUrl && (
+            <a
+              href={info.webcamUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-amber-200 text-[10.5px] font-semibold"
+            >
+              <Video className="w-3 h-3" />
+              <span>{info.webcamLabel ?? 'Direct 360° Panorama'}</span>
+              <ExternalLink className="w-2.5 h-2.5" />
+            </a>
+          )}
+          {info.secondaryWebcamUrl && (
+            <a
+              href={info.secondaryWebcamUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-600/60 text-slate-100 text-[10.5px] font-semibold"
+            >
+              <Camera className="w-3 h-3" />
+              <span>{info.secondaryWebcamLabel ?? 'More Cams'}</span>
+              <ExternalLink className="w-2.5 h-2.5" />
+            </a>
+          )}
+          {info.photoGalleryUrl && (
+            <a
+              href={info.photoGalleryUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-600/60 text-cyan-200 text-[10.5px] font-semibold"
+            >
+              <Images className="w-3 h-3" />
+              <span>Photos</span>
+              <ExternalLink className="w-2.5 h-2.5" />
+            </a>
+          )}
+          {info.wikipediaUrl && (
+            <a
+              href={info.wikipediaUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-600/60 text-slate-200 text-[10.5px] font-semibold"
+            >
+              <Globe2 className="w-3 h-3" />
+              <span>Wikipedia</span>
+              <ExternalLink className="w-2.5 h-2.5" />
+            </a>
           )}
         </div>
       )}
@@ -358,8 +359,16 @@ export const GeoInfoCard: React.FC<GeoInfoCardProps> = ({
           <div className="rounded-xl bg-sky-950/55 border border-sky-400/35 px-2.5 py-2 space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <div className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-sky-300">
-                <Plane className="w-3.5 h-3.5 shrink-0" />
-                <span>Explore Antarctica · Official Links</span>
+                {info.id === 'punta-arenas' ? (
+                  <Plane className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <Video className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span>
+                  {info.id === 'punta-arenas'
+                    ? 'Live Sun Cams & Explore Antarctica'
+                    : 'Direct 360° Panoramas & Links'}
+                </span>
               </div>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-1">

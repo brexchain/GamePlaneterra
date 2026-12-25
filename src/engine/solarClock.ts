@@ -150,6 +150,84 @@ export function describeSubsolarClock(sunLonDeg: number, sunLatDeg: number): Sub
   };
 }
 
+export function describeSublunarClock(moonLonDeg: number, moonLatDeg: number): SubsolarClockInfo {
+  const lon = normLon(moonLonDeg);
+  const lat = Math.max(-30, Math.min(30, moonLatDeg));
+
+  const rawOffset = Math.round(lon / 15);
+  const utcOffsetHours = rawOffset <= -12 ? 12 : rawOffset;
+  const utcZoneLabel = formatUtcOffsetLabel(utcOffsetHours);
+  const groundSpeedKmh = Math.round(1609.4 * Math.cos(lat * RAD_DEG));
+
+  const latStr = `${Math.abs(lat).toFixed(1)}°${lat >= 0 ? 'N' : 'S'}`;
+  const lonStr = `${Math.abs(lon).toFixed(1)}°${lon >= 0 ? 'E' : 'W'}`;
+
+  let bestCityDist = Infinity;
+  let bestCityCountry = '';
+  let bestCityName = '';
+  let bestCityFlag = '';
+
+  for (const c of WORLD_CITY_POPULATIONS) {
+    const d = haversineKm(lat, lon, c.lat, c.lon);
+    if (d < bestCityDist) {
+      bestCityDist = d;
+      bestCityCountry = c.country;
+      bestCityName = c.name;
+      bestCityFlag = c.flag;
+    }
+  }
+
+  let bestAnchorDist = Infinity;
+  let bestAnchor: LandAnchor | null = null;
+  for (const a of TROPICAL_LAND_ANCHORS) {
+    const d = haversineKm(lat, lon, a.lat, a.lon);
+    if (d <= a.radiusKm + 250 && d < bestAnchorDist) {
+      bestAnchorDist = d;
+      bestAnchor = a;
+    }
+  }
+
+  let placeLabel: string;
+  let countryOrBasin: string;
+  let flag = '🌙';
+
+  if (bestCityDist <= 600) {
+    placeLabel = `${bestCityCountry} (near ${bestCityName})`;
+    countryOrBasin = bestCityCountry;
+    flag = bestCityFlag || '🌙';
+  } else if (bestAnchor) {
+    placeLabel =
+      bestCityDist <= 950 && bestCityCountry === bestAnchor.country
+        ? `${bestAnchor.country} (near ${bestCityName})`
+        : bestAnchor.name === bestAnchor.country
+          ? bestAnchor.country
+          : `${bestAnchor.country} (${bestAnchor.name})`;
+    countryOrBasin = bestAnchor.country;
+    flag = bestAnchor.flag;
+  } else if (bestCityDist <= 1050) {
+    placeLabel = bestCityCountry;
+    countryOrBasin = bestCityCountry;
+    flag = bestCityFlag || '🌙';
+  } else {
+    const ocean = classifyOceanBasin(lon, lat);
+    placeLabel = ocean.label;
+    countryOrBasin = ocean.short;
+    flag = '🌊';
+  }
+
+  return {
+    placeLabel,
+    countryOrBasin,
+    flag,
+    utcOffsetHours,
+    utcZoneLabel,
+    groundSpeedKmh,
+    equatorSpeedKmh: 1609,
+    latStr,
+    lonStr,
+  };
+}
+
 export function getUserLocalClockSummary(nowMs = Date.now()): LocalUserClockInfo {
   const d = new Date(nowMs);
   const hh = String(d.getHours()).padStart(2, '0');

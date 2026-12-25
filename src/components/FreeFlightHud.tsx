@@ -422,6 +422,15 @@ export const FreeFlightHud: React.FC<FreeFlightHudProps> = ({
                 <RotateCcw className="w-3 h-3" />
                 <span>Zero</span>
               </button>
+              <button
+                type="button"
+                onClick={gyro.disable}
+                title="Close gyroscope indicator"
+                aria-label="Close gyroscope indicator"
+                className="p-1 rounded-lg bg-rose-600/90 hover:bg-rose-500 border border-rose-400 text-white cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+              </button>
             </div>
           )}
           {gyro.statusNote && (

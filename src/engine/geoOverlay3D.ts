@@ -18,6 +18,16 @@ import {
   getCountryFlagBundle,
 } from './antarcticaFlags';
 
+export const STARTER_CITY_IDS = new Set([
+  'vienna',
+  'punta-arenas',
+  'sao-paulo',
+  'tokyo',
+  'mexico-city',
+  'cape-town',
+  'singapore',
+]);
+
 export interface GeoOverlayOptions {
   showBorders: boolean;
   showRivers: boolean;
@@ -25,6 +35,7 @@ export interface GeoOverlayOptions {
   showGeoLabels: boolean;
   showCityLabels?: boolean;
   showPeakLabels?: boolean;
+  starterCitiesOnly?: boolean;
 }
 
 export type GeoDetailTier = 'micro' | 'regional' | 'continental' | 'orbital';
@@ -477,6 +488,7 @@ export function createGeoOverlay3D(
     showGeoLabels: true,
     showCityLabels: true,
     showPeakLabels: true,
+    starterCitiesOnly: true,
   };
   let detailTier: GeoDetailTier = 'micro';
   const flagCache = new Map<string, CountryFlagBundle>();
@@ -505,6 +517,7 @@ export function createGeoOverlay3D(
 
   const labelAnchors: LabelAnchor[] = [];
   const cityBarRefs: Array<{
+    cityId: string;
     mesh: THREE.Group;
     flagPivot: THREE.Group;
     lon: number;
@@ -671,18 +684,19 @@ export function createGeoOverlay3D(
     });
     overlayEl.appendChild(el);
 
+    const isStarter = STARTER_CITY_IDS.has(city.id);
     const anchor: LabelAnchor = {
       el,
       localPos: new THREE.Vector3(x, barH + 4.2, z),
       kind: 'city',
-      priority: city.alwaysShowLabel ? 140 : 100 + city.popM,
-      maxDist: city.alwaysShowLabel ? 760 : city.popM >= 18 ? 680 : city.popM >= 8 ? 500 : 380,
+      priority: isStarter ? 240 : city.alwaysShowLabel ? 140 : 100 + city.popM,
+      maxDist: isStarter ? 1200 : city.alwaysShowLabel ? 760 : city.popM >= 18 ? 680 : city.popM >= 8 ? 500 : 380,
       popM: city.popM,
-      alwaysShowLabel: city.alwaysShowLabel,
+      alwaysShowLabel: city.alwaysShowLabel || isStarter,
       info,
     };
     labelAnchors.push(anchor);
-    cityBarRefs.push({ mesh: holder, flagPivot, lon: city.lon, lat: city.lat, barH, anchor, idx: ci });
+    cityBarRefs.push({ cityId: city.id, mesh: holder, flagPivot, lon: city.lon, lat: city.lat, barH, anchor, idx: ci });
   }
   group.add(cityBarsGroup);
 
@@ -750,6 +764,7 @@ export function createGeoOverlay3D(
       liveNote: peakMeta?.liveNote,
       wikipediaUrl: peakMeta?.wikipediaUrl,
       photoGalleryUrl: peakMeta?.photoGalleryUrl,
+      externalLinks: peakMeta?.externalLinks,
     };
     el.innerHTML =
       `<span style="color:${pColor.css};margin-right:3px">▲</span>${peakMeta?.country ? makeFlagImgHtml(peakMeta.country, peakMeta.country) : ''}${name} <span style="color:#cbd5e1;font-family:'JetBrains Mono',monospace;font-size:9.5px;">${elevM.toLocaleString()}m</span>`;
@@ -806,6 +821,11 @@ export function createGeoOverlay3D(
       famousSite: river.famousSite,
       animals: river.animals,
       funFact: river.funFact,
+      webcamUrl: river.webcamUrl,
+      webcamLabel: river.webcamLabel,
+      wikipediaUrl: river.wikipediaUrl,
+      photoGalleryUrl: river.photoGalleryUrl,
+      externalLinks: river.externalLinks,
     };
     el.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -880,6 +900,10 @@ export function createGeoOverlay3D(
       }
     });
     cityBarsGroup.visible = opts.showCityBars;
+    const starterOnly = opts.starterCitiesOnly ?? true;
+    for (const c of cityBarRefs) {
+      c.mesh.visible = !starterOnly || STARTER_CITY_IDS.has(c.cityId);
+    }
     for (const pair of cityMatCache.values()) {
       pair.colMat.opacity = cityOpacity;
       pair.ringMat.opacity = cityOpacity * 0.78;
@@ -916,6 +940,7 @@ export function createGeoOverlay3D(
       if (next.showGeoLabels !== undefined) opts.showGeoLabels = next.showGeoLabels;
       if (next.showCityLabels !== undefined) opts.showCityLabels = next.showCityLabels;
       if (next.showPeakLabels !== undefined) opts.showPeakLabels = next.showPeakLabels;
+      if (next.starterCitiesOnly !== undefined) opts.starterCitiesOnly = next.starterCitiesOnly;
       syncLayerVis();
     },
     setDetailTier(tier) {
@@ -964,7 +989,9 @@ export function createGeoOverlay3D(
       riversBuilt.dotUniforms.uCamDist.value = camDist;
       if (cityBarsGroup.visible) {
         for (const c of cityBarRefs) {
-          c.flagPivot.rotation.y = 0.25 + 0.14 * Math.sin(timeSec * 2.4 + c.idx * 0.7);
+          if (c.mesh.visible) {
+            c.flagPivot.rotation.y = 0.25 + 0.14 * Math.sin(timeSec * 2.4 + c.idx * 0.7);
+          }
         }
       }
     },
@@ -1009,7 +1036,13 @@ export function createGeoOverlay3D(
           }
         }
         if (a.kind === 'city') {
-          if (!allowCities || (!a.alwaysShowLabel && (a.popM ?? 0) < minCityPopM)) {
+          const starterOnly = opts.starterCitiesOnly ?? true;
+          if (
+            !allowCities ||
+            (starterOnly
+              ? !STARTER_CITY_IDS.has(a.info.id)
+              : !a.alwaysShowLabel && (a.popM ?? 0) < minCityPopM)
+          ) {
             a.el.style.display = 'none';
             continue;
           }
@@ -1039,7 +1072,7 @@ export function createGeoOverlay3D(
         }
         const sx = (_tmpProj.x * 0.5 + 0.5) * viewportW;
         const sy = (-_tmpProj.y * 0.5 + 0.5) * viewportH;
-        if (sx < 36 || sx > viewportW - 36 || sy < 70 || sy > viewportH - 64) {
+        if (sx < 36 || sx > viewportW - 36 || sy < 84 || sy > viewportH - 64) {
           a.el.style.display = 'none';
           continue;
         }
@@ -1103,9 +1136,8 @@ export function createGeoOverlay3D(
         c.a.el.style.display = 'block';
         c.a.el.style.left = `${c.sx.toFixed(1)}px`;
         c.a.el.style.top = `${c.sy.toFixed(1)}px`;
-        const interactive = overviewMode || c.a.kind === 'peak' || Boolean(c.a.alwaysShowLabel);
-        c.a.el.style.pointerEvents = interactive ? 'auto' : 'none';
-        c.a.el.style.cursor = interactive ? 'pointer' : 'default';
+        c.a.el.style.pointerEvents = 'auto';
+        c.a.el.style.cursor = 'pointer';
         shown += 1;
       }
     },

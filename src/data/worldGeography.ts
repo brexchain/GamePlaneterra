@@ -34,6 +34,11 @@ export interface WorldRiverEntry {
   animals: string;
   funFact: string;
   points: ReadonlyArray<[number, number]>; // [lon, lat]
+  webcamUrl?: string;
+  webcamLabel?: string;
+  wikipediaUrl?: string;
+  photoGalleryUrl?: string;
+  externalLinks?: ReadonlyArray<GeoExternalLink>;
 }
 
 export interface PeakGeoInfo {
@@ -51,6 +56,7 @@ export interface PeakGeoInfo {
   liveNote?: string;
   wikipediaUrl?: string;
   photoGalleryUrl?: string;
+  externalLinks?: ReadonlyArray<GeoExternalLink>;
 }
 
 export interface GeoInfoCardData {
@@ -324,6 +330,13 @@ export const WORLD_CITY_POPULATIONS: ReadonlyArray<CityPopulationEntry> = [
     knownFor: 'Capital of classical music (Mozart & Beethoven) & cozy cafés',
     animals: 'White Lipizzaner dancing stallions at the Spanish Riding School',
     funFact: 'Vienna’s Prater park has a giant historic Ferris wheel spinning since 1897!',
+    externalLinks: [
+      { label: 'Vienna Arsenal · 360° Panomax', url: 'https://wien.panomax.com/arsenal', tag: '360° Live' },
+      { label: 'Vienna Skyline · 360° Panomax', url: 'https://kronen-zeitung.panomax.com/wien', tag: '360° Live' },
+      { label: 'Hainburg Danube · 360° Panomax', url: 'https://www.panomax.com/hainburg', tag: 'Danube 360°' },
+      { label: 'Dachstein Alps · 360° Panomax', url: 'https://dachstein.panomax.com/', tag: 'Alps 360°' },
+      { label: 'Vienna · Wiki', url: 'https://en.wikipedia.org/wiki/Vienna', tag: 'Info' },
+    ],
   },
   {
     id: 'stockholm', name: 'Stockholm', country: 'Sweden', flag: '🇸🇪', continent: 'Europe', lat: 59.33, lon: 18.07, popM: 1.7,
@@ -605,6 +618,8 @@ export const WORLD_CITY_POPULATIONS: ReadonlyArray<CityPopulationEntry> = [
     animals: 'Magellanic penguins (Magdalena Island), Commerson’s dolphins & humpback whales',
     funFact: 'Nearly all private flights to Union Glacier, Mount Vinson, and the South Pole depart from Punta Arenas — making it the northern hub for Antarctic deep-field exploration!',
     externalLinks: [
+      { label: 'Explora Australis · 24/7 Live Sun', url: 'https://www.youtube.com/@ExploraAustralis/live', tag: 'YouTube Live' },
+      { label: 'Explora Australis Channel', url: 'https://www.youtube.com/@ExploraAustralis', tag: 'YouTube' },
       { label: 'ALE · Union Glacier Flights', url: 'https://antarctic-logistics.com/', tag: 'Deep Field' },
       { label: 'Aerovías DAP (PUQ)', url: 'https://www.dapairline.com/', tag: 'Day & Charter' },
       { label: 'Antarctica21 Fly-Cruise', url: 'https://www.antarctica21.com/', tag: 'King George Is.' },
@@ -753,6 +768,14 @@ export const WORLD_RIVERS: ReadonlyArray<WorldRiverEntry> = [
       [8.2, 48.0], [11.9, 49.0], [16.4, 48.2], [19.0, 47.5], [20.5, 44.8],
       [24.0, 43.7], [28.0, 44.5], [29.6, 45.2],
     ],
+    webcamUrl: 'https://www.panomax.com/schloegen',
+    webcamLabel: 'Danube Loop · 360° Panomax',
+    wikipediaUrl: 'https://en.wikipedia.org/wiki/Danube',
+    externalLinks: [
+      { label: 'Schlögen Danube Loop · 360° Panomax', url: 'https://www.panomax.com/schloegen', tag: '360° Live' },
+      { label: 'Hainburg Schlossberg · 360° Panomax', url: 'https://www.panomax.com/hainburg', tag: '360° Live' },
+      { label: 'Vienna Arsenal · 360° Panomax', url: 'https://wien.panomax.com/arsenal', tag: '360° Live' },
+    ],
   },
   {
     id: 'rhine', name: 'Rhine', continent: 'Europe', flag: '🇩🇪', lengthKm: 1230,
@@ -897,11 +920,11 @@ export const PEAK_GEO_INFO: Record<string, PeakGeoInfo> = {
     animals: 'Snow leopards, Himalayan tahr & yaks',
     funFact: 'Sea-shell fossils are found near Everest because those rocks used to be under an ancient ocean!',
     webcamType: 'portal',
-    webcamUrl: 'https://www.panomax.com/',
-    webcamLabel: 'Hotel Everest View (Panomax)',
+    webcamUrl: 'https://himalayas.panomax.com/',
+    webcamLabel: 'Everest View · 360° Panomax',
     secondaryWebcamUrl: 'https://www.evk2.org/',
     secondaryWebcamLabel: 'Ev-K2-CNR Pyramid Obs.',
-    liveNote: 'No permanent summit cam exists; free regional cameras operate from Namche Bazaar (3,880 m) and Pyramid Observatory (5,050 m) during daylight.',
+    liveNote: 'Direct 360° interactive Panomax panorama from Hotel Everest View (3,880 m) facing Mount Everest, Lhotse & Ama Dablam.',
     wikipediaUrl: 'https://en.wikipedia.org/wiki/Mount_Everest',
     photoGalleryUrl: 'https://commons.wikimedia.org/wiki/Category:Mount_Everest',
   },
@@ -1027,13 +1050,17 @@ export const PEAK_GEO_INFO: Record<string, PeakGeoInfo> = {
     funFact: 'An 11.6 km highway tunnel lets cars drive straight through the solid rock beneath it!',
     webcamType: 'liveSnapshot',
     webcamPreviewUrl: 'https://www.webcam-montblanc.com/2026/api/image.php',
-    webcamUrl: 'https://www.webcam-montblanc.com/',
-    webcamLabel: 'Mont-Blanc Live Network',
-    secondaryWebcamUrl: 'https://www.montblancnaturalresort.com/',
-    secondaryWebcamLabel: 'Compagnie du Mont Blanc',
-    liveNote: 'Direct live Alpine camera snapshot from the Mont-Blanc region network (dark frames occur at night CET).',
+    webcamUrl: 'https://www.courmayeur-youla.panomax.com/',
+    webcamLabel: 'Mont Blanc · 360° Panomax',
+    secondaryWebcamUrl: 'https://www.webcam-montblanc.com/',
+    secondaryWebcamLabel: 'Mont-Blanc Live Network',
+    liveNote: 'Direct 360° Panomax panorama from Courmayeur facing the Mont Blanc massif plus live Alpine network snapshots.',
     wikipediaUrl: 'https://en.wikipedia.org/wiki/Mont_Blanc',
     photoGalleryUrl: 'https://commons.wikimedia.org/wiki/Category:Mont_Blanc',
+    externalLinks: [
+      { label: 'Dachstein Alps · 360° Panomax', url: 'https://dachstein.panomax.com/', tag: 'Alps 360°' },
+      { label: 'Zugspitze · 360° Panomax', url: 'https://ehrwald.panomax.com/zugspitze', tag: 'Alps 360°' },
+    ],
   },
   'Mauna Kea': {
     country: 'Hawaii, USA', flag: '🇺🇸',

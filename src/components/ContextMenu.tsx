@@ -294,6 +294,7 @@ const EYE_ALT_PRESETS: Array<{
 
 const LIVE_OVERLAY_LAYERS: Array<[keyof LayerToggles, string]> = [
   ['flightRoutes', 'Flight Routes & Planes'],
+  ['flightRadar', 'Flight Radar (Yellow Planes)'],
   ['yachtRoutes', 'World-Record Yachts'],
   ['weatherClouds', 'Live Weather & Clouds'],
   ['issOrbit', 'ISS Orbit & Trail'],
@@ -2748,6 +2749,17 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
             }`}
           >
             Layers Tray
+          </button>
+          <button
+            type="button"
+            onClick={() => onSelectBottomTab(activeBottomTab === 'flightRadar' ? null : 'flightRadar')}
+            className={`py-1.5 px-2 rounded text-[10.5px] border cursor-pointer ${
+              activeBottomTab === 'flightRadar'
+                ? 'bg-yellow-500 text-slate-950 border-yellow-300 font-semibold'
+                : 'bg-slate-900/75 text-yellow-200 border-slate-700/60'
+            }`}
+          >
+            Radar Tray
           </button>
           <button
             type="button"
