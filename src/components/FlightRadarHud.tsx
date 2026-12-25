@@ -4,6 +4,7 @@ import type { FlightRadarMode, FlightRadarPlane, FlightRadarSnapshot } from '../
 
 interface FlightRadarHudProps {
   radar: FlightRadarSnapshot;
+  exaggeration: number;
   onSetMode: (mode: FlightRadarMode) => void;
   onRefresh: () => void;
   onToggleTrails: (show: boolean) => void;
@@ -14,6 +15,7 @@ interface FlightRadarHudProps {
 
 export const FlightRadarHud: React.FC<FlightRadarHudProps> = ({
   radar,
+  exaggeration,
   onSetMode,
   onRefresh,
   onToggleTrails,
@@ -124,12 +126,14 @@ export const FlightRadarHud: React.FC<FlightRadarHudProps> = ({
           </div>
         ) : radar.mode === 'live' ? (
           <span>
-            12 global hubs ({radar.hubsOk}/{radar.hubsTotal} online)
-            {updatedLabel ? ` · ${updatedLabel}` : ''} · tap any yellow plane
+            {radar.sourceLabel.toLowerCase().includes('global')
+              ? 'Global live coverage'
+              : `${radar.hubsTotal} hubs (${radar.hubsOk}/${radar.hubsTotal} online)`}
+            {updatedLabel ? ` · ${updatedLabel}` : ''} · {Math.round(exaggeration)}× True Alt (Globe→Flat)
           </span>
         ) : (
           <span>
-            {radar.totalDailyFlights.toLocaleString()} daily flights synced to simulation clock · tap any yellow plane
+            {radar.totalDailyFlights.toLocaleString()} flights · {Math.round(exaggeration)}× True Alt (Globe→Flat)
           </span>
         )}
       </div>
@@ -152,6 +156,11 @@ export const FlightRadarHud: React.FC<FlightRadarHudProps> = ({
                 >
                   {sel.isLive ? 'Live' : '24h Sim'}
                 </span>
+                {Math.abs(sel.lat) >= 66.5 && (
+                  <span className="rounded px-1.5 py-0.5 text-[9px] font-bold uppercase bg-cyan-500/20 text-cyan-200">
+                    Polar
+                  </span>
+                )}
               </div>
               <div className="truncate text-[10px] text-slate-300">
                 {sel.origin && sel.dest ? `${sel.origin} → ${sel.dest} · ` : ''}

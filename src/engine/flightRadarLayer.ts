@@ -7,6 +7,7 @@ import type {
 import {
   evaluateDailyFlights,
   getTotalDailyFlightCount,
+  RADAR_AIRPORTS,
 } from '../data/flightRadarSchedule';
 import {
   DISK_RAD,
@@ -16,7 +17,68 @@ import {
   RAD_DEG,
 } from './astronomy';
 
-const MAX_PLANES = 1800;
+const MAX_PLANES = 2400;
+const EXTRA_IATA_COORDS: Record<string, [number, number]> = {
+  // North America
+  BOS: [42.36, -71.01], EWR: [40.69, -74.17], LGA: [40.78, -73.87], IAD: [38.95, -77.46],
+  DCA: [38.85, -77.04], BWI: [39.18, -76.67], PHL: [39.87, -75.24], CLT: [35.21, -80.94],
+  MCO: [28.43, -81.31], FLL: [26.07, -80.15], TPA: [27.98, -82.53], DTW: [42.21, -83.35],
+  MSP: [44.88, -93.22], MDW: [41.79, -87.75], IAH: [29.99, -95.34], HOU: [29.65, -95.28],
+  AUS: [30.19, -97.67], SAT: [29.53, -98.47], PHX: [33.43, -112.01], LAS: [36.08, -115.15],
+  SLC: [40.79, -111.98], SAN: [32.73, -117.19], PDX: [45.59, -122.60], SJC: [37.36, -121.93],
+  OAK: [37.72, -122.22], YUL: [45.47, -73.74], YYC: [51.11, -114.02], YEG: [53.31, -113.58],
+  YOW: [45.32, -75.67], YHZ: [44.88, -63.51], CUN: [21.04, -86.88], GDL: [20.52, -103.31],
+  MTY: [25.78, -100.11], SJU: [18.44, -66.00], NAS: [25.04, -77.47], HAV: [22.99, -82.41],
+  // South & Central America
+  MDE: [6.16, -75.42], CLO: [3.54, -76.38], UIO: [-0.13, -78.36], GYE: [-2.16, -79.88],
+  CCS: [10.60, -66.99], SJO: [9.99, -84.21], SAL: [13.44, -89.06], GUA: [14.58, -90.53],
+  BSB: [-15.87, -47.92], CNF: [-19.62, -43.97], POA: [-29.99, -51.17], REC: [-8.13, -34.92],
+  SSA: [-12.91, -38.32], CWB: [-25.53, -49.18], VVI: [-17.64, -63.14], ASU: [-25.24, -57.52],
+  MVD: [-34.84, -56.03], COR: [-31.32, -64.21], USH: [-54.84, -68.30],
+  // Europe
+  LGW: [51.15, -0.19], STN: [51.88, 0.23], MAN: [53.35, -2.27], EDI: [55.95, -3.37],
+  GLA: [55.87, -4.43], BHX: [52.45, -1.75], DUB: [53.42, -6.27], ORY: [48.72, 2.38],
+  NCE: [43.66, 7.22], LYS: [45.73, 5.08], MRS: [43.44, 5.22], TLS: [43.63, 1.36],
+  BRU: [50.90, 4.48], LUX: [49.62, 6.20], GVA: [46.24, 6.11], BSL: [47.59, 7.53],
+  BER: [52.37, 13.52], DUS: [51.29, 6.77], HAM: [53.63, 9.99], STR: [48.69, 9.22],
+  CGN: [50.87, 7.14], BCN: [41.30, 2.08], PMI: [39.55, 2.74], AGP: [36.67, -4.50],
+  ALC: [38.28, -0.56], VLC: [39.49, -0.48], OPO: [41.25, -8.68], FAO: [37.01, -7.97],
+  MXP: [45.63, 8.73], LIN: [45.45, 9.28], VCE: [45.51, 12.35], NAP: [40.89, 14.29],
+  BGY: [45.67, 9.70], CPH: [55.62, 12.66], BGO: [60.29, 5.22], GOT: [57.66, 12.28],
+  WAW: [52.17, 20.97], PRG: [50.10, 14.26], BUD: [47.44, 19.26], OTP: [44.57, 26.10],
+  SOF: [42.70, 23.41], BEG: [44.82, 20.31], ZAG: [45.74, 16.07], SKG: [40.52, 22.97],
+  HER: [35.34, 25.18], LCA: [34.88, 33.62], SAW: [40.90, 29.31], AYT: [36.90, 30.80],
+  ESB: [40.13, 33.00], ADB: [38.29, 27.16], LED: [59.80, 30.26], DME: [55.41, 37.91],
+  VKO: [55.60, 37.27], TOS: [69.68, 18.92], LYR: [78.25, 15.47],
+  // Middle East & Africa
+  RUH: [24.96, 46.70], JED: [21.68, 39.16], DMM: [26.47, 49.80], KWI: [29.23, 47.97],
+  BAH: [26.27, 50.63], MCT: [23.59, 58.28], SHJ: [25.33, 55.52], AMM: [31.72, 35.99],
+  TLV: [32.01, 34.89], BEY: [33.82, 35.49], BGW: [33.26, 44.23], IKA: [35.42, 51.15],
+  ALG: [36.69, 3.22], TUN: [36.85, 10.23], RAK: [31.61, -8.04], DSS: [14.67, -17.07],
+  ACC: [5.61, -0.17], ABV: [9.01, 7.26], DAR: [-6.88, 39.20], EBB: [0.04, 32.44],
+  KGL: [-1.97, 30.14], DUR: [-29.61, 31.12], WDH: [-22.48, 17.47], MRU: [-20.43, 57.68],
+  // Asia & Oceania
+  BLR: [13.20, 77.71], MAA: [12.99, 80.17], HYD: [17.24, 78.43], CCU: [22.65, 88.45],
+  COK: [10.15, 76.40], AMD: [23.07, 72.63], CMB: [7.18, 79.88], DAC: [23.84, 90.40],
+  KTM: [27.70, 85.36], ISB: [33.55, 72.83], KHI: [24.91, 67.16], LHE: [31.52, 74.40],
+  TAS: [41.26, 69.28], ALA: [43.35, 77.04], GYD: [40.47, 50.05], TBS: [41.67, 44.95],
+  DMK: [13.91, 100.61], HKT: [8.11, 98.32], CNX: [18.77, 98.96], HAN: [21.22, 105.81],
+  SGN: [10.82, 106.65], PNH: [11.55, 104.84], RGN: [16.91, 96.13], SUB: [-7.38, 112.79],
+  DPS: [-8.75, 115.17], CEB: [10.31, 123.98], KIX: [34.43, 135.24], NGO: [34.86, 136.81],
+  FUK: [33.59, 130.45], CTS: [42.78, 141.69], OKA: [26.20, 127.65], GMP: [37.56, 126.79],
+  PUS: [35.18, 128.94], CJU: [33.51, 126.49], PKX: [39.51, 116.41], SHA: [31.20, 121.34],
+  CAN: [23.39, 113.30], SZX: [22.64, 113.81], CTU: [30.58, 103.95], TFU: [30.31, 104.44],
+  CKG: [29.72, 106.64], KMG: [25.10, 102.93], XIY: [34.45, 108.75], HGH: [30.23, 120.43],
+  WUH: [30.78, 114.21], CSX: [28.19, 113.22], XMN: [24.54, 118.13], NKG: [31.74, 118.86],
+  BNE: [-27.38, 153.12], ADL: [-34.95, 138.53], CBR: [-35.31, 149.20], OOL: [-28.16, 153.50],
+  WLG: [-41.33, 174.81], CHC: [-43.49, 172.53], NAN: [-17.76, 177.44], PPT: [-17.56, -149.61],
+  GUM: [13.48, 144.80],
+};
+
+const AIRPORT_BY_IATA = new Map<string, { lat: number; lon: number }>([
+  ...Object.entries(EXTRA_IATA_COORDS).map(([code, [lat, lon]]) => [code, { lat, lon }] as const),
+  ...RADAR_AIRPORTS.map((a) => [a.iata, { lat: a.lat, lon: a.lon }] as const),
+]);
 const AUTO_POLL_INTERVAL_MS = 45_000;
 const ARC_SEGMENTS = 64;
 
@@ -152,13 +214,21 @@ function createSelectionRingTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function stepDestinationLatLon(
+function computeTrueHeightUnits(altFt: number, groundM: number, uHS: number): number {
+  const terrainClear = Math.max(0, Number.isFinite(groundM) ? groundM : 0) * uHS + 0.45;
+  if (!Number.isFinite(altFt) || altFt <= 50) return terrainClear;
+  const mslM = altFt * 0.3048;
+  return Math.max(mslM * uHS, terrainClear);
+}
+
+function stepDestinationOnGlobe(
   latDeg: number,
   lonDeg: number,
   headingDeg: number,
   distKm: number
-): [number, number] {
+): [number, number, number] {
   const ang = distKm / EARTH_RADIUS_KM;
+  if (Math.abs(ang) < 1e-9) return [latDeg, lonDeg, headingDeg];
   const brng = headingDeg * RAD_DEG;
   const phi1 = latDeg * RAD_DEG;
   const lam1 = lonDeg * RAD_DEG;
@@ -176,11 +246,19 @@ function stepDestinationLatLon(
       cosAng - sinPhi1 * sinPhi2
     );
 
+  // Spherical forward azimuth at destination (polar-crossing safe across 90°N)
+  const cosPhi2 = Math.cos(phi2);
+  const yBack = Math.sin(lam1 - lam2) * cosPhi1;
+  const xBack = cosPhi2 * sinPhi1 - sinPhi2 * cosPhi1 * Math.cos(lam1 - lam2);
+  const fwdHeading =
+    Math.abs(yBack) < 1e-12 && Math.abs(xBack) < 1e-12
+      ? headingDeg
+      : ((Math.atan2(-yBack, -xBack) / RAD_DEG) + 360) % 360;
+
   const lat2 = phi2 / RAD_DEG;
-  let lon2 = lam2 / RAD_DEG;
-  if (lon2 > 180) lon2 -= 360;
-  if (lon2 < -180) lon2 += 360;
-  return [lat2, lon2];
+  let lon2 = (((lam2 / RAD_DEG) + 180) % 360 + 360) % 360 - 180;
+  if (lon2 === -180 && lam2 > 0) lon2 = 180;
+  return [lat2, lon2, fwdHeading];
 }
 
 function greatCirclePoint(
@@ -266,8 +344,9 @@ export function createFlightRadarLayer(onStateChange?: () => void): FlightRadarL
   ringMesh.renderOrder = 31;
   group.add(ringMesh);
 
-  // Heading trails for all active planes (subtle yellow wake segments)
-  const trailPositions = new Float32Array(MAX_PLANES * 2 * 3);
+  // Heading wake trails for all active planes (3-segment Globe great-circle projection per aircraft)
+  const TRAIL_SEGS_PER_PLANE = 3;
+  const trailPositions = new Float32Array(MAX_PLANES * TRAIL_SEGS_PER_PLANE * 2 * 3);
   const trailGeo = new THREE.BufferGeometry();
   trailGeo.setAttribute('position', new THREE.BufferAttribute(trailPositions, 3));
   trailGeo.setDrawRange(0, 0);
@@ -309,7 +388,7 @@ export function createFlightRadarLayer(onStateChange?: () => void): FlightRadarL
   let sourceLabel = 'Live ADS-B';
   let lastLiveSourceLabel = 'Live ADS-B';
   let hubsOk = 0;
-  let hubsTotal = 12;
+  let hubsTotal = 3;
   let updatedAt: number | null = null;
   let lastPollAtMs = 0;
   let lastDayEvalSimMs = NaN;
@@ -413,22 +492,36 @@ export function createFlightRadarLayer(onStateChange?: () => void): FlightRadarL
 
       const list = Array.isArray(data.planes) ? data.planes : [];
       hubsOk = typeof data.hubsOk === 'number' ? data.hubsOk : 0;
-      hubsTotal = typeof data.hubsTotal === 'number' ? data.hubsTotal : 12;
+      hubsTotal = typeof data.hubsTotal === 'number' ? data.hubsTotal : 15;
       updatedAt = typeof data.updatedAt === 'number' ? data.updatedAt : Date.now();
       hasFetchedLiveOnce = true;
 
       if (list.length > 0) {
         livePlanes.length = 0;
         for (let i = 0; i < list.length && i < MAX_PLANES; i++) {
-          livePlanes.push({ ...list[i] });
+          const item = { ...list[i] };
+          if (item.origin && item.dest && typeof item.originLat !== 'number') {
+            const oAp = AIRPORT_BY_IATA.get(item.origin);
+            const dAp = AIRPORT_BY_IATA.get(item.dest);
+            if (oAp && dAp) {
+              item.originLat = oAp.lat;
+              item.originLon = oAp.lon;
+              item.destLat = dAp.lat;
+              item.destLon = dAp.lon;
+            }
+          }
+          livePlanes.push(item);
         }
-        if (mode === 'live') activePlanes = livePlanes;
-        sourceLabel = data.source && data.source !== 'unavailable'
+        const liveLabel = data.source && data.source !== 'unavailable'
           ? `Live · ${data.source}`
           : 'Live ADS-B';
-        lastLiveSourceLabel = sourceLabel;
-        error = null;
-      } else {
+        lastLiveSourceLabel = liveLabel;
+        if (mode === 'live') {
+          activePlanes = livePlanes;
+          sourceLabel = liveLabel;
+          error = null;
+        }
+      } else if (mode === 'live') {
         error = 'Live ADS-B returned 0 planes — showing 24h Day Sim';
         sourceLabel = '24h Day Sim (fallback)';
         mode = 'day24';
@@ -438,12 +531,14 @@ export function createFlightRadarLayer(onStateChange?: () => void): FlightRadarL
       }
     } catch (err: unknown) {
       if (disposed || (err instanceof DOMException && err.name === 'AbortError')) return;
-      error = 'Live ADS-B unavailable — switched to 24h Day Sim';
-      sourceLabel = '24h Day Sim (offline)';
-      mode = 'day24';
-      evaluateDailyFlights(lastSimTimeMs, dayPlanes);
-      activePlanes = dayPlanes;
-      lastDayEvalSimMs = lastSimTimeMs;
+      if (mode === 'live') {
+        error = 'Live ADS-B unavailable — switched to 24h Day Sim';
+        sourceLabel = '24h Day Sim (offline)';
+        mode = 'day24';
+        evaluateDailyFlights(lastSimTimeMs, dayPlanes);
+        activePlanes = dayPlanes;
+        lastDayEvalSimMs = lastSimTimeMs;
+      }
     } finally {
       if (abortCtrl === ctrl) abortCtrl = null;
       loading = false;
@@ -473,6 +568,11 @@ export function createFlightRadarLayer(onStateChange?: () => void): FlightRadarL
         void fetchLive();
       }
     } else {
+      if (abortCtrl) {
+        abortCtrl.abort();
+        abortCtrl = null;
+      }
+      loading = false;
       sourceLabel = '24h Day Sim';
       evaluateDailyFlights(lastSimTimeMs, dayPlanes);
       activePlanes = dayPlanes;
@@ -568,15 +668,16 @@ export function createFlightRadarLayer(onStateChange?: () => void): FlightRadarL
     }
 
     if (mode === 'live') {
-      // Smooth dead-reckoning between live polls using real heading & ground speed
+      // Smooth spherical dead-reckoning between live polls (updates both lat/lon and forward azimuth across poles)
       if (dt > 0 && dt < 2) {
         for (let i = 0; i < livePlanes.length; i++) {
           const p = livePlanes[i];
           if (p.speedKt < 25) continue;
           const distKm = (p.speedKt * 1.852 * dt) / 3600;
-          const [lat2, lon2] = stepDestinationLatLon(p.lat, p.lon, p.headingDeg, distKm);
+          const [lat2, lon2, hdg2] = stepDestinationOnGlobe(p.lat, p.lon, p.headingDeg, distKm);
           p.lat = lat2;
           p.lon = lon2;
+          p.headingDeg = hdg2;
         }
       }
       activePlanes = livePlanes;
@@ -613,19 +714,36 @@ export function createFlightRadarLayer(onStateChange?: () => void): FlightRadarL
 
       const s = ((90 - p.lat) / 180) * DISK_RAD;
       const gAltM = sampleGroundM(p.lon, p.lat);
-      const cruiseM = Math.max(400, p.altFt * 0.3048);
-      const altExagWorld = Math.min(18, cruiseM * 0.00055);
-      const h = Math.max(0, gAltM) * uHS + 2.6 + altExagWorld;
+      const h = computeTrueHeightUnits(p.altFt, gAltM, uHS);
 
       morphPos(s, p.lon, h, gK, gY, _pos);
       morphNormal(s, p.lon, gK, _up);
 
-      // True heading tangent vector (works seamlessly on Flat Disk AND 3D Globe)
-      const [fwdLat, fwdLon] = stepDestinationLatLon(p.lat, p.lon, p.headingDeg, 120);
-      const sFwd = ((90 - fwdLat) / 180) * DISK_RAD;
-      morphPos(sFwd, fwdLon, h, gK, gY, _pos2);
+      // Compute forward tangent directly on the 3D Globe (then projected to Flat Plane) to eliminate North Pole heading singularities
+      const hasRouteEndpoints =
+        typeof p.originLat === 'number' &&
+        typeof p.originLon === 'number' &&
+        typeof p.destLat === 'number' &&
+        typeof p.destLon === 'number' &&
+        typeof p.progress === 'number';
 
-      _fwd.subVectors(_pos2, _pos);
+      if (hasRouteEndpoints) {
+        const pAhead = Math.min(1, (p.progress as number) + 0.0025);
+        const pBehind = Math.max(0, (p.progress as number) - 0.0025);
+        const [bLat, bLon] = greatCirclePoint(p.originLat!, p.originLon!, p.destLat!, p.destLon!, pBehind);
+        const [aLat, aLon] = greatCirclePoint(p.originLat!, p.originLon!, p.destLat!, p.destLon!, pAhead);
+        const sB = ((90 - bLat) / 180) * DISK_RAD;
+        const sA = ((90 - aLat) / 180) * DISK_RAD;
+        morphPos(sB, bLon, h, gK, gY, _posTail);
+        morphPos(sA, aLon, h, gK, gY, _pos2);
+        _fwd.subVectors(_pos2, _posTail);
+      } else {
+        const [fwdLat, fwdLon] = stepDestinationOnGlobe(p.lat, p.lon, p.headingDeg, 25);
+        const sFwd = ((90 - fwdLat) / 180) * DISK_RAD;
+        morphPos(sFwd, fwdLon, h, gK, gY, _pos2);
+        _fwd.subVectors(_pos2, _pos);
+      }
+
       // Project onto tangent plane perpendicular to _up
       _fwd.addScaledVector(_up, -_fwd.dot(_up));
       if (_fwd.lengthSq() < 1e-6) {
@@ -649,20 +767,54 @@ export function createFlightRadarLayer(onStateChange?: () => void): FlightRadarL
       localPositions[o + 2] = _pos.z;
 
       if (showTrails && p.speedKt > 40) {
-        const tailKm = mode === 'day24' ? 420 : 210;
-        const revHdg = (p.headingDeg + 180) % 360;
-        const [tLat, tLon] = stepDestinationLatLon(p.lat, p.lon, revHdg, tailKm);
-        const sTail = ((90 - tLat) / 180) * DISK_RAD;
-        morphPos(sTail, tLon, Math.max(2.0, h - 0.12), gK, gY, _posTail);
+        _posTail.copy(_pos);
+        if (hasRouteEndpoints && (p.progress as number) > 0.004) {
+          const span = Math.min(p.progress as number, 0.065);
+          for (let seg = 1; seg <= TRAIL_SEGS_PER_PLANE; seg++) {
+            const tSeg = Math.max(0, (p.progress as number) - (span * seg) / TRAIL_SEGS_PER_PLANE);
+            const [tLat, tLon] = greatCirclePoint(p.originLat!, p.originLon!, p.destLat!, p.destLon!, tSeg);
+            const sSeg = ((90 - tLat) / 180) * DISK_RAD;
+            const segGroundM = sampleGroundM(tLon, tLat);
+            const hSeg = computeTrueHeightUnits(p.altFt * (1 - 0.04 * seg), segGroundM, uHS);
+            morphPos(sSeg, tLon, hSeg, gK, gY, _pos2);
 
-        const idx = trailVertCount * 3;
-        trailPositions[idx] = _pos.x;
-        trailPositions[idx + 1] = _pos.y;
-        trailPositions[idx + 2] = _pos.z;
-        trailPositions[idx + 3] = _posTail.x;
-        trailPositions[idx + 4] = _posTail.y;
-        trailPositions[idx + 5] = _posTail.z;
-        trailVertCount += 2;
+            const idx = trailVertCount * 3;
+            trailPositions[idx] = _posTail.x;
+            trailPositions[idx + 1] = _posTail.y;
+            trailPositions[idx + 2] = _posTail.z;
+            trailPositions[idx + 3] = _pos2.x;
+            trailPositions[idx + 4] = _pos2.y;
+            trailPositions[idx + 5] = _pos2.z;
+            trailVertCount += 2;
+            _posTail.copy(_pos2);
+          }
+        } else {
+          let curLat = p.lat;
+          let curLon = p.lon;
+          let curRevHdg = (p.headingDeg + 180) % 360;
+          const stepKm = 70;
+          for (let seg = 1; seg <= TRAIL_SEGS_PER_PLANE; seg++) {
+            const [tLat, tLon, nextRevHdg] = stepDestinationOnGlobe(curLat, curLon, curRevHdg, stepKm);
+            const sSeg = ((90 - tLat) / 180) * DISK_RAD;
+            const segGroundM = sampleGroundM(tLon, tLat);
+            const hSeg = computeTrueHeightUnits(p.altFt, segGroundM, uHS);
+            morphPos(sSeg, tLon, hSeg, gK, gY, _pos2);
+
+            const idx = trailVertCount * 3;
+            trailPositions[idx] = _posTail.x;
+            trailPositions[idx + 1] = _posTail.y;
+            trailPositions[idx + 2] = _posTail.z;
+            trailPositions[idx + 3] = _pos2.x;
+            trailPositions[idx + 4] = _pos2.y;
+            trailPositions[idx + 5] = _pos2.z;
+            trailVertCount += 2;
+
+            curLat = tLat;
+            curLon = tLon;
+            curRevHdg = nextRevHdg;
+            _posTail.copy(_pos2);
+          }
+        }
       }
     }
 
@@ -673,7 +825,7 @@ export function createFlightRadarLayer(onStateChange?: () => void): FlightRadarL
     trailGeo.setDrawRange(0, trailVertCount);
     trailAttr.needsUpdate = true;
 
-    // Selection ring + full route arc for scheduled flights
+    // Selection ring + full Globe->Flat projected great-circle route arc scaled by uHS
     if (selIdx >= 0) {
       const sel = activePlanes[selIdx];
       const o = selIdx * 3;
@@ -699,12 +851,21 @@ export function createFlightRadarLayer(onStateChange?: () => void): FlightRadarL
         typeof sel.destLon === 'number'
       ) {
         const arcAttr = arcGeo.getAttribute('position') as THREE.BufferAttribute;
+        // Infer nominal cruise altitude from current flight state so climb/cruise/descent arc matches aircraft height
+        let cruiseFt = sel.altFt > 25000 ? sel.altFt : 37000;
+        if (typeof sel.progress === 'number' && sel.progress > 0.08 && sel.progress < 0.92 && sel.altFt > 1000) {
+          cruiseFt = sel.altFt;
+        }
         for (let k = 0; k <= ARC_SEGMENTS; k++) {
           const t = k / ARC_SEGMENTS;
           const [latK, lonK] = greatCirclePoint(sel.originLat, sel.originLon, sel.destLat, sel.destLon, t);
           const sK = ((90 - latK) / 180) * DISK_RAD;
-          const arcLift = Math.sin(t * Math.PI) * 14 + 3.0;
-          morphPos(sK, lonK, arcLift, gK, gY, _pos2);
+          const gM = sampleGroundM(lonK, latK);
+          let altFactor = 1;
+          if (t < 0.08) altFactor = Math.max(0.06, t / 0.08);
+          else if (t > 0.92) altFactor = Math.max(0.06, (1 - t) / 0.08);
+          const hK = computeTrueHeightUnits(cruiseFt * altFactor, gM, uHS);
+          morphPos(sK, lonK, hK, gK, gY, _pos2);
           arcPositions[k * 3] = _pos2.x;
           arcPositions[k * 3 + 1] = _pos2.y;
           arcPositions[k * 3 + 2] = _pos2.z;

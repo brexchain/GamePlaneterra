@@ -14804,7 +14804,9 @@ export class EarthEngine {
     this.flightRadarLayer.selectPlaneById(plane.id);
     this.animateFlipTo(0);
     if (!this.eyeView) {
-      this.focusCameraOnGeo(plane.lat, plane.lon, this.gTarget ? 320 : 280);
+      const planeHeightUnits = Math.max(0, plane.altFt * 0.3048) * this.uniforms.uHS.value;
+      const dist = Math.max(this.gTarget ? 320 : 280, planeHeightUnits * 1.55 + 140);
+      this.focusCameraOnGeo(plane.lat, plane.lon, dist);
     }
     this.activePresetLabel = `${plane.callsign} · ${plane.altFt.toLocaleString()} ft · ${plane.speedKt} kt`;
     this.emitSnapshot();
@@ -14819,7 +14821,9 @@ export class EarthEngine {
     if (!this.eyeView) {
       this.focusCameraOnGeo(lat, lon, this.gTarget ? 420 : 380);
     }
-    this.flightRadarLayer.refreshLive(lat, lon);
+    if (this.flightRadarLayer.getSnapshot().mode === 'live') {
+      this.flightRadarLayer.refreshLive(lat, lon);
+    }
     this.activePresetLabel = `Radar Hub · ${label}`;
     this.emitSnapshot();
   }

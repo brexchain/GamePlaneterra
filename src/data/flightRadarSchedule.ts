@@ -49,7 +49,9 @@ export const RADAR_AIRPORTS: RadarAirport[] = [
   { iata: 'LIS', city: 'Lisbon', lat: 38.77, lon: -9.13, weight: 2.4 },
   { iata: 'ATH', city: 'Athens', lat: 37.94, lon: 23.94, weight: 2.2 },
   { iata: 'ARN', city: 'Stockholm', lat: 59.65, lon: 17.92, weight: 2.1 },
-  { iata: 'KEF', city: 'Reykjavik', lat: 63.99, lon: -22.61, weight: 1.5 },
+  { iata: 'OSL', city: 'Oslo', lat: 60.19, lon: 11.1, weight: 2.0 },
+  { iata: 'HEL', city: 'Helsinki', lat: 60.32, lon: 24.96, weight: 2.2 },
+  { iata: 'KEF', city: 'Reykjavik', lat: 63.99, lon: -22.61, weight: 1.8, hub: true },
   { iata: 'SVO', city: 'Moscow', lat: 55.97, lon: 37.41, weight: 2.6 },
   // Middle East & Africa
   { iata: 'DXB', city: 'Dubai', lat: 25.25, lon: 55.36, weight: 4.8, hub: true },
@@ -73,7 +75,7 @@ export const RADAR_AIRPORTS: RadarAirport[] = [
   { iata: 'YYZ', city: 'Toronto', lat: 43.68, lon: -79.63, weight: 3.4 },
   { iata: 'YVR', city: 'Vancouver', lat: 49.19, lon: -123.18, weight: 2.4 },
   { iata: 'DEN', city: 'Denver', lat: 39.86, lon: -104.67, weight: 3.1 },
-  { iata: 'ANC', city: 'Anchorage', lat: 61.17, lon: -149.99, weight: 1.5 },
+  { iata: 'ANC', city: 'Anchorage', lat: 61.17, lon: -149.99, weight: 2.1, hub: true },
   { iata: 'HNL', city: 'Honolulu', lat: 21.32, lon: -157.92, weight: 2.1 },
   // South America
   { iata: 'BOG', city: 'Bogota', lat: 4.7, lon: -74.15, weight: 2.8 },
@@ -155,6 +157,38 @@ function mulberry32(seed: number): () => number {
 const TOTAL_DAILY_FLIGHTS = 1400;
 const DAY_SEC = 86400;
 
+// Real commercial Trans-Polar & High-Arctic airline pairs whose spherical great circles cross >76°N–89.8°N
+const POLAR_CORRIDORS: ReadonlyArray<[string, string, string, string]> = [
+  ['JFK', 'HKG', 'CPA', 'B77W'],
+  ['HKG', 'JFK', 'CPA', 'A359'],
+  ['JFK', 'DEL', 'AIC', 'B77W'],
+  ['DEL', 'JFK', 'UAL', 'B789'],
+  ['ORD', 'DEL', 'AIC', 'B77W'],
+  ['ORD', 'PEK', 'UAL', 'B77W'],
+  ['ORD', 'HKG', 'CPA', 'A359'],
+  ['YYZ', 'HKG', 'CPA', 'A359'],
+  ['YYZ', 'DEL', 'AIC', 'B77W'],
+  ['DXB', 'LAX', 'UAE', 'A388'],
+  ['LAX', 'DXB', 'UAE', 'A388'],
+  ['DXB', 'SFO', 'UAE', 'B77W'],
+  ['DOH', 'LAX', 'QTR', 'A359'],
+  ['DOH', 'SFO', 'QTR', 'A359'],
+  ['DOH', 'SEA', 'QTR', 'B77W'],
+  ['IST', 'SFO', 'THY', 'B789'],
+  ['IST', 'LAX', 'THY', 'B77W'],
+  ['LHR', 'SFO', 'BAW', 'A388'],
+  ['FRA', 'SFO', 'DLH', 'B789'],
+  ['CDG', 'SFO', 'AFR', 'A359'],
+  ['AMS', 'SFO', 'KLM', 'B789'],
+  ['JFK', 'SIN', 'SIA', 'A359'],
+  ['SIN', 'JFK', 'SIA', 'A359'],
+  ['ANC', 'FRA', 'DLH', 'B77W'],
+  ['ANC', 'ICN', 'KAL', 'B77W'],
+  ['ANC', 'NRT', 'ANA', 'B789'],
+  ['PEK', 'JFK', 'UAL', 'B789'],
+  ['PVG', 'ORD', 'UAL', 'B789'],
+];
+
 let cachedSchedule: DailyScheduledFlight[] | null = null;
 
 function pickWeightedAirport(rng: () => number, exclude?: RadarAirport): RadarAirport {
@@ -188,20 +222,40 @@ export function getDailyFlightSchedule(): DailyScheduledFlight[] {
   const rng = mulberry32(20261224);
   const out: DailyScheduledFlight[] = [];
 
-  for (let i = 0; i < TOTAL_DAILY_FLIGHTS; i++) {
-    const origin = pickWeightedAirport(rng);
-    let dest = pickWeightedAirport(rng, origin);
-    let distKm = haversineKm(origin.lat, origin.lon, dest.lat, dest.lon);
+  const airportByIata = new Map(RADAR_AIRPORTS.map((a) => [a.iata, a]));
+  const polarCount = 112; // Dedicated Trans-Polar Arctic corridor flights
 
-    // Avoid unrealistically tiny or overly rare ultra-long pairs (>16,800 km)
-    for (let attempt = 0; attempt < 5 && (distKm < 260 || distKm > 16800); attempt++) {
+  for (let i = 0; i < TOTAL_DAILY_FLIGHTS; i++) {
+    let origin: RadarAirport;
+    let dest: RadarAirport;
+    let distKm: number;
+    let forcedAirline: string | null = null;
+    let forcedType: string | null = null;
+
+    if (i < polarCount) {
+      const corridor = POLAR_CORRIDORS[i % POLAR_CORRIDORS.length];
+      origin = airportByIata.get(corridor[0]) ?? pickWeightedAirport(rng);
+      dest = airportByIata.get(corridor[1]) ?? pickWeightedAirport(rng, origin);
+      distKm = haversineKm(origin.lat, origin.lon, dest.lat, dest.lon);
+      forcedAirline = corridor[2];
+      forcedType = corridor[3];
+    } else {
+      origin = pickWeightedAirport(rng);
       dest = pickWeightedAirport(rng, origin);
       distKm = haversineKm(origin.lat, origin.lon, dest.lat, dest.lon);
+
+      // Avoid unrealistically tiny or overly rare ultra-long pairs (>16,800 km)
+      for (let attempt = 0; attempt < 5 && (distKm < 260 || distKm > 16800); attempt++) {
+        dest = pickWeightedAirport(rng, origin);
+        distKm = haversineKm(origin.lat, origin.lon, dest.lat, dest.lon);
+      }
+      if (distKm < 220) distKm = 450;
     }
-    if (distKm < 220) distKm = 450;
 
     // Pick suitable aircraft for stage length
-    const candidates = AIRCRAFT_TYPES.filter((t) => distKm >= t.minKm && distKm <= t.maxKm);
+    const candidates = forcedType
+      ? AIRCRAFT_TYPES.filter((t) => t.code === forcedType)
+      : AIRCRAFT_TYPES.filter((t) => distKm >= t.minKm && distKm <= t.maxKm);
     const ac = candidates.length > 0
       ? candidates[Math.floor(rng() * candidates.length)]
       : AIRCRAFT_TYPES[3];
@@ -209,8 +263,13 @@ export function getDailyFlightSchedule(): DailyScheduledFlight[] {
     const speedKt = Math.round(ac.spdKt + (rng() - 0.5) * 32);
     const speedKmh = speedKt * 1.852;
     const durSec = Math.max(2400, Math.round((distKm / speedKmh) * 3600 + 1800));
-    const depSecUtc = pickLocalDepartureUtcSec(rng, origin.lon);
-    const airline = AIRLINES[Math.floor(rng() * AIRLINES.length)];
+    const depSecUtc =
+      i < polarCount
+        ? ((i / polarCount) * DAY_SEC + rng() * 1200) % DAY_SEC
+        : pickLocalDepartureUtcSec(rng, origin.lon);
+    const airline =
+      (forcedAirline && AIRLINES.find((a) => a.prefix === forcedAirline)) ||
+      AIRLINES[Math.floor(rng() * AIRLINES.length)];
     const flNum = 100 + Math.floor(rng() * 980);
     const hexNum = (0x400000 + i * 7919) % 0xffffff;
     const hex = hexNum.toString(16).padStart(6, '0');
@@ -317,9 +376,11 @@ export function evaluateDailyFlights(simTimeMs: number, out: FlightRadarPlane[] 
 
     const p = elapsed / fl.durSec;
     const [lat, lon] = greatCircleInterp(fl.origin.lat, fl.origin.lon, fl.dest.lat, fl.dest.lon, p);
-    const pAhead = Math.min(1, p + 0.008);
+    const pBack = Math.max(0, p - 0.0012);
+    const pAhead = Math.min(1, p + 0.0012);
+    const [lat1, lon1] = greatCircleInterp(fl.origin.lat, fl.origin.lon, fl.dest.lat, fl.dest.lon, pBack);
     const [lat2, lon2] = greatCircleInterp(fl.origin.lat, fl.origin.lon, fl.dest.lat, fl.dest.lon, pAhead);
-    const hdg = bearingDeg(lat, lon, lat2, lon2);
+    const hdg = bearingDeg(lat1, lon1, lat2, lon2);
 
     // Smooth climb / cruise / descent altitude & speed profile
     let altFactor = 1;

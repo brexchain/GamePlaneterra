@@ -2115,7 +2115,10 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
               const radar = snap.flightRadar;
               const sel = radar.selectedPlane;
               const feedList = getFlightRadarPlanes ? getFlightRadarPlanes(radarSearch, 28) : [];
-              const featuredAirports = RADAR_AIRPORTS.filter((a) => a.hub).slice(0, 14);
+              const featuredAirports = [
+                ...RADAR_AIRPORTS.filter((a) => a.iata === 'ANC' || a.iata === 'KEF'),
+                ...RADAR_AIRPORTS.filter((a) => a.hub && a.iata !== 'ANC' && a.iata !== 'KEF'),
+              ].slice(0, 18);
               const updatedStr = radar.updatedAt
                 ? new Date(radar.updatedAt).toLocaleTimeString([], {
                     hour: '2-digit',
@@ -2213,9 +2216,14 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                       </span>
                       <span className="font-mono-tabular text-[9.5px] text-slate-400">
                         {radar.mode === 'live'
-                          ? `${radar.hubsOk}/${radar.hubsTotal} hubs${updatedStr ? ` · ${updatedStr}` : ''}`
+                          ? radar.sourceLabel.toLowerCase().includes('global')
+                            ? `Global live${updatedStr ? ` · ${updatedStr}` : ''}`
+                            : `${radar.hubsOk}/${radar.hubsTotal} hubs${updatedStr ? ` · ${updatedStr}` : ''}`
                           : utcFmt.timeDisplay}
                       </span>
+                    </div>
+                    <div className="mt-0.5 text-[9.5px] text-cyan-200/85">
+                      True MSL altitude scaled {Math.round(snap.exaggeration)}× · 3D Globe great-circle → Flat Plane
                     </div>
                     {radar.error && (
                       <div className="mt-1 text-amber-300">{radar.error}</div>
@@ -2297,6 +2305,11 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                             >
                               {sel.isLive ? 'Live' : '24h Sim'}
                             </span>
+                            {Math.abs(sel.lat) >= 66.5 && (
+                              <span className="rounded px-1.5 py-0.5 text-[9px] font-bold uppercase bg-cyan-500/20 text-cyan-200">
+                                Polar
+                              </span>
+                            )}
                           </div>
                           <div className="truncate text-[10px] text-slate-300">
                             {sel.origin && sel.dest ? `${sel.origin} → ${sel.dest} · ` : ''}
@@ -2350,6 +2363,15 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                       Scan & Focus Radar Hubs
                     </div>
                     <div className="flex flex-wrap gap-1">
+                      <button
+                        type="button"
+                        data-testid="radar-hub-north-pole"
+                        onClick={() => onFocusFlightRadarHub?.(89.5, 0, 'North Pole (90°N)')}
+                        className="px-2 py-0.5 rounded-md border border-cyan-400/60 bg-cyan-500/20 hover:bg-cyan-500/35 text-cyan-100 font-semibold text-[10px] cursor-pointer"
+                        title="Center view on North Pole (90°N) & Arctic polar flight tracks"
+                      >
+                        POL · North Pole
+                      </button>
                       {featuredAirports.map((ap) => (
                         <button
                           key={ap.iata}
@@ -2405,6 +2427,11 @@ export const IosBottomDock: React.FC<IosBottomDockProps> = ({
                                 <span className="truncate text-slate-400">
                                   {pl.origin && pl.dest ? `${pl.origin}→${pl.dest}` : pl.typeCode || pl.reg || 'ADS-B'}
                                 </span>
+                                {Math.abs(pl.lat) >= 66.5 && (
+                                  <span className="rounded px-1 py-0.2 bg-cyan-500/20 text-cyan-200 text-[8.5px] font-bold uppercase shrink-0">
+                                    Polar
+                                  </span>
+                                )}
                               </div>
                               <span className="font-mono-tabular text-[9.5px] text-slate-300 shrink-0">
                                 {Math.round(pl.altFt / 100)}FL · {pl.speedKt}kt

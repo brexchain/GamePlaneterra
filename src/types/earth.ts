@@ -748,7 +748,7 @@ export interface FlightRadarPlane {
   speedKt: number;
   headingDeg: number;
   squawk: string;
-  source: 'adsb.lol' | 'adsb.fi' | 'day24';
+  source: 'global-live' | 'adsb.lol' | 'adsb.fi' | 'day24';
   isLive: boolean;
 }
 

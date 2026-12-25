@@ -473,7 +473,7 @@ const INITIAL_SNAPSHOT: EngineSnapshot = {
     count: 0,
     totalDailyFlights: 1400,
     hubsOk: 0,
-    hubsTotal: 12,
+    hubsTotal: 15,
     updatedAt: null,
     showTrails: true,
     selectedPlane: null,
@@ -1821,6 +1821,7 @@ export default function App() {
       {snap.layers.flightRadar && activeBottomTab !== 'flightRadar' && (
         <FlightRadarHud
           radar={snap.flightRadar}
+          exaggeration={snap.exaggeration}
           onSetMode={(mode) => engineRef.current?.setFlightRadarMode(mode)}
           onRefresh={() => engineRef.current?.refreshFlightRadar()}
           onToggleTrails={(show) => engineRef.current?.setFlightRadarTrails(show)}

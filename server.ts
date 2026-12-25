@@ -12,7 +12,7 @@ const HOST = '0.0.0.0';
 const CACHE_TTL_MS = 45_000;
 const UPSTREAM_TIMEOUT_MS = 4_500;
 const MAX_CACHE_ENTRIES = 12;
-const MAX_PLANES = 1_500;
+const MAX_PLANES = 2_400;
 const DEFAULT_DIST_NM = 250;
 
 interface HubCoord {
@@ -43,13 +43,15 @@ interface NormalizedPlane {
   reg: string;
   typeCode: string;
   desc: string;
+  origin?: string;
+  dest?: string;
   lat: number;
   lon: number;
   altFt: number;
   speedKt: number;
   headingDeg: number;
   squawk: string;
-  source: 'adsb.lol' | 'adsb.fi';
+  source: 'global-live' | 'adsb.lol' | 'adsb.fi';
   isLive: true;
 }
 
@@ -80,7 +82,25 @@ const GLOBAL_HUBS: HubCoord[] = [
   { name: 'Singapore', lat: 1.36, lon: 103.99 },
   { name: 'Tokyo', lat: 35.55, lon: 139.78 },
   { name: 'Sydney', lat: -33.95, lon: 151.18 },
+  { name: 'Anchorage', lat: 61.17, lon: -149.99 },
+  { name: 'Reykjavik', lat: 63.99, lon: -22.61 },
+  { name: 'Tromso', lat: 69.68, lon: 18.92 },
 ];
+
+const GLOBAL_SECTORS: Array<{ name: string; bounds: string }> = [
+  { name: 'arc', bounds: '90,62,-180,180' },
+  { name: 'eu', bounds: '72,35,-15,45' },
+  { name: 'na', bounds: '68,15,-170,-52' },
+  { name: 'ea', bounds: '55,-12,92,155' },
+  { name: 'me_in', bounds: '42,5,32,95' },
+  { name: 'sa', bounds: '15,-58,-85,-32' },
+  { name: 'af', bounds: '37,-36,-20,54' },
+  { name: 'oc_pac', bounds: '35,-50,110,-120' },
+  { name: 'atl', bounds: '68,-40,-60,0' },
+  { name: 'sou', bounds: '-12,-90,-180,180' },
+];
+
+const IGNORED_TYPES = new Set(['TWR', 'GRND', 'VEH', 'BALL', 'SLEI', 'GLID', 'ULAC', 'DRON']);
 
 const radarCache = new Map<string, CacheEntry>();
 
@@ -199,6 +219,80 @@ async function fetchHubAircraft(hub: HubCoord): Promise<{
   return { ok: false, source: null, planes: [] };
 }
 
+function normalizeGlobalEntry(arr: unknown[]): NormalizedPlane | null {
+  if (arr.length < 15) return null;
+  const lat = Number(arr[1]);
+  const lon = Number(arr[2]);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+  if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return null;
+
+  const onGround = Number(arr[14]) === 1;
+  const altRaw = Number(arr[4]);
+  const altFt = Number.isFinite(altRaw) ? Math.max(0, Math.min(60_000, Math.round(altRaw))) : 0;
+  const speedRaw = Number(arr[5]);
+  const speedKt = Number.isFinite(speedRaw) ? Math.max(0, Math.min(900, Math.round(speedRaw))) : 0;
+  if (onGround || altFt < 100 || speedKt < 40) return null;
+
+  const typeCode = cleanText(arr[8], 12).toUpperCase();
+  if (IGNORED_TYPES.has(typeCode)) return null;
+
+  const hex = cleanText(arr[0], 12).toLowerCase();
+  if (!hex) return null;
+
+  const trackRaw = Number(arr[3]);
+  const headingDeg = Number.isFinite(trackRaw) ? ((trackRaw % 360) + 360) % 360 : 0;
+  const reg = cleanText(arr[9], 16);
+  const squawk = cleanText(arr[6], 8);
+  const origin = cleanText(arr[11], 6).toUpperCase() || undefined;
+  const dest = cleanText(arr[12], 6).toUpperCase() || undefined;
+  const flightNo = cleanText(arr[13], 16);
+  const callsignRaw = cleanText(arr[16], 16);
+  const callsign = callsignRaw || flightNo || reg || hex.toUpperCase();
+
+  return {
+    id: `live:${hex}`,
+    hex,
+    callsign,
+    reg,
+    typeCode,
+    desc: origin && dest ? `${origin} → ${dest}` : '',
+    origin,
+    dest,
+    lat,
+    lon,
+    altFt,
+    speedKt,
+    headingDeg,
+    squawk,
+    source: 'global-live',
+    isLive: true,
+  };
+}
+
+async function fetchGlobalSector(bounds: string): Promise<NormalizedPlane[]> {
+  const url =
+    `https://data-cloud.flightradar24.com/zones/fcgi/feed.js` +
+    `?faa=1&satellite=1&mlat=1&flarm=1&adsb=1&gnd=0&air=1&vehicles=0&estimated=0&maxage=14400&gliders=0&stats=0` +
+    `&bounds=${encodeURIComponent(bounds)}`;
+  const resp = await fetch(url, {
+    method: 'GET',
+    headers: {
+      Accept: 'application/json',
+      'User-Agent': 'Mozilla/5.0 (compatible; EarthExplorerRadar/1.0)',
+    },
+    signal: AbortSignal.timeout(6_000),
+  });
+  if (!resp.ok) throw new Error(`sector HTTP ${resp.status}`);
+  const data = (await resp.json()) as Record<string, unknown>;
+  const planes: NormalizedPlane[] = [];
+  for (const val of Object.values(data)) {
+    if (!Array.isArray(val)) continue;
+    const norm = normalizeGlobalEntry(val);
+    if (norm) planes.push(norm);
+  }
+  return planes;
+}
+
 function setCache(key: string, payload: RadarPayload) {
   if (radarCache.size >= MAX_CACHE_ENTRIES) {
     const oldestKey = radarCache.keys().next().value;
@@ -243,35 +337,93 @@ async function startServer() {
         return;
       }
 
-      const hubs = focusHub ? [...GLOBAL_HUBS, focusHub] : GLOBAL_HUBS;
-      const results = await Promise.allSettled(hubs.map((h) => fetchHubAircraft(h)));
-
       const dedup = new Map<string, NormalizedPlane>();
       let hubsOk = 0;
+      let usedGlobal = false;
       let usedLol = false;
       let usedFi = false;
 
-      for (const result of results) {
-        if (result.status !== 'fulfilled' || !result.value.ok) continue;
+      // Primary: worldwide 10-sector real-time feed covering every continent, ocean, polar track & altitude band
+      const sectorTargets = focusHub
+        ? [
+            {
+              name: 'focus',
+              bounds: [
+                Math.min(90, focusHub.lat + 14).toFixed(2),
+                Math.max(-90, focusHub.lat - 14).toFixed(2),
+                Math.max(-180, focusHub.lon - 22).toFixed(2),
+                Math.min(180, focusHub.lon + 22).toFixed(2),
+              ].join(','),
+            },
+            ...GLOBAL_SECTORS,
+          ]
+        : GLOBAL_SECTORS;
+
+      const sectorResults = await Promise.allSettled(
+        sectorTargets.map((s) => fetchGlobalSector(s.bounds))
+      );
+      const sectorBuckets: NormalizedPlane[][] = [];
+      for (const result of sectorResults) {
+        if (result.status !== 'fulfilled' || result.value.length === 0) continue;
         hubsOk += 1;
-        if (result.value.source === 'adsb.lol') usedLol = true;
-        if (result.value.source === 'adsb.fi') usedFi = true;
-        for (const p of result.value.planes) {
-          if (!dedup.has(p.hex)) {
-            dedup.set(p.hex, p);
-          } else if (!dedup.get(p.hex)?.desc && p.desc) {
-            dedup.set(p.hex, p);
+        usedGlobal = true;
+        // Sample across altitudes inside each region so climbouts, regional flights, and high cruisers all appear
+        const bucket = result.value;
+        const interleavedBucket: NormalizedPlane[] = [];
+        const step = Math.max(1, Math.floor(bucket.length / 260));
+        for (let offset = 0; offset < step; offset++) {
+          for (let j = offset; j < bucket.length; j += step) {
+            interleavedBucket.push(bucket[j]);
+          }
+        }
+        sectorBuckets.push(interleavedBucket);
+      }
+
+      if (usedGlobal) {
+        // Round-robin interleave across all sectors so no continent or ocean dominates the 2,400 plane budget
+        const cursors = new Array<number>(sectorBuckets.length).fill(0);
+        let addedInPass = true;
+        while (dedup.size < MAX_PLANES && addedInPass) {
+          addedInPass = false;
+          for (let b = 0; b < sectorBuckets.length && dedup.size < MAX_PLANES; b++) {
+            const list = sectorBuckets[b];
+            while (cursors[b] < list.length) {
+              const p = list[cursors[b]++];
+              if (!dedup.has(p.hex)) {
+                dedup.set(p.hex, p);
+                addedInPass = true;
+                break;
+              }
+            }
           }
         }
       }
 
-      const allPlanes = Array.from(dedup.values());
-      // Prioritize airborne aircraft with valid speed/altitude when capping payload
-      allPlanes.sort((a, b) => (b.altFt > 0 ? 1 : 0) - (a.altFt > 0 ? 1 : 0) || b.altFt - a.altFt);
-      const planes = allPlanes.slice(0, MAX_PLANES);
+      // Fallback to ADS-B hub circles only if the worldwide sector feed is unavailable or empty
+      if (dedup.size < 40) {
+        const hubs = focusHub ? [...GLOBAL_HUBS, focusHub] : GLOBAL_HUBS;
+        const results = await Promise.allSettled(hubs.map((h) => fetchHubAircraft(h)));
+        hubsOk = 0;
+        for (const result of results) {
+          if (result.status !== 'fulfilled' || !result.value.ok) continue;
+          hubsOk += 1;
+          if (result.value.source === 'adsb.lol') usedLol = true;
+          if (result.value.source === 'adsb.fi') usedFi = true;
+          for (const p of result.value.planes) {
+            if (!dedup.has(p.hex)) {
+              dedup.set(p.hex, p);
+            } else if (!dedup.get(p.hex)?.desc && p.desc) {
+              dedup.set(p.hex, p);
+            }
+          }
+        }
+      }
 
-      const source =
-        usedLol && usedFi
+      const planes = Array.from(dedup.values()).slice(0, MAX_PLANES);
+
+      const source = usedGlobal
+        ? 'global ADS-B'
+        : usedLol && usedFi
           ? 'adsb.lol + adsb.fi'
           : usedLol
             ? 'adsb.lol'
@@ -282,7 +434,7 @@ async function startServer() {
       const payload: RadarPayload = {
         source,
         hubsOk,
-        hubsTotal: hubs.length,
+        hubsTotal: usedGlobal ? sectorTargets.length : (focusHub ? GLOBAL_HUBS.length + 1 : GLOBAL_HUBS.length),
         updatedAt: Date.now(),
         cached: false,
         planes,

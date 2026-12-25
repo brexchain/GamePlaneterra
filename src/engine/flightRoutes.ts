@@ -359,24 +359,21 @@ export function createFlightSystem(initialSampleGroundM: (lon: number, lat: numb
     const descEnv = smoothstep01((1 - legT) / 0.16);
     const env = Math.min(climbEnv, descEnv);
 
-    // Accurate reported troposphere altitude (~10,800–12,500 m, climbing from runway altitude)
+    // Accurate reported troposphere MSL altitude (~10,800–12,500 m, climbing from runway elevation)
     const realAltM = gM + 120 + Math.max(0, route.cruiseAltM - gM - 120) * env;
+    const trueUnits = Math.max(gUnits + 0.55, realAltM * uHS);
 
-    // Decouple aircraft visual altitude from 500x mountain exaggeration so planes never shoot 290 units (~5800 km) straight up.
     if (!exag) {
-      const trueTropoUnits = (route.cruiseAltM / 1000) * 1.15;
-      const hUnits = Math.max(gUnits + 1.8, 1.4 + trueTropoUnits * env + gUnits * 0.25 * (1 - env));
       return {
-        hUnits,
+        hUnits: trueUnits,
         altM: Math.round(realAltM),
       };
     }
 
     const sinArc = Math.max(0, Math.sin(legT * Math.PI));
-    const exagArcUnits = 2.0 + 36.0 * Math.pow(sinArc, 0.72) + (route.cruiseAltM / 1000) * 0.5 * env;
-    const hUnits = Math.max(gUnits + 3.0, gUnits * (1 - env * 0.55) + exagArcUnits);
+    const arcBoost = (2.0 + 36.0 * Math.pow(sinArc, 0.72)) * env;
     return {
-      hUnits,
+      hUnits: Math.max(gUnits + 1.5, trueUnits + arcBoost),
       altM: Math.round(realAltM),
     };
   };
@@ -491,7 +488,11 @@ export function createFlightSystem(initialSampleGroundM: (lon: number, lat: numb
               const rawG = sampleGroundM(cLon, cLat);
               const gM = Number.isFinite(rawG) ? Math.max(0, rawG) : 0;
               const sinLt = Math.max(0, Math.sin(lt * Math.PI));
-              const hU = Math.max(gM * uHS + 2.2, exaggeratedAlt ? 34 * Math.pow(sinLt, 0.75) + 6 : 8);
+              const trueCruiseU = b.route.cruiseAltM * uHS * sinLt;
+              const hU = Math.max(
+                gM * uHS + 1.8,
+                trueCruiseU + (exaggeratedAlt ? 34 * Math.pow(sinLt, 0.75) + 4 : 0)
+              );
               cAttr.setXYZ(idx++, px, hU, -py);
             }
           }
